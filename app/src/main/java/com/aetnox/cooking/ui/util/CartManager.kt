@@ -27,32 +27,64 @@ object CartManager {
     val customItems = mutableStateOf<List<CustomCartItem>>(emptyList())
     val recipeServings = mutableStateMapOf<Long, Double>()
 
+    @Volatile
     private var initialized = false
 
     fun init(context: Context) {
         if (initialized) return
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-        // Load checked keys
         val savedChecked = prefs.getStringSet(KEY_CHECKED_KEYS, emptySet()) ?: emptySet()
+        val customJson = prefs.getString(KEY_CUSTOM_ITEMS, null)
+        val items = if (!customJson.isNullOrBlank() && customJson != "[]") {
+            runCatching { json.decodeFromString<List<CustomCartItem>>(customJson) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val servingsJson = prefs.getString(KEY_RECIPE_SERVINGS, null)
+        val servingsMap = if (!servingsJson.isNullOrBlank() && servingsJson != "{}") {
+            runCatching { json.decodeFromString<Map<Long, Double>>(servingsJson) }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
+
+        applyLoadedState(savedChecked, items, servingsMap)
+    }
+
+    suspend fun initAsync(context: Context) {
+        if (initialized) return
+        val appCtx = context.applicationContext
+        val (savedChecked, items, servingsMap) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val checked = prefs.getStringSet(KEY_CHECKED_KEYS, emptySet())?.toSet() ?: emptySet()
+            val customJson = prefs.getString(KEY_CUSTOM_ITEMS, null)
+            val parsedItems = if (!customJson.isNullOrBlank() && customJson != "[]") {
+                runCatching { json.decodeFromString<List<CustomCartItem>>(customJson) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val servingsJson = prefs.getString(KEY_RECIPE_SERVINGS, null)
+            val parsedServings = if (!servingsJson.isNullOrBlank() && servingsJson != "{}") {
+                runCatching { json.decodeFromString<Map<Long, Double>>(servingsJson) }.getOrDefault(emptyMap())
+            } else {
+                emptyMap()
+            }
+            Triple(checked, parsedItems, parsedServings)
+        }
+        applyLoadedState(savedChecked, items, servingsMap)
+    }
+
+    private fun applyLoadedState(
+        savedChecked: Set<String>,
+        items: List<CustomCartItem>,
+        servingsMap: Map<Long, Double>
+    ) {
+        if (initialized) return
         checkedKeys.clear()
         savedChecked.forEach { checkedKeys[it] = true }
-
-        // Load custom items
-        val customJson = prefs.getString(KEY_CUSTOM_ITEMS, "[]") ?: "[]"
-        val items = runCatching {
-            json.decodeFromString<List<CustomCartItem>>(customJson)
-        }.getOrDefault(emptyList())
         customItems.value = items
-
-        // Load recipe servings map
-        val servingsJson = prefs.getString(KEY_RECIPE_SERVINGS, "{}") ?: "{}"
-        val servingsMap = runCatching {
-            json.decodeFromString<Map<Long, Double>>(servingsJson)
-        }.getOrDefault(emptyMap())
         recipeServings.clear()
         recipeServings.putAll(servingsMap)
-
         initialized = true
     }
 

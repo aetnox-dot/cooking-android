@@ -12,10 +12,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.aetnox.cooking.ui.theme.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -23,13 +29,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
+import com.aetnox.cooking.ui.theme.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 
 object MediaViewerUtils {
 
@@ -97,23 +106,72 @@ fun FullscreenMediaDialog(
 ) {
     val context = LocalContext.current
     val isVideo = MediaViewerUtils.isVideoUri(uriStr, context)
+    var savedPositionMs by rememberSaveable(uriStr) { mutableLongStateOf(0L) }
+    var savedPlayWhenReady by rememberSaveable(uriStr) { mutableStateOf(true) }
 
     val exoPlayer = remember(uriStr, isVideo) {
         if (isVideo) {
             ExoPlayer.Builder(context).build().apply {
                 val mediaItem = MediaItem.fromUri(Uri.parse(uriStr))
                 setMediaItem(mediaItem)
+                if (savedPositionMs > 0L) {
+                    seekTo(savedPositionMs)
+                }
+                playWhenReady = savedPlayWhenReady
                 prepare()
-                playWhenReady = true
             }
         } else {
             null
         }
     }
 
+    if (exoPlayer != null) {
+        LaunchedEffect(exoPlayer) {
+            while (true) {
+                delay(1000L)
+                savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            }
+        }
+
+        LifecycleStartEffect(exoPlayer) {
+            if (savedPlayWhenReady && !exoPlayer.isPlaying) {
+                exoPlayer.playWhenReady = true
+            }
+            onStopOrDispose {
+                savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                savedPlayWhenReady = exoPlayer.playWhenReady
+                exoPlayer.pause()
+            }
+        }
+    }
+
     DisposableEffect(exoPlayer) {
+        val listener = if (exoPlayer != null) {
+            object : Player.Listener {
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    savedPlayWhenReady = playWhenReady
+                }
+
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int
+                ) {
+                    savedPositionMs = newPosition.positionMs.coerceAtLeast(0L)
+                }
+            }.also { exoPlayer.addListener(it) }
+        } else {
+            null
+        }
         onDispose {
-            exoPlayer?.release()
+            if (exoPlayer != null) {
+                savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                savedPlayWhenReady = exoPlayer.playWhenReady
+                if (listener != null) {
+                    exoPlayer.removeListener(listener)
+                }
+                exoPlayer.release()
+            }
         }
     }
 

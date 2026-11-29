@@ -58,6 +58,8 @@ class CyrillicScanTest {
                             line.contains("enLabel") || context.contains("enLabel") ||
                             line.contains("ruName") || context.contains("ruName") ||
                             line.contains("ruTitle") || context.contains("ruTitle") ||
+                            line.contains("titleRu") || context.contains("titleRu") ||
+                            line.contains("descRu") || context.contains("descRu") ||
                             line.contains("ruHeadline") || context.contains("ruHeadline") ||
                             line.contains("ruStepTitle") || context.contains("ruStepTitle") ||
                             line.contains("ruDesc") || context.contains("ruDesc") ||

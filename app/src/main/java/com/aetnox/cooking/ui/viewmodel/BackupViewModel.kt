@@ -36,6 +36,10 @@ data class BackupUiState(
     val isLoadingUserStatus: Boolean = false,
     val isActivatingKey: Boolean = false,
     val keyActivationMessage: String? = null,
+    val isGoogleSigningIn: Boolean = false,
+    val googleSignInMessage: String? = null,
+    val showDeviceLimitDialog: Boolean = false,
+    val pendingGoogleAccount: com.aetnox.cooking.data.remote.GoogleSignInAccount? = null,
 
     // Transfer Subscription
     val isCreatingTransfer: Boolean = false,
@@ -50,8 +54,12 @@ data class BackupUiState(
     val myCloudRecipes: List<com.aetnox.cooking.data.remote.model.RecipeMeta> = emptyList(),
     val isLoadingMyCloudRecipes: Boolean = false,
     val myCloudRecipesMessage: String? = null,
+    val myCloudCollections: List<com.aetnox.cooking.data.remote.model.CollectionDto> = emptyList(),
+    val isLoadingMyCloudCollections: Boolean = false,
+    val myCloudCollectionsMessage: String? = null,
     val publicCloudRecipes: List<com.aetnox.cooking.data.remote.model.RecipeMeta> = emptyList(),
     val isLoadingPublicCloudRecipes: Boolean = false,
+    val publicCloudRecipesMessage: String? = null,
     val isSearchingCloud: Boolean = false,
     val cloudSearchResults: List<com.aetnox.cooking.data.remote.model.RecipeMeta> = emptyList(),
     val cloudSearchMessage: String? = null,
@@ -66,7 +74,27 @@ data class BackupUiState(
     val isRestoringCloudBackup: Boolean = false,
     val isLoadingCloudBackupStatus: Boolean = false,
     val cloudBackupStatusMessage: String? = null,
-    val cloudBackupInfo: com.aetnox.cooking.data.remote.model.CloudBackupGetResponse? = null
+    val cloudBackupInfo: com.aetnox.cooking.data.remote.model.CloudBackupGetResponse? = null,
+
+    // Google Drive Backups & Selective Restore (v4)
+    val driveBackups: List<com.aetnox.cooking.data.remote.drive.DriveFileItem> = emptyList(),
+    val isLoadingDriveBackups: Boolean = false,
+    val isDriveAuthorized: Boolean = false,
+    val isUploadingDriveBackup: Boolean = false,
+    val driveBackupProgressText: String? = null,
+    val driveBackupProgressFraction: Float = 0f,
+    val backupDiffResult: com.aetnox.cooking.data.local.BackupDiffResult? = null,
+    val selectedRestoreRecipeIds: Set<String> = emptySet(),
+    val isPreviewingBackup: Boolean = false,
+    val previewTempFile: java.io.File? = null,
+    val isRestoringSelective: Boolean = false,
+    val selectiveRestoreProgressText: String? = null,
+    val quotaAlert: com.aetnox.cooking.data.local.QuotaAlert? = null,
+    val appSettings: com.aetnox.cooking.data.local.AppSettings = com.aetnox.cooking.data.local.AppSettings(
+        themeStyle = com.aetnox.cooking.data.local.AppSettingsManager.getDefaultThemeStyle()
+    ),
+    val isSyncing: Boolean = false,
+    val syncResultMessage: String? = null
 )
 
 class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
@@ -74,14 +102,34 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
     private val _uiState = MutableStateFlow(BackupUiState())
     val uiState: StateFlow<BackupUiState> = _uiState.asStateFlow()
 
+    private var observersStarted = false
+
     fun initSessionObserver(context: Context) {
-        viewModelScope.launch {
-            SessionManager.getSessionFlow(context).collect { session ->
-                _uiState.value = _uiState.value.copy(userSession = session)
+        val appContext = context.applicationContext
+        if (!observersStarted) {
+            observersStarted = true
+            viewModelScope.launch {
+                SessionManager.getSessionFlow(appContext).collect { session ->
+                    _uiState.value = _uiState.value.copy(userSession = session)
+                }
+            }
+            viewModelScope.launch {
+                com.aetnox.cooking.data.local.AppSettingsManager.getSettingsFlow(appContext).collect { settings ->
+                    _uiState.value = _uiState.value.copy(appSettings = settings)
+                }
             }
         }
-        refreshUserStatus(context)
-        refreshCloudBackupStatus(context)
+        viewModelScope.launch {
+            val isAuth = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.aetnox.cooking.data.remote.drive.GoogleDriveManager.isDriveAuthorized(appContext)
+            }
+            _uiState.value = _uiState.value.copy(isDriveAuthorized = isAuth)
+            if (isAuth) {
+                loadDriveBackups(appContext)
+            }
+        }
+        refreshUserStatus(appContext)
+        refreshCloudBackupStatus(appContext)
     }
 
     fun refreshUserStatus(context: Context, forceRefresh: Boolean = false) {
@@ -274,6 +322,8 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                     isLoadingMyCloudRecipes = false,
                     myCloudRecipes = res.recipes
                 )
+                val serverIds = res.recipes.map { it.recipeId }.toSet()
+                repository.reconcileMyCloudRecipes(serverIds)
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isLoadingMyCloudRecipes = false,
@@ -283,15 +333,86 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
         }
     }
 
-    fun deleteCloudRecipe(context: Context, recipeId: String) {
+    fun loadMyCloudCollections(context: Context) {
         viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoadingMyCloudCollections = true, myCloudCollectionsMessage = null)
             val repo = BackendRepository(context.applicationContext)
-            val result = repo.deleteCloudRecipe(recipeId)
-            result.onSuccess {
-                loadMyCloudRecipes(context)
+            val result = repo.listMyCollections()
+            result.onSuccess { res ->
+                _uiState.value = _uiState.value.copy(
+                    isLoadingMyCloudCollections = false,
+                    myCloudCollections = res.collections
+                )
+                val serverIds = res.collections.map { it.collectionId }.toSet()
+                repository.reconcileMyCloudCollections(serverIds)
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
-                    myCloudRecipesMessage = "❌ ${AppLocaleManager.tr("Не удалось удалить рецепт:", "Failed to delete recipe:")} ${err.localizedMessage}"
+                    isLoadingMyCloudCollections = false,
+                    myCloudCollectionsMessage = "❌ ${AppLocaleManager.tr("Ошибка загрузки подборок:", "Collections loading error:")} ${err.localizedMessage}"
+                )
+            }
+        }
+    }
+
+    fun changeRecipeVisibility(context: Context, recipeId: String, isPublic: Boolean) {
+        viewModelScope.launch {
+            val res = repository.changeRecipeVisibility(recipeId, isPublic)
+            res.onSuccess {
+                loadMyCloudRecipes(context)
+                android.widget.Toast.makeText(context, AppLocaleManager.tr("Видимость рецепта изменена", "Recipe visibility changed"), android.widget.Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                android.widget.Toast.makeText(context, "❌ ${err.localizedMessage}", android.widget.Toast.LENGTH_LONG).show()
+                _uiState.value = _uiState.value.copy(
+                    myCloudRecipesMessage = "❌ ${err.localizedMessage}"
+                )
+            }
+        }
+    }
+
+    fun deleteCloudRecipe(context: Context, recipeId: String) {
+        deleteMyCloudRecipe(context, recipeId)
+    }
+
+    fun deleteMyCloudRecipe(context: Context, recipeId: String) {
+        viewModelScope.launch {
+            val res = repository.deleteCloudRecipe(recipeId)
+            if (res.isSuccess || (res.exceptionOrNull() as? ApiException)?.httpCode == 404) {
+                loadMyCloudRecipes(context)
+                android.widget.Toast.makeText(context, AppLocaleManager.tr("Рецепт удалён из облака", "Recipe deleted from cloud"), android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                android.widget.Toast.makeText(context, "❌ ${res.exceptionOrNull()?.localizedMessage}", android.widget.Toast.LENGTH_LONG).show()
+                _uiState.value = _uiState.value.copy(
+                    myCloudRecipesMessage = "❌ ${res.exceptionOrNull()?.localizedMessage}"
+                )
+            }
+        }
+    }
+
+    fun changeCollectionVisibility(context: Context, collectionId: String, isPublic: Boolean) {
+        viewModelScope.launch {
+            val res = repository.changeCollectionVisibility(collectionId, isPublic)
+            res.onSuccess {
+                loadMyCloudCollections(context)
+                android.widget.Toast.makeText(context, AppLocaleManager.tr("Видимость подборки изменена", "Collection visibility changed"), android.widget.Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                android.widget.Toast.makeText(context, "❌ ${err.localizedMessage}", android.widget.Toast.LENGTH_LONG).show()
+                _uiState.value = _uiState.value.copy(
+                    myCloudCollectionsMessage = "❌ ${err.localizedMessage}"
+                )
+            }
+        }
+    }
+
+    fun deleteMyCloudCollection(context: Context, collectionId: String) {
+        viewModelScope.launch {
+            val res = repository.unpublishCollectionFromServer(collectionId)
+            if (res.isSuccess || (res.exceptionOrNull() as? ApiException)?.httpCode == 404) {
+                loadMyCloudCollections(context)
+                android.widget.Toast.makeText(context, AppLocaleManager.tr("Подборка убрана с сервера", "Collection removed from server"), android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                android.widget.Toast.makeText(context, "❌ ${res.exceptionOrNull()?.localizedMessage}", android.widget.Toast.LENGTH_LONG).show()
+                _uiState.value = _uiState.value.copy(
+                    myCloudCollectionsMessage = "❌ ${res.exceptionOrNull()?.localizedMessage}"
                 )
             }
         }
@@ -299,16 +420,23 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
 
     fun loadPublicCloudRecipes(context: Context) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoadingPublicCloudRecipes = true)
+            _uiState.value = _uiState.value.copy(isLoadingPublicCloudRecipes = true, publicCloudRecipesMessage = null)
             val repo = BackendRepository(context.applicationContext)
             val result = repo.listPublicRecipes()
             result.onSuccess { res ->
+                com.aetnox.cooking.ui.util.AppLogger.i("BackupViewModel", AppLocaleManager.tr("Публичные облачные рецепты загружены: ${res.recipes.size} шт.", "Public cloud recipes loaded: ${res.recipes.size}"))
                 _uiState.value = _uiState.value.copy(
                     isLoadingPublicCloudRecipes = false,
-                    publicCloudRecipes = res.recipes
+                    publicCloudRecipes = res.recipes,
+                    publicCloudRecipesMessage = if (res.recipes.isEmpty()) AppLocaleManager.tr("В облачном каталоге пока нет публичных рецептов", "No public recipes in cloud catalog yet") else null
                 )
-            }.onFailure {
-                _uiState.value = _uiState.value.copy(isLoadingPublicCloudRecipes = false)
+            }.onFailure { err ->
+                val errorMsg = com.aetnox.cooking.data.remote.NetworkDiagnostics.formatErrorMessage(context, err)
+                com.aetnox.cooking.ui.util.AppLogger.e("BackupViewModel", "Ошибка загрузки публичных облачных рецептов: $errorMsg", err)
+                _uiState.value = _uiState.value.copy(
+                    isLoadingPublicCloudRecipes = false,
+                    publicCloudRecipesMessage = "❌ $errorMsg"
+                )
             }
         }
     }
@@ -386,12 +514,121 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
         }
     }
 
+    fun signInWithGoogle(
+        context: Context,
+        onSuccess: (com.aetnox.cooking.data.remote.GoogleSignInAccount) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isGoogleSigningIn = true,
+                googleSignInMessage = null
+            )
+            val authHelper = com.aetnox.cooking.data.remote.GoogleAuthHelper(context)
+            val signResult = authHelper.signInWithGoogle()
+
+            signResult.onSuccess { account ->
+                val repo = BackendRepository(context.applicationContext)
+                val authResult = repo.authWithGoogle(
+                    idToken = account.idToken,
+                    googleEmail = account.email
+                )
+
+                authResult.onSuccess {
+                    _uiState.value = _uiState.value.copy(
+                        isGoogleSigningIn = false,
+                        googleSignInMessage = AppLocaleManager.tr(
+                            "Успешный вход через Google (${account.email})",
+                            "Successfully signed in with Google (${account.email})"
+                        )
+                    )
+                    onSuccess(account)
+                }.onFailure { err ->
+                    if (err is ApiException && (err.errorCode == "DEVICE_LIMIT_REACHED" || err.httpCode == 403 && err.message?.contains("limit", ignoreCase = true) == true)) {
+                        _uiState.value = _uiState.value.copy(
+                            isGoogleSigningIn = false,
+                            showDeviceLimitDialog = true,
+                            pendingGoogleAccount = account,
+                            googleSignInMessage = AppLocaleManager.tr(
+                                "Превышен лимит устройств (максимум 2 активных устройства на Google-аккаунт).",
+                                "Device limit reached (max 2 active devices per Google account)."
+                            )
+                        )
+                    } else {
+                        val errorMsg = com.aetnox.cooking.data.remote.NetworkDiagnostics.formatErrorMessage(context, err)
+                        _uiState.value = _uiState.value.copy(
+                            isGoogleSigningIn = false,
+                            googleSignInMessage = errorMsg
+                        )
+                        onError(errorMsg)
+                    }
+                }
+            }.onFailure { err ->
+                if (err is androidx.credentials.exceptions.GetCredentialCancellationException) {
+                    _uiState.value = _uiState.value.copy(isGoogleSigningIn = false)
+                } else {
+                    val errorMsg = err.localizedMessage ?: AppLocaleManager.tr("Ошибка Google Sign-In", "Google Sign-In failed")
+                    _uiState.value = _uiState.value.copy(
+                        isGoogleSigningIn = false,
+                        googleSignInMessage = errorMsg
+                    )
+                    onError(errorMsg)
+                }
+            }
+        }
+    }
+
+    fun confirmEvictOldestAndSignIn(
+        context: Context,
+        onSuccess: (com.aetnox.cooking.data.remote.GoogleSignInAccount) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val account = _uiState.value.pendingGoogleAccount ?: return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isGoogleSigningIn = true,
+                showDeviceLimitDialog = false,
+                googleSignInMessage = null
+            )
+            val repo = BackendRepository(context.applicationContext)
+            val authResult = repo.authWithGoogle(
+                idToken = account.idToken,
+                googleEmail = account.email,
+                evictOldest = true
+            )
+            authResult.onSuccess {
+                _uiState.value = _uiState.value.copy(
+                    isGoogleSigningIn = false,
+                    pendingGoogleAccount = null,
+                    googleSignInMessage = AppLocaleManager.tr(
+                        "Успешный вход через Google (${account.email})",
+                        "Successfully signed in with Google (${account.email})"
+                    )
+                )
+                onSuccess(account)
+            }.onFailure { err ->
+                val errorMsg = com.aetnox.cooking.data.remote.NetworkDiagnostics.formatErrorMessage(context, err)
+                _uiState.value = _uiState.value.copy(
+                    isGoogleSigningIn = false,
+                    googleSignInMessage = errorMsg
+                )
+                onError(errorMsg)
+            }
+        }
+    }
+
+    fun dismissDeviceLimitDialog() {
+        _uiState.value = _uiState.value.copy(
+            showDeviceLimitDialog = false,
+            pendingGoogleAccount = null
+        )
+    }
+
     fun logoutSession(context: Context, onLoggedOut: () -> Unit) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoggingOut = true)
             val repo = BackendRepository(context.applicationContext)
             repo.logout()
-            repo.initAuth()
             _uiState.value = _uiState.value.copy(isLoggingOut = false)
             onLoggedOut()
         }
@@ -404,7 +641,7 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                 val recipeWithDetails = repository.getRecipeByIdSync(recipeId)
                     ?: throw IllegalStateException(AppLocaleManager.tr("Рецепт не найден", "Recipe not found"))
 
-                val cloudId = "cloud-${recipeId}-${System.currentTimeMillis()}"
+                val cloudId = recipeWithDetails.recipe.cloudId?.takeIf { it.isNotBlank() } ?: recipeWithDetails.recipe.recipeId
                 val repo = BackendRepository(context.applicationContext)
 
                 val result = repo.uploadRecipe(
@@ -415,6 +652,9 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
 
                 result.onSuccess { resp ->
                     repository.updateRecipeCloudInfo(recipeId, cloudId, resp.accessCode)
+                    viewModelScope.launch {
+                        repo.getUserStatus(forceRefresh = true)
+                    }
                     onResult(Result.success(cloudId))
                 }.onFailure { err ->
                     onResult(Result.failure(err))
@@ -494,6 +734,429 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                     error = "${AppLocaleManager.tr("Не удалось добавить образец:", "Failed to add sample:")} ${e.localizedMessage}"
                 )
             }
+        }
+    }
+
+    fun loadDriveBackups(context: Context) {
+        viewModelScope.launch {
+            val isAuth = com.aetnox.cooking.data.remote.drive.GoogleDriveManager.isDriveAuthorized(context)
+            _uiState.value = _uiState.value.copy(
+                isDriveAuthorized = isAuth,
+                isLoadingDriveBackups = isAuth
+            )
+            if (!isAuth) return@launch
+
+            val res = com.aetnox.cooking.data.local.DriveBackupService.getDriveBackups(context)
+            res.onSuccess { list ->
+                _uiState.value = _uiState.value.copy(
+                    isLoadingDriveBackups = false,
+                    driveBackups = list
+                )
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isLoadingDriveBackups = false,
+                    error = err.localizedMessage
+                )
+            }
+        }
+    }
+
+    fun deleteDriveBackup(context: Context, fileId: String) {
+        viewModelScope.launch {
+            val res = com.aetnox.cooking.data.remote.drive.GoogleDriveManager.deleteFile(context, fileId)
+            if (res.isSuccess) {
+                loadDriveBackups(context)
+            }
+        }
+    }
+
+    fun requestDriveAuthorization(
+        activity: android.app.Activity,
+        onResolutionRequired: (android.app.PendingIntent) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        com.aetnox.cooking.data.remote.drive.GoogleDriveManager.requestDriveAccess(
+            activity = activity,
+            onSuccess = {
+                _uiState.value = _uiState.value.copy(isDriveAuthorized = true)
+                loadDriveBackups(activity)
+            },
+            onResolutionRequired = onResolutionRequired,
+            onError = { e ->
+                val msg = e.localizedMessage ?: "Drive auth error"
+                _uiState.value = _uiState.value.copy(error = msg)
+                onError(msg)
+            }
+        )
+    }
+
+    fun createAndUploadDriveBackup(
+        context: Context,
+        backupName: String,
+        preset: com.aetnox.cooking.data.local.MediaBackupPreset,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isUploadingDriveBackup = true,
+                driveBackupProgressText = AppLocaleManager.tr("Подготовка архива...", "Preparing archive..."),
+                driveBackupProgressFraction = 0f,
+                quotaAlert = null
+            )
+            try {
+                val allRecipes = repository.recipeDao.getAllRecipesWithDetailsSync()
+                val (cols, authors, settingsDto) = prepareBackupExtraData(context)
+                val tempZip = java.io.File(context.cacheDir, "temp_upload_${System.currentTimeMillis()}.zip")
+                tempZip.parentFile?.mkdirs()
+
+                java.io.FileOutputStream(tempZip).use { fos ->
+                    com.aetnox.cooking.data.local.BackupArchiveManager.createBackupZip(
+                        context = context,
+                        backupName = backupName,
+                        preset = preset,
+                        recipes = allRecipes,
+                        outputStream = fos,
+                        collections = cols,
+                        authors = authors,
+                        settings = settingsDto,
+                        onProgress = { fraction, text ->
+                            _uiState.value = _uiState.value.copy(
+                                driveBackupProgressFraction = fraction,
+                                driveBackupProgressText = text
+                            )
+                        }
+                    )
+                }
+
+                val uploadRes = com.aetnox.cooking.data.local.DriveBackupService.uploadBackupToDrive(
+                    context = context,
+                    backupFile = tempZip,
+                    backupName = backupName,
+                    preset = preset,
+                    autoRotate = true,
+                    onProgress = { fraction, text ->
+                        _uiState.value = _uiState.value.copy(
+                            driveBackupProgressFraction = fraction,
+                            driveBackupProgressText = text
+                        )
+                    }
+                )
+
+                tempZip.delete()
+
+                uploadRes.onSuccess {
+                    _uiState.value = _uiState.value.copy(
+                        isUploadingDriveBackup = false,
+                        driveBackupProgressText = null,
+                        message = AppLocaleManager.tr("✅ Бэкап «$backupName» успешно выгружен на Google Диск!", "✅ Backup '$backupName' successfully uploaded to Google Drive!")
+                    )
+                    loadDriveBackups(context)
+                    onSuccess()
+                }.onFailure { err ->
+                    _uiState.value = _uiState.value.copy(isUploadingDriveBackup = false, driveBackupProgressText = null)
+                    if (err is com.aetnox.cooking.data.local.QuotaException) {
+                        _uiState.value = _uiState.value.copy(quotaAlert = err.alert)
+                    } else {
+                        _uiState.value = _uiState.value.copy(error = err.localizedMessage)
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isUploadingDriveBackup = false,
+                    driveBackupProgressText = null,
+                    error = e.localizedMessage
+                )
+            }
+        }
+    }
+
+    fun exportLocalZip(
+        context: Context,
+        uri: android.net.Uri,
+        backupName: String,
+        preset: com.aetnox.cooking.data.local.MediaBackupPreset,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isExporting = true,
+                message = AppLocaleManager.tr("Создание локального архива...", "Creating local archive...")
+            )
+            try {
+                val allRecipes = repository.recipeDao.getAllRecipesWithDetailsSync()
+                val (cols, authors, settingsDto) = prepareBackupExtraData(context)
+                context.contentResolver.openOutputStream(uri)?.use { os ->
+                    com.aetnox.cooking.data.local.BackupArchiveManager.createBackupZip(
+                        context = context,
+                        backupName = backupName,
+                        preset = preset,
+                        recipes = allRecipes,
+                        outputStream = os,
+                        collections = cols,
+                        authors = authors,
+                        settings = settingsDto
+                    )
+                }
+                _uiState.value = _uiState.value.copy(
+                    isExporting = false,
+                    message = AppLocaleManager.tr("✅ Архив «$backupName» успешно сохранён на устройство!", "✅ Archive '$backupName' successfully saved to device!")
+                )
+                onSuccess()
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isExporting = false,
+                    error = e.localizedMessage
+                )
+            }
+        }
+    }
+
+    fun previewDriveBackup(context: Context, driveFile: com.aetnox.cooking.data.remote.drive.DriveFileItem) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isPreviewingBackup = true,
+                selectiveRestoreProgressText = AppLocaleManager.tr("Скачивание бэкапа для анализа...", "Downloading backup for analysis...")
+            )
+            try {
+                val previewDir = java.io.File(context.cacheDir, "backup_preview").apply { mkdirs() }
+                val tempFile = java.io.File(previewDir, "${driveFile.id}.zip")
+
+                val downloadRes = com.aetnox.cooking.data.remote.drive.GoogleDriveManager.downloadFile(context, driveFile.id)
+                if (downloadRes.isFailure) {
+                    _uiState.value = _uiState.value.copy(
+                        isPreviewingBackup = false,
+                        selectiveRestoreProgressText = null,
+                        error = downloadRes.exceptionOrNull()?.localizedMessage
+                    )
+                    return@launch
+                }
+
+                tempFile.writeBytes(downloadRes.getOrNull()!!)
+
+                val manifest = com.aetnox.cooking.data.local.BackupArchiveManager.readManifestOnly(tempFile.inputStream().buffered())
+                val localRecipes = repository.recipeDao.getAllRecipesWithDetailsSync()
+                val diffResult = com.aetnox.cooking.data.local.BackupArchiveManager.diffWithLocalDatabase(
+                    manifest = manifest,
+                    localRecipes = localRecipes
+                )
+
+                val defaultSelected = (diffResult.newRecipes + diffResult.changedRecipes)
+                    .map { it.manifestItem.recipeId }
+                    .toSet()
+
+                _uiState.value = _uiState.value.copy(
+                    isPreviewingBackup = false,
+                    selectiveRestoreProgressText = null,
+                    backupDiffResult = diffResult,
+                    previewTempFile = tempFile,
+                    selectedRestoreRecipeIds = defaultSelected
+                )
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isPreviewingBackup = false,
+                    selectiveRestoreProgressText = null,
+                    error = AppLocaleManager.tr("Не удалось открыть бэкап: ${e.localizedMessage}", "Failed to open backup: ${e.localizedMessage}")
+                )
+            }
+        }
+    }
+
+    fun previewLocalZip(context: Context, uri: android.net.Uri) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isPreviewingBackup = true,
+                selectiveRestoreProgressText = AppLocaleManager.tr("Чтение файла бэкапа...", "Reading backup file...")
+            )
+            try {
+                val previewDir = java.io.File(context.cacheDir, "backup_preview").apply { mkdirs() }
+                val tempFile = java.io.File(previewDir, "local_preview_${System.currentTimeMillis()}.zip")
+
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    java.io.FileOutputStream(tempFile).use { out ->
+                        input.copyTo(out)
+                    }
+                }
+
+                val manifest = com.aetnox.cooking.data.local.BackupArchiveManager.readManifestOnly(tempFile.inputStream().buffered())
+                val localRecipes = repository.recipeDao.getAllRecipesWithDetailsSync()
+                val diffResult = com.aetnox.cooking.data.local.BackupArchiveManager.diffWithLocalDatabase(
+                    manifest = manifest,
+                    localRecipes = localRecipes
+                )
+
+                val defaultSelected = (diffResult.newRecipes + diffResult.changedRecipes)
+                    .map { it.manifestItem.recipeId }
+                    .toSet()
+
+                _uiState.value = _uiState.value.copy(
+                    isPreviewingBackup = false,
+                    selectiveRestoreProgressText = null,
+                    backupDiffResult = diffResult,
+                    previewTempFile = tempFile,
+                    selectedRestoreRecipeIds = defaultSelected
+                )
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isPreviewingBackup = false,
+                    selectiveRestoreProgressText = null,
+                    error = AppLocaleManager.tr("Ошибка чтения архива: ${e.localizedMessage}", "Failed to read archive: ${e.localizedMessage}")
+                )
+            }
+        }
+    }
+
+    fun toggleSelectRecipeForRestore(recipeId: String) {
+        val current = _uiState.value.selectedRestoreRecipeIds.toMutableSet()
+        if (current.contains(recipeId)) current.remove(recipeId) else current.add(recipeId)
+        _uiState.value = _uiState.value.copy(selectedRestoreRecipeIds = current)
+    }
+
+    fun selectAllForRestore() {
+        val allIds = _uiState.value.backupDiffResult?.manifest?.recipes?.map { it.recipeId }?.toSet() ?: emptySet()
+        _uiState.value = _uiState.value.copy(selectedRestoreRecipeIds = allIds)
+    }
+
+    fun deselectAllForRestore() {
+        _uiState.value = _uiState.value.copy(selectedRestoreRecipeIds = emptySet())
+    }
+
+    private suspend fun prepareBackupExtraData(context: Context): Triple<List<com.aetnox.cooking.data.local.BackupCollectionDto>, List<com.aetnox.cooking.data.local.BackupAuthorDto>, com.aetnox.cooking.data.local.BackupSettingsDto> {
+        val colDao = repository.localCollectionDao
+        val cols = colDao?.getAllCollectionsSync().orEmpty().map { col ->
+            val rIds = colDao?.getRecipeIdsForCollection(col.collectionId).orEmpty()
+            com.aetnox.cooking.data.local.BackupCollectionDto(
+                collectionId = col.collectionId,
+                title = col.title,
+                description = col.description,
+                slug = col.slug,
+                isPublic = col.isPublic,
+                accessCode = col.accessCode,
+                createdAt = col.createdAt,
+                updatedAt = col.updatedAt,
+                coverUri = col.coverUri,
+                isCloud = col.isCloud,
+                recipeIds = rIds
+            )
+        }
+
+        val authorDao = repository.favoriteAuthorDao
+        val authors = authorDao?.getAllFavoriteAuthorsSync().orEmpty().map { a ->
+            com.aetnox.cooking.data.local.BackupAuthorDto(
+                authorSlug = a.authorSlug,
+                displayName = a.displayName,
+                addedAt = a.addedAt,
+                lastCheckedAt = a.lastCheckedAt
+            )
+        }
+
+        val appSettings = com.aetnox.cooking.data.local.AppSettingsManager.getSettings(context)
+        val settingsDto = com.aetnox.cooking.data.local.BackupSettingsDto(
+            themeStyle = appSettings.themeStyle.name,
+            syncMode = appSettings.syncMode.name,
+            maxBackupStorageMb = appSettings.maxBackupStorageMb,
+            maxBackupCount = appSettings.maxBackupCount,
+            defaultMediaPreset = appSettings.defaultMediaPreset.name,
+            handsFreeVoiceEnabled = appSettings.handsFreeVoiceEnabled
+        )
+
+        return Triple(cols, authors, settingsDto)
+    }
+
+    fun executeSelectiveRestore(context: Context, restoreAll: Boolean = false, onSuccess: () -> Unit = {}) {
+        val tempFile = _uiState.value.previewTempFile ?: return
+        val selectedIds = if (restoreAll) null else _uiState.value.selectedRestoreRecipeIds
+
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isRestoringSelective = true,
+                selectiveRestoreProgressText = AppLocaleManager.tr("Восстановление рецептов...", "Restoring recipes...")
+            )
+            try {
+                com.aetnox.cooking.data.local.BackupArchiveManager.restoreSelectedRecipes(
+                    context = context,
+                    zipFile = tempFile,
+                    selectedRecipeIds = selectedIds,
+                    recipeDao = repository.recipeDao,
+                    localCollectionDao = repository.localCollectionDao,
+                    favoriteAuthorDao = repository.favoriteAuthorDao,
+                    onProgress = { _, text ->
+                        _uiState.value = _uiState.value.copy(selectiveRestoreProgressText = text)
+                    }
+                )
+                tempFile.delete()
+                _uiState.value = _uiState.value.copy(
+                    isRestoringSelective = false,
+                    selectiveRestoreProgressText = null,
+                    backupDiffResult = null,
+                    previewTempFile = null,
+                    message = AppLocaleManager.tr("🎉 Восстановление успешно завершено!", "🎉 Restore successfully completed!")
+                )
+                onSuccess()
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isRestoringSelective = false,
+                    selectiveRestoreProgressText = null,
+                    error = AppLocaleManager.tr("Ошибка восстановления: ${e.localizedMessage}", "Restore failed: ${e.localizedMessage}")
+                )
+            }
+        }
+    }
+
+    fun dismissBackupPreview() {
+        _uiState.value.previewTempFile?.delete()
+        _uiState.value = _uiState.value.copy(
+            backupDiffResult = null,
+            previewTempFile = null,
+            selectedRestoreRecipeIds = emptySet()
+        )
+    }
+
+    fun dismissQuotaAlert() {
+        _uiState.value = _uiState.value.copy(quotaAlert = null)
+    }
+
+    fun updateMaxStorageLimit(context: Context, newLimitMb: Int) {
+        viewModelScope.launch {
+            com.aetnox.cooking.data.local.AppSettingsManager.setMaxBackupStorageMb(context, newLimitMb)
+            _uiState.value = _uiState.value.copy(quotaAlert = null)
+        }
+    }
+
+    fun performDriveSync(context: Context) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isSyncing = true,
+                syncResultMessage = null
+            )
+            val res = com.aetnox.cooking.data.local.DriveSyncManager.performSync(context, repository)
+            res.onSuccess { r ->
+                _uiState.value = _uiState.value.copy(
+                    isSyncing = false,
+                    syncResultMessage = r.message
+                )
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isSyncing = false,
+                    syncResultMessage = AppLocaleManager.tr("❌ Ошибка синхронизации: ${err.localizedMessage}", "❌ Sync error: ${err.localizedMessage}")
+                )
+            }
+        }
+    }
+
+    fun setSyncEnabled(context: Context, enabled: Boolean) {
+        viewModelScope.launch {
+            com.aetnox.cooking.data.local.AppSettingsManager.setSyncEnabled(context, enabled)
+            if (enabled && !com.aetnox.cooking.data.remote.drive.GoogleDriveManager.isDriveAuthorized(context)) {
+                _uiState.value = _uiState.value.copy(
+                    message = AppLocaleManager.tr("Для работы синхронизации авторизуйте доступ к Google Диску", "To use sync, authorize access to Google Drive")
+                )
+            }
+        }
+    }
+
+    fun setSyncMode(context: Context, mode: com.aetnox.cooking.data.local.SyncMode) {
+        viewModelScope.launch {
+            com.aetnox.cooking.data.local.AppSettingsManager.setSyncMode(context, mode)
         }
     }
 

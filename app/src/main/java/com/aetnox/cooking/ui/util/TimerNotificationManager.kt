@@ -6,6 +6,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import com.aetnox.cooking.domain.timer.RecipeTimer
+import com.aetnox.cooking.domain.timer.TimerPhase
+import com.aetnox.cooking.domain.timer.TimerParser
 import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.os.Build
@@ -46,7 +49,11 @@ object TimerNotificationManager {
         recipeTitle: String,
         stepNumber: Int,
         secondsRemaining: Int,
-        timerLabel: String = ""
+        timerLabel: String = "",
+        timer: RecipeTimer? = null,
+        currentPhaseIndex: Int = 0,
+        temperature: String? = null,
+        isPaused: Boolean = false
     ) {
         createNotificationChannel(context)
 
@@ -98,19 +105,57 @@ object TimerNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val toggleIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = "com.aetnox.cooking.TOGGLE_TIMER"
+            putExtra("RECIPE_ID", recipeId)
+            putExtra("STEP_NUMBER", stepNumber)
+            putExtra("NOTIFICATION_ID", notificationId)
+        }
+        val togglePendingIntent = PendingIntent.getBroadcast(
+            context,
+            notificationId * 10 + 3,
+            toggleIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val formattedTime = com.aetnox.cooking.ui.viewmodel.StepTimerParser.formatTime(secondsRemaining)
-        val text = AppLocaleManager.tr("Шаг $stepNumber • Осталось: $formattedTime", "Step $stepNumber • Left: $formattedTime")
+        
+        val phase = timer?.phases?.getOrNull(currentPhaseIndex)
+        val nextPhase = timer?.phases?.getOrNull(currentPhaseIndex + 1)
+
+        val title = buildString {
+            if (timer != null && timer.phases.size > 1) {
+                append(AppLocaleManager.tr("Фаза ${currentPhaseIndex + 1}/${timer.phases.size}: ", "Phase ${currentPhaseIndex + 1}/${timer.phases.size}: "))
+            }
+            append(phase?.name ?: timerLabel.ifBlank { "⏱️ $recipeTitle" })
+        }
+
+        val text = buildString {
+            if (isPaused) append(AppLocaleManager.tr("⏸ Пауза • ", "⏸ Paused • "))
+            append(AppLocaleManager.tr("Осталось: $formattedTime", "Left: $formattedTime"))
+            if (nextPhase != null) {
+                append(AppLocaleManager.tr(" | Далее: Фаза ${currentPhaseIndex + 2} — ${nextPhase.timeMinutes} мин", " | Next: Phase ${currentPhaseIndex + 2} — ${nextPhase.timeMinutes} min"))
+                if (nextPhase.name != null) append(" (${nextPhase.name})")
+            }
+        }
+        
+        val subText = buildString {
+            append(AppLocaleManager.tr("Блюдо «$recipeTitle» • Шаг $stepNumber", "Dish \"$recipeTitle\" • Step $stepNumber"))
+            if (temperature != null) append(" • $temperature")
+        }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("⏱️ $recipeTitle")
+            .setContentTitle(title)
             .setContentText(text)
+            .setSubText(subText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(contentPendingIntent)
             .addAction(0, AppLocaleManager.tr("+1 мин", "+1 min"), addMinPendingIntent)
+            .addAction(0, if (isPaused) AppLocaleManager.tr("Продолжить", "Resume") else AppLocaleManager.tr("Пауза", "Pause"), togglePendingIntent)
             .addAction(0, AppLocaleManager.tr("Сбросить", "Reset"), resetPendingIntent)
 
         runCatching {
@@ -124,7 +169,10 @@ object TimerNotificationManager {
         recipeId: Long,
         recipeTitle: String,
         stepNumber: Int,
-        timerLabel: String = ""
+        timerLabel: String = "",
+        timer: RecipeTimer? = null,
+        currentPhaseIndex: Int = 0,
+        temperature: String? = null
     ) {
         createNotificationChannel(context)
 
@@ -180,11 +228,33 @@ object TimerNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val text = if (stepNumber > 0) {
-            AppLocaleManager.tr("Блюдо «$recipeTitle» • Шаг $stepNumber завершён!", "Dish \"$recipeTitle\" • Step $stepNumber completed!")
+        val phase = timer?.phases?.getOrNull(currentPhaseIndex)
+        val nextPhase = timer?.phases?.getOrNull(currentPhaseIndex + 1)
+        
+        val isFinalPhase = timer == null || currentPhaseIndex >= timer.phases.size - 1
+
+        val title = if (isFinalPhase) {
+            AppLocaleManager.tr("Таймер завершён!", "Timer completed!")
         } else {
-            val fallbackLabel = AppLocaleManager.tr("Таймер", "Timer")
-            AppLocaleManager.tr("Блюдо «$recipeTitle» • ${timerLabel.ifBlank { fallbackLabel }} завершён!", "Dish \"$recipeTitle\" • ${timerLabel.ifBlank { fallbackLabel }} completed!")
+            AppLocaleManager.tr("Фаза завершена!", "Phase completed!")
+        }
+
+        val text = buildString {
+            if (timer != null && timer.phases.size > 1) {
+                append("Фаза ${currentPhaseIndex + 1} (${phase?.name ?: "Таймер"}) завершена. ")
+            } else {
+                append(AppLocaleManager.tr("Блюдо «$recipeTitle» • Шаг $stepNumber завершён! ", "Dish \"$recipeTitle\" • Step $stepNumber completed! "))
+            }
+            
+            if (nextPhase != null) {
+                append(AppLocaleManager.tr("Далее: Фаза ${currentPhaseIndex + 2} — ${nextPhase.timeMinutes} мин", "Next: Phase ${currentPhaseIndex + 2} — ${nextPhase.timeMinutes} min"))
+                if (nextPhase.name != null) append(" (${nextPhase.name})")
+            }
+        }
+        
+        val subText = buildString {
+            append(AppLocaleManager.tr("Блюдо «$recipeTitle» • Шаг $stepNumber", "Dish \"$recipeTitle\" • Step $stepNumber"))
+            if (temperature != null) append(" • $temperature")
         }
 
         val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -192,8 +262,9 @@ object TimerNotificationManager {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(AppLocaleManager.tr("⏱️ Таймер завершён!", "⏱️ Timer completed!"))
+            .setContentTitle(title)
             .setContentText(text)
+            .setSubText(subText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_EVENT)

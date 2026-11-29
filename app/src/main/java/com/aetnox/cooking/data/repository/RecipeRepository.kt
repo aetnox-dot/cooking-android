@@ -10,13 +10,98 @@ import com.aetnox.cooking.data.relation.RecipeWithDetails
 import com.aetnox.cooking.domain.exporter.RecipeExporter
 import com.aetnox.cooking.ui.util.AppLogger
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
-class RecipeRepository(private val recipeDao: RecipeDao) {
+class RecipeRepository(
+    val recipeDao: RecipeDao,
+    val favoriteAuthorDao: com.aetnox.cooking.data.dao.FavoriteAuthorDao? = null,
+    val localCollectionDao: com.aetnox.cooking.data.dao.LocalCollectionDao? = null,
+    val syncTombstoneDao: com.aetnox.cooking.data.dao.SyncTombstoneDao? = null,
+    val backendRepo: com.aetnox.cooking.data.remote.BackendRepository? = null
+) {
 
     val allRecipes: Flow<List<RecipeWithDetails>> = recipeDao.getAllRecipesWithDetails()
     val allTags: Flow<List<TagEntity>> = recipeDao.getAllTags()
 
-    fun getRecipeById(id: Long): Flow<RecipeWithDetails?> {
+    suspend fun getAllRecipesSync(): List<RecipeWithDetails> = recipeDao.getAllRecipesWithDetailsSync()
+
+    fun searchRecipesFts(query: String): Flow<List<RecipeWithDetails>> {
+        val sanitized = query.trim().replace(Regex("[*\"']"), "")
+        val ftsQuery = if (sanitized.isNotBlank()) "*$sanitized*" else ""
+        return if (ftsQuery.isNotBlank()) recipeDao.searchRecipesFts(ftsQuery) else allRecipes
+    }
+
+    suspend fun getRecipeById(id: Long): Flow<RecipeWithDetails?> {
+        return recipeDao.getRecipeWithDetailsById(id)
+    }
+
+    suspend fun getRecipeByGlobalId(recipeId: String): RecipeWithDetails? {
+        return recipeDao.getRecipeWithDetailsByGlobalIdSync(recipeId)
+    }
+
+    suspend fun runLegacyTimerMigration(context: android.content.Context) =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val prefs = context.applicationContext.getSharedPreferences("legacy_migration_prefs", android.content.Context.MODE_PRIVATE)
+            if (prefs.getBoolean("legacy_timers_migrated", false)) return@withContext
+
+            try {
+                val allSteps = recipeDao.getAllSteps()
+                allSteps.forEach { step ->
+                    if (!step.instructionText.contains("#[")) {
+                        val migratedText = com.aetnox.cooking.domain.timer.TimerParser.migrateOldTextTimer(step.instructionText)
+                        if (migratedText != step.instructionText) {
+                            recipeDao.updateStep(step.copy(instructionText = migratedText))
+                        }
+                    }
+                }
+                prefs.edit().putBoolean("legacy_timers_migrated", true).apply()
+                AppLogger.d("MIGRATION", "Legacy text timers migrated to #[...] format successfully.")
+            } catch (e: Exception) {
+                AppLogger.e("MIGRATION", "Failed to migrate legacy timers: ${e.message}")
+            }
+        }
+
+    suspend fun getRecipeByAnyId(recipeId: String): RecipeWithDetails? {
+        val longId = recipeId.toLongOrNull()
+        if (longId != null) {
+            val byId = recipeDao.getRecipeWithDetailsByIdSync(longId)
+            if (byId != null) return byId
+        }
+        val byGlobal = recipeDao.getRecipeWithDetailsByGlobalIdSync(recipeId)
+        if (byGlobal != null) return byGlobal
+        val byRcpPrefix = if (!recipeId.startsWith("rcp_")) recipeDao.getRecipeWithDetailsByGlobalIdSync("rcp_$recipeId") else null
+        if (byRcpPrefix != null) return byRcpPrefix
+        return recipeDao.getRecipeWithDetailsByCloudIdSync(recipeId)
+    }
+
+    fun getAllFavoriteAuthors(): Flow<List<com.aetnox.cooking.data.entity.FavoriteAuthorEntity>> {
+        return favoriteAuthorDao?.getAllFavoriteAuthors() ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }
+
+    suspend fun getAllFavoriteAuthorsSync(): List<com.aetnox.cooking.data.entity.FavoriteAuthorEntity> {
+        return favoriteAuthorDao?.getAllFavoriteAuthorsSync().orEmpty()
+    }
+
+    suspend fun isAuthorFavorite(authorSlug: String): Boolean {
+        return favoriteAuthorDao?.isAuthorFavoriteSync(authorSlug) ?: false
+    }
+
+    suspend fun toggleFavoriteAuthor(authorSlug: String, displayName: String): Boolean {
+        val dao = favoriteAuthorDao ?: return false
+        val isFav = dao.isAuthorFavoriteSync(authorSlug)
+        if (isFav) {
+            dao.deleteFavoriteAuthor(authorSlug)
+            return false
+        } else {
+            dao.insertFavoriteAuthor(com.aetnox.cooking.data.entity.FavoriteAuthorEntity(authorSlug = authorSlug, displayName = displayName))
+            return true
+        }
+    }
+
+    fun getRecipeByIdFlow(id: Long): Flow<RecipeWithDetails?> {
         return recipeDao.getRecipeWithDetailsById(id)
     }
 
@@ -61,6 +146,83 @@ class RecipeRepository(private val recipeDao: RecipeDao) {
         recipeDao.updateFavoriteStatus(recipeId, isFavorite)
     }
 
+    suspend fun translateAndSaveLocalRecipe(
+        context: android.content.Context,
+        recipeId: Long,
+        targetLang: String
+    ): Result<Unit> {
+        val recipeWithDetails = recipeDao.getRecipeWithDetailsByIdSync(recipeId) ?: return Result.failure(IllegalStateException("Recipe not found"))
+        val fullText = buildString {
+            append(recipeWithDetails.recipe.title)
+            append(" ")
+            append(recipeWithDetails.steps.joinToString(" ") { it.instructionText })
+        }
+        val sourceLang = com.aetnox.cooking.domain.translation.RecipeTranslator.identifyLanguage(fullText)
+            ?: return Result.failure(IllegalStateException("Language could not be identified"))
+        if (sourceLang == targetLang) return Result.success(Unit)
+
+        val dlSource = com.aetnox.cooking.domain.translation.MlKitLanguageManager.downloadModel(sourceLang)
+        val dlTarget = com.aetnox.cooking.domain.translation.MlKitLanguageManager.downloadModel(targetLang)
+        if (dlSource.isFailure || dlTarget.isFailure) {
+            return Result.failure(IllegalStateException(com.aetnox.cooking.ui.util.AppLocaleManager.tr("Не удалось скачать языковой пакет ML Kit", "Failed to download ML Kit language pack")))
+        }
+
+        val transTitle = com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.title, sourceLang, targetLang)
+        val transNotes = if (recipeWithDetails.recipe.notes.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.notes, sourceLang, targetLang) else recipeWithDetails.recipe.notes
+
+        val transPostCookNote = if (recipeWithDetails.recipe.postCookNote.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.postCookNote, sourceLang, targetLang) else recipeWithDetails.recipe.postCookNote
+        val transChefHeatingType = if (recipeWithDetails.recipe.chefHeatingType.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.chefHeatingType, sourceLang, targetLang) else recipeWithDetails.recipe.chefHeatingType
+        val transChefReadinessSign = if (recipeWithDetails.recipe.chefReadinessSign.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.chefReadinessSign, sourceLang, targetLang) else recipeWithDetails.recipe.chefReadinessSign
+        val transChefTiming = if (recipeWithDetails.recipe.chefTiming.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.chefTiming, sourceLang, targetLang) else recipeWithDetails.recipe.chefTiming
+        val transYieldUnit = if (recipeWithDetails.recipe.yieldUnit.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.yieldUnit, sourceLang, targetLang) else recipeWithDetails.recipe.yieldUnit
+
+        val transIngredients = recipeWithDetails.ingredients.map { ing ->
+            val transName = com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(ing.name, sourceLang, targetLang)
+            val transGroup = if (ing.groupName.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(ing.groupName, sourceLang, targetLang) else ing.groupName
+            val transNote = if (ing.note.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(ing.note, sourceLang, targetLang) else ing.note
+            ing.copy(name = transName, groupName = transGroup, note = transNote)
+        }
+
+        val transSteps = recipeWithDetails.steps.map { step ->
+            val transText = com.aetnox.cooking.domain.translation.RecipeTranslator.translateStep(step.instructionText, sourceLang, targetLang)
+            step.copy(instructionText = transText)
+        }
+
+        val updatedRecipe = recipeWithDetails.recipe.copy(
+            title = transTitle,
+            notes = transNotes,
+            postCookNote = transPostCookNote,
+            chefHeatingType = transChefHeatingType,
+            chefReadinessSign = transChefReadinessSign,
+            chefTiming = transChefTiming,
+            yieldUnit = transYieldUnit,
+            updatedAt = System.currentTimeMillis()
+        )
+
+        recipeDao.updateRecipe(updatedRecipe)
+        recipeDao.deleteIngredientsForRecipe(recipeId)
+        recipeDao.insertIngredients(transIngredients)
+        recipeDao.deleteStepsForRecipe(recipeId)
+        recipeDao.insertSteps(transSteps)
+
+        if (recipeWithDetails.tags.isNotEmpty()) {
+            recipeDao.deleteRecipeTagCrossRefs(recipeId)
+            val translatedTagNames = recipeWithDetails.tags.map { tag ->
+                com.aetnox.cooking.domain.translation.RecipeTranslator.translateTag(context, tag.name, sourceLang, targetLang)
+            }
+            for (tagName in translatedTagNames) {
+                var tagEntity = recipeDao.getTagByName(tagName)
+                if (tagEntity == null) {
+                    val tagId = recipeDao.insertTag(com.aetnox.cooking.data.entity.TagEntity(name = tagName))
+                    tagEntity = com.aetnox.cooking.data.entity.TagEntity(id = tagId, name = tagName)
+                }
+                recipeDao.insertRecipeTagCrossRef(com.aetnox.cooking.data.entity.RecipeTagCrossRef(recipeId = recipeId, tagId = tagEntity.id))
+            }
+        }
+
+        return Result.success(Unit)
+    }
+
     suspend fun updateRecipeCartStatus(recipeId: Long, isInCart: Boolean) {
         AppLogger.d("REPO", "updateRecipeCartStatus: recipeId=$recipeId, isInCart=$isInCart")
         recipeDao.updateCartStatus(recipeId, isInCart)
@@ -99,13 +261,56 @@ class RecipeRepository(private val recipeDao: RecipeDao) {
         recipeDao.insertIngredients(updatedIngredients)
     }
 
+    suspend fun removeTombstonesForRecipe(recipeId: String, cloudId: String? = null) {
+        if (recipeId.isNotBlank()) syncTombstoneDao?.deleteTombstone(recipeId)
+        if (!cloudId.isNullOrBlank()) syncTombstoneDao?.deleteTombstone(cloudId)
+    }
+
     suspend fun deleteRecipe(id: Long) {
-        recipeDao.deleteRecipeById(id)
+        val recipe = recipeDao.getRecipeWithDetailsByIdSync(id)?.recipe
+        if (recipe != null) {
+            val rcpId = if (recipe.recipeId.isNotBlank()) recipe.recipeId else RecipeEntity.generateRecipeId(recipe.cloudId)
+            syncTombstoneDao?.insertTombstone(com.aetnox.cooking.data.entity.SyncTombstoneEntity(recipeId = rcpId, deletedAt = System.currentTimeMillis()))
+            if (!recipe.cloudId.isNullOrBlank()) {
+                syncTombstoneDao?.insertTombstone(com.aetnox.cooking.data.entity.SyncTombstoneEntity(recipeId = recipe.cloudId, deletedAt = System.currentTimeMillis()))
+            }
+        }
+        recipeDao.deleteRecipeWithFts(id)
     }
 
     suspend fun exportFullBackupJson(): String {
-        val all = recipeDao.getAllRecipesWithDetailsSync()
-        return RecipeExporter.exportDatabaseToJson(all)
+        val allRecipes = recipeDao.getAllRecipesWithDetailsSync()
+        val allCols = localCollectionDao?.getAllCollectionsSync().orEmpty()
+        val exportCols = allCols.map { col ->
+            val rIds = localCollectionDao?.getRecipeIdsForCollection(col.collectionId).orEmpty()
+            com.aetnox.cooking.domain.exporter.ExportableCollection(
+                collectionId = col.collectionId,
+                title = col.title,
+                description = col.description,
+                slug = col.slug,
+                isPublic = col.isPublic,
+                accessCode = col.accessCode,
+                createdAt = col.createdAt,
+                updatedAt = col.updatedAt,
+                coverUri = col.coverUri,
+                isCloud = col.isCloud,
+                recipeIds = rIds
+            )
+        }
+        val allAuthors = favoriteAuthorDao?.getAllFavoriteAuthorsSync().orEmpty()
+        val exportAuthors = allAuthors.map { a ->
+            com.aetnox.cooking.domain.exporter.ExportableAuthor(
+                authorSlug = a.authorSlug,
+                displayName = a.displayName,
+                addedAt = a.addedAt,
+                lastCheckedAt = a.lastCheckedAt
+            )
+        }
+        return RecipeExporter.exportDatabaseToJson(
+            recipes = allRecipes,
+            collections = exportCols,
+            authors = exportAuthors
+        )
     }
 
     suspend fun exportSingleRecipeJson(recipeId: Long): String {
@@ -116,8 +321,38 @@ class RecipeRepository(private val recipeDao: RecipeDao) {
 
     suspend fun importFullBackupJson(jsonStr: String) {
         val imported = RecipeExporter.importDatabaseFromJson(jsonStr)
-        // Атомарно: либо вся база заменена, либо осталась прежней (парсинг — до транзакции)
-        recipeDao.replaceAllData(imported)
+        val importedRecipes = imported.recipes.map { RecipeExporter.exportableToRecipeWithDetails(it) }
+        recipeDao.replaceAllData(importedRecipes)
+
+        if (imported.collections.isNotEmpty() && localCollectionDao != null) {
+            imported.collections.forEach { c ->
+                val colEntity = com.aetnox.cooking.data.entity.LocalCollectionEntity(
+                    collectionId = c.collectionId,
+                    title = c.title,
+                    description = c.description,
+                    slug = c.slug,
+                    isPublic = c.isPublic,
+                    accessCode = c.accessCode,
+                    createdAt = c.createdAt,
+                    updatedAt = c.updatedAt,
+                    coverUri = c.coverUri,
+                    isCloud = c.isCloud
+                )
+                localCollectionDao.saveCollectionWithRecipes(colEntity, c.recipeIds)
+            }
+        }
+
+        if (imported.authors.isNotEmpty() && favoriteAuthorDao != null) {
+            imported.authors.forEach { a ->
+                val authorEntity = com.aetnox.cooking.data.entity.FavoriteAuthorEntity(
+                    authorSlug = a.authorSlug,
+                    displayName = a.displayName,
+                    addedAt = a.addedAt,
+                    lastCheckedAt = a.lastCheckedAt
+                )
+                favoriteAuthorDao.insertFavoriteAuthor(authorEntity)
+            }
+        }
     }
 
     suspend fun importSingleRecipeJson(jsonStr: String): Long {
@@ -244,4 +479,350 @@ class RecipeRepository(private val recipeDao: RecipeDao) {
 
         return recipeDao.getRecipeWithDetailsByIdSync(recipeId)!!
     }
+
+    suspend fun saveRecipesAsCollection(collectionName: String, recipeIds: List<Long>) {
+        val trimmed = collectionName.trim()
+        if (trimmed.isEmpty() || recipeIds.isEmpty()) return
+        var tag = recipeDao.getTagByName(trimmed)
+        if (tag == null) {
+            val tagId = recipeDao.insertTag(com.aetnox.cooking.data.entity.TagEntity(name = trimmed))
+            tag = com.aetnox.cooking.data.entity.TagEntity(id = tagId, name = trimmed)
+        }
+        for (rId in recipeIds) {
+            recipeDao.insertRecipeTagCrossRef(com.aetnox.cooking.data.entity.RecipeTagCrossRef(recipeId = rId, tagId = tag.id))
+        }
+    }
+
+    // ─── ЛОКАЛЬНЫЕ ПОДБОРКИ ───
+
+    fun getAllLocalCollections(): Flow<List<com.aetnox.cooking.data.entity.LocalCollectionEntity>> {
+        return localCollectionDao?.getAllCollections() ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }
+
+    fun getAllLocalCollectionCrossRefs(): Flow<List<com.aetnox.cooking.data.entity.LocalCollectionRecipeCrossRef>> {
+        return localCollectionDao?.getAllCrossRefs() ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }
+
+    suspend fun getLocalCollectionById(id: String): com.aetnox.cooking.data.entity.LocalCollectionEntity? {
+        return localCollectionDao?.getCollectionById(id)
+    }
+
+    suspend fun getRecipeIdsForLocalCollection(collectionId: String): List<String> {
+        return localCollectionDao?.getRecipeIdsForCollection(collectionId) ?: emptyList()
+    }
+
+    suspend fun saveLocalCollection(
+        collection: com.aetnox.cooking.data.entity.LocalCollectionEntity,
+        recipeIds: List<String>
+    ) {
+        localCollectionDao?.saveCollectionWithRecipes(collection, recipeIds)
+    }
+
+    suspend fun toggleRecipeInCollection(collectionId: String, recipeId: String, add: Boolean) {
+        val targetGlobalId = if (recipeId.all { it.isDigit() }) {
+            recipeId.toLongOrNull()?.let { id -> recipeDao.getRecipeWithDetailsByIdSync(id)?.recipe?.recipeId } ?: recipeId
+        } else {
+            recipeId
+        }
+        val currentIds = getRecipeIdsForLocalCollection(collectionId).toMutableList()
+        if (add) {
+            if (!currentIds.contains(targetGlobalId)) currentIds.add(targetGlobalId)
+        } else {
+            currentIds.remove(targetGlobalId)
+            recipeId.toLongOrNull()?.let { numericId ->
+                recipeDao.getRecipeWithDetailsByIdSync(numericId)?.recipe?.recipeId?.let { globalId ->
+                    currentIds.remove(globalId)
+                }
+            }
+        }
+        val col = getLocalCollectionById(collectionId)
+        if (col != null) {
+            saveLocalCollection(col, currentIds)
+        }
+    }
+
+    suspend fun deleteCollection(collectionId: String): Result<Unit> {
+        val col = localCollectionDao?.getCollectionById(collectionId)
+        if (col != null && col.isCloud) {
+            val serverId = col.slug.ifBlank { col.accessCode?.ifBlank { null } } ?: col.collectionId
+            deleteCloudCollection(serverId)
+        }
+        localCollectionDao?.deleteCollection(collectionId)
+        return Result.success(Unit)
+    }
+
+    suspend fun deleteLocalCollection(collectionId: String) {
+        deleteCollection(collectionId)
+    }
+
+    // ─── СЕТЕВЫЕ ВЫЗОВЫ СОЦ-СЛОЯ V4 ───
+
+    suspend fun getAuthorProfile(slug: String): Result<com.aetnox.cooking.data.remote.model.AuthorProfileResponse> {
+        return backendRepo?.getAuthorProfile(slug) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun getPublicCollection(slug: String, collectionSlug: String, code: String? = null): Result<com.aetnox.cooking.data.remote.model.CollectionDetailResponse> {
+        return backendRepo?.getPublicCollection(slug, collectionSlug, code) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun listMyCollections(): Result<com.aetnox.cooking.data.remote.model.CollectionsListResponse> {
+        return backendRepo?.listMyCollections() ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun saveCollection(request: com.aetnox.cooking.data.remote.model.CollectionSaveRequest): Result<com.aetnox.cooking.data.remote.model.CollectionSaveResponse> {
+        return backendRepo?.saveCollection(request) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun getCollectionDetail(collectionId: String, code: String? = null): Result<com.aetnox.cooking.data.remote.model.CollectionDetailResponse> {
+        return backendRepo?.getCollectionDetail(collectionId, code) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun deleteCloudCollection(collectionId: String): Result<com.aetnox.cooking.data.remote.model.SuccessResponse> {
+        return backendRepo?.deleteCollection(collectionId) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun getCollectionByAccessCode(code: String): Result<com.aetnox.cooking.data.remote.model.CollectionDetailResponse> {
+        return backendRepo?.getCollectionByAccessCode(code) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun getCloudRecipe(recipeId: String): Result<com.aetnox.cooking.data.remote.model.CloudRecipeResponse> {
+        return backendRepo?.getCloudRecipe(recipeId) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun ensureRecipeUploadedToCloud(item: RecipeWithDetails, isPublic: Boolean = true): String {
+        val existingCloudId = item.recipe.cloudId?.ifBlank { null }
+        if (!existingCloudId.isNullOrBlank()) {
+            return existingCloudId
+        }
+        val recipeIdToUse = item.recipe.cloudId?.takeIf { it.isNotBlank() } ?: item.recipe.recipeId
+        val jsonStr = exportSingleRecipeJson(item.recipe.id)
+        val uploadRes = backendRepo?.uploadRecipe(
+            recipeId = recipeIdToUse,
+            payloadJson = jsonStr,
+            isPublic = isPublic
+        ) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+
+        val resp = uploadRes.getOrThrow()
+        updateRecipeCloudInfo(item.recipe.id, resp.recipeId, resp.accessCode)
+        return resp.recipeId
+    }
+
+    data class CloudRatingState(
+        val ratingAvg: Double,
+        val ratingCount: Int,
+        val myRating: Int?
+    )
+
+    private val _cloudRatings = MutableStateFlow<Map<String, CloudRatingState>>(emptyMap())
+    val cloudRatings: StateFlow<Map<String, CloudRatingState>> = _cloudRatings.asStateFlow()
+
+    fun updateRatingCache(recipeId: String, ratingAvg: Double, ratingCount: Int, myRating: Int?) {
+        _cloudRatings.update { it + (recipeId to CloudRatingState(ratingAvg, ratingCount, myRating)) }
+    }
+
+    fun getCachedRating(recipeId: String): CloudRatingState? = _cloudRatings.value[recipeId]
+
+    suspend fun rateRecipe(recipeId: String, score: Int): Result<com.aetnox.cooking.data.remote.model.RateRecipeResponse> {
+        val res = backendRepo?.rateRecipe(recipeId, score) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+        res.onSuccess { resp ->
+            updateRatingCache(recipeId, resp.ratingAvg, resp.ratingCount, resp.myRating)
+            val local = getRecipeByAnyId(recipeId)
+            if (local != null && resp.myRating != null) {
+                recipeDao.updateRecipe(local.recipe.copy(rating = resp.myRating, updatedAt = System.currentTimeMillis()))
+            }
+        }
+        return res
+    }
+
+    suspend fun removeRecipeRating(recipeId: String): Result<com.aetnox.cooking.data.remote.model.RateRecipeResponse> {
+        val res = backendRepo?.removeRecipeRating(recipeId) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+        res.onSuccess { resp ->
+            updateRatingCache(recipeId, resp.ratingAvg, resp.ratingCount, resp.myRating)
+            val local = getRecipeByAnyId(recipeId)
+            if (local != null) {
+                recipeDao.updateRecipe(local.recipe.copy(rating = 0, updatedAt = System.currentTimeMillis()))
+            }
+        }
+        return res
+    }
+
+    suspend fun getAuthors(page: Int = 0, limit: Int = 20, query: String? = null): Result<com.aetnox.cooking.data.remote.model.AuthorsResponse> {
+        return backendRepo?.getAuthors(page, limit, query) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun getPublicCollections(page: Int = 0, limit: Int = 20, query: String? = null): Result<com.aetnox.cooking.data.remote.model.PublicCollectionsResponse> {
+        return backendRepo?.getPublicCollections(page, limit, query) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun listMyRecipes(): Result<com.aetnox.cooking.data.remote.model.RecipesListResponse> {
+        return backendRepo?.listMyRecipes() ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun listPublicRecipes(page: Int = 0, limit: Int = 20): Result<com.aetnox.cooking.data.remote.model.RecipesListResponse> {
+        return backendRepo?.listPublicRecipes(page, limit) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun searchCloudRecipes(query: String, page: Int = 0): Result<com.aetnox.cooking.data.remote.model.RecipeSearchResponse> {
+        return backendRepo?.searchCloudRecipes(query, page) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun getRecipeByAccessCode(code: String): Result<com.aetnox.cooking.data.remote.model.CloudRecipeByCodeResponse> {
+        return backendRepo?.getRecipeByAccessCode(code) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    }
+
+    suspend fun changeRecipeVisibility(recipeId: String, isPublic: Boolean): Result<com.aetnox.cooking.data.remote.model.SuccessResponse> {
+        val res = backendRepo?.changeRecipeVisibility(recipeId, isPublic) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+        res.onFailure { err ->
+            if (err is com.aetnox.cooking.data.remote.ApiException && err.httpCode == 404) {
+                handleRecipe404(recipeId)
+            }
+        }
+        return res
+    }
+
+    suspend fun deleteCloudRecipe(recipeId: String): Result<com.aetnox.cooking.data.remote.model.SuccessResponse> {
+        val res = backendRepo?.deleteCloudRecipe(recipeId) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+        if (res.isSuccess || (res.exceptionOrNull() as? com.aetnox.cooking.data.remote.ApiException)?.httpCode == 404) {
+            handleRecipe404(recipeId)
+        }
+        return res
+    }
+
+    suspend fun handleRecipe404(recipeIdOrCloudId: String) {
+        val local = getRecipeByAnyId(recipeIdOrCloudId)
+        if (local != null) {
+            recipeDao.updateCloudInfo(local.recipe.id, null, null)
+        }
+    }
+
+    suspend fun handleCollection404(collectionId: String) {
+        val col = localCollectionDao?.getCollectionById(collectionId)
+        if (col != null) {
+            val updated = col.copy(
+                isCloud = false,
+                isPublic = false,
+                accessCode = null,
+                slug = ""
+            )
+            localCollectionDao.insertCollection(updated)
+        }
+    }
+
+    suspend fun reconcileMyCloudRecipes(serverCloudIds: Set<String>) {
+        val all = recipeDao.getAllRecipesWithDetailsSync()
+        for (item in all) {
+            val cId = item.recipe.cloudId
+            if (!cId.isNullOrBlank() && !serverCloudIds.contains(cId)) {
+                recipeDao.updateCloudInfo(item.recipe.id, null, null)
+            }
+        }
+    }
+
+    suspend fun reconcileMyCloudCollections(serverCollectionIds: Set<String>) {
+        val allCols = localCollectionDao?.getAllCollectionsSync().orEmpty()
+        for (col in allCols) {
+            if (col.isCloud) {
+                val idToCheck = col.slug.ifBlank { col.accessCode?.ifBlank { null } } ?: col.collectionId
+                if (!serverCollectionIds.contains(idToCheck) && !serverCollectionIds.contains(col.collectionId)) {
+                    localCollectionDao?.insertCollection(
+                        col.copy(isCloud = false, isPublic = false, accessCode = null, slug = "")
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun unpublishCollectionFromServer(collectionId: String): Result<Unit> {
+        val col = localCollectionDao?.getCollectionById(collectionId)
+        val serverId = if (col?.isCloud == true) col.collectionId else collectionId
+        val res = deleteCloudCollection(serverId)
+        if (res.isSuccess || (res.exceptionOrNull() as? com.aetnox.cooking.data.remote.ApiException)?.httpCode == 404) {
+            if (col != null) {
+                localCollectionDao?.insertCollection(
+                    col.copy(isCloud = false, isPublic = false, accessCode = null, slug = "")
+                )
+            }
+            return Result.success(Unit)
+        }
+        return Result.failure(res.exceptionOrNull() ?: Exception("Не удалось удалить подборку с сервера"))
+    }
+
+    suspend fun publishCollectionToCloud(
+        collectionId: String,
+        isPublic: Boolean
+    ): Result<com.aetnox.cooking.data.remote.model.CollectionSaveResponse> {
+        val col = localCollectionDao?.getCollectionById(collectionId)
+            ?: return Result.failure(IllegalStateException("Подборка не найдена в базе"))
+
+        val recipeIds = getRecipeIdsForLocalCollection(collectionId)
+        val cloudIds = mutableListOf<String>()
+
+        for (rId in recipeIds) {
+            val fullRecipe = getRecipeByAnyId(rId)
+                ?: return Result.failure(IllegalStateException("Рецепт $rId не найден в локальной базе"))
+
+            val existingCId = fullRecipe.recipe.cloudId?.ifBlank { null }
+            if (existingCId != null) {
+                cloudIds.add(existingCId)
+            } else {
+                val uploadResult = runCatching {
+                    ensureRecipeUploadedToCloud(fullRecipe, isPublic)
+                }
+                if (uploadResult.isFailure) {
+                    val ex = uploadResult.exceptionOrNull() ?: Exception("Не удалось выгрузить рецепт ${fullRecipe.recipe.title}")
+                    return Result.failure(ex)
+                }
+                cloudIds.add(uploadResult.getOrThrow())
+            }
+        }
+
+        val targetServerCollectionId = if (col.isCloud) col.collectionId else null
+        val req = com.aetnox.cooking.data.remote.model.CollectionSaveRequest(
+            collectionId = targetServerCollectionId,
+            title = col.title,
+            description = col.description,
+            slug = col.slug.ifBlank { null },
+            isPublic = isPublic,
+            recipes = cloudIds
+        )
+
+        val saveRes = saveCollection(req)
+        saveRes.onSuccess { resp ->
+            if (resp.collectionId != col.collectionId) {
+                localCollectionDao?.deleteCollection(col.collectionId)
+            }
+            val updated = col.copy(
+                collectionId = resp.collectionId,
+                isCloud = true,
+                isPublic = isPublic,
+                slug = resp.slug,
+                accessCode = resp.accessCode
+            )
+            localCollectionDao?.saveCollectionWithRecipes(updated, recipeIds)
+        }
+        return saveRes
+    }
+
+    suspend fun changeCollectionVisibility(collectionId: String, isPublic: Boolean): Result<Unit> {
+        val col = localCollectionDao?.getCollectionById(collectionId)
+        val serverId = if (col?.isCloud == true) col.collectionId else collectionId
+        val req = com.aetnox.cooking.data.remote.model.CollectionSaveRequest(
+            collectionId = serverId,
+            isPublic = isPublic
+        )
+        val res = saveCollection(req)
+        return if (res.isSuccess) {
+            if (col != null) {
+                localCollectionDao?.insertCollection(col.copy(isPublic = isPublic))
+            }
+            Result.success(Unit)
+        } else {
+            val err = res.exceptionOrNull()
+            if (err is com.aetnox.cooking.data.remote.ApiException && err.httpCode == 404) {
+                handleCollection404(collectionId)
+            }
+            Result.failure(err ?: Exception("Failed to change visibility"))
+        }
+    }
 }
+

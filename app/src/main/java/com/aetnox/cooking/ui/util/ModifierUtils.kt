@@ -20,32 +20,27 @@ import androidx.compose.ui.platform.LocalHapticFeedback
  */
 fun Modifier.mechanicalClickable(
     enabled: Boolean = true,
+    indication: androidx.compose.foundation.Indication? = null,
+    hapticType: HapticFeedbackType? = com.aetnox.cooking.ui.theme.CookinHaptic.Tap,
+    interactionSource: MutableInteractionSource? = null,
     onClick: () -> Unit
 ): Modifier = composed {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val source = interactionSource ?: remember { MutableInteractionSource() }
     val haptic = LocalHapticFeedback.current
-
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.97f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "mechanicalScale"
-    )
+    val pressProgress = com.aetnox.cooking.ui.theme.rememberPressProgress(source, enabled)
 
     this
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            val p = pressProgress.value
+            scaleX = 1f - 0.07f * p
+            scaleY = 1f - 0.07f * p
         }
         .clickable(
-            interactionSource = interactionSource,
-            indication = null,
+            interactionSource = source,
+            indication = indication,
             enabled = enabled,
             onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (hapticType != null) haptic.performHapticFeedback(hapticType)
                 onClick()
             }
         )

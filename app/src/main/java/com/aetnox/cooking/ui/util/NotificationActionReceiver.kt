@@ -11,7 +11,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val stepNumber = intent.getIntExtra("STEP_NUMBER", -1)
         val notificationId = intent.getIntExtra("NOTIFICATION_ID", -1)
 
-        if (notificationId != -1) {
+        // При переключении паузы уведомление пересоздаётся менеджером — здесь не снимаем
+        if (notificationId != -1 && intent.action != "com.aetnox.cooking.TOGGLE_TIMER") {
             runCatching {
                 NotificationManagerCompat.from(context).cancel(notificationId)
             }
@@ -31,6 +32,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
             "com.aetnox.cooking.RESET_TIMER" -> {
                 if (recipeId > 0 && stepNumber >= 0) {
                     ActiveCookingManager.resetTimer(context, recipeId, stepNumber)
+                }
+            }
+            "com.aetnox.cooking.TOGGLE_TIMER" -> {
+                if (recipeId > 0 && stepNumber >= 0) {
+                    ActiveCookingManager.toggleTimerState(context, recipeId, stepNumber)
                 }
             }
         }

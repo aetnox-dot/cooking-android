@@ -1,17 +1,28 @@
 package com.aetnox.cooking.ui.theme
 
+import android.app.Activity
 import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import kotlinx.coroutines.launch
+import androidx.compose.ui.text.font.FontFamily
+import com.aetnox.cooking.data.local.AppFont
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 
 /**
  * Доступные темы оформления.
@@ -125,16 +136,23 @@ object ThemeManager {
     private const val KEY_THEME = "app_theme"
 
     val currentTheme = mutableStateOf(AppTheme.SYSTEM)
+    val currentStyle = mutableStateOf(com.aetnox.cooking.data.local.AppSettingsManager.getDefaultThemeStyle())
 
     fun init(context: Context) {
         currentTheme.value = read(context)
+        currentStyle.value = if (currentTheme.value == AppTheme.NOTHING) {
+            com.aetnox.cooking.data.local.AppThemeStyle.NOTHING
+        } else {
+            com.aetnox.cooking.data.local.AppThemeStyle.MATERIAL3
+        }
         CustomThemeManager.init(context)
     }
 
     fun read(context: Context): AppTheme {
         val name = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_THEME, null)
-        val defaultTheme = if (com.aetnox.cooking.data.remote.DeviceUtils.isNothingDevice()) AppTheme.NOTHING else AppTheme.SYSTEM
+        val defaultStyle = com.aetnox.cooking.data.local.AppSettingsManager.getDefaultThemeStyle()
+        val defaultTheme = if (defaultStyle == com.aetnox.cooking.data.local.AppThemeStyle.NOTHING) AppTheme.NOTHING else AppTheme.SYSTEM
         return name?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() } ?: defaultTheme
     }
 
@@ -145,11 +163,32 @@ object ThemeManager {
             .apply()
         currentTheme.value = theme
 
+        val style = if (theme == AppTheme.NOTHING) {
+            com.aetnox.cooking.data.local.AppThemeStyle.NOTHING
+        } else {
+            com.aetnox.cooking.data.local.AppThemeStyle.MATERIAL3
+        }
+        currentStyle.value = style
+
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            com.aetnox.cooking.data.local.AppSettingsManager.setThemeStyle(context, style)
+        }
+
         if (theme == AppTheme.NOTHING) {
             com.aetnox.cooking.ui.util.AppIconManager.setAppIcon(context, com.aetnox.cooking.ui.util.AppIconVariant.NOTHING)
         }
     }
+
+    fun setThemeStyle(context: Context, style: com.aetnox.cooking.data.local.AppThemeStyle) {
+        currentStyle.value = style
+        val targetTheme = if (style == com.aetnox.cooking.data.local.AppThemeStyle.NOTHING) AppTheme.NOTHING else AppTheme.SYSTEM
+        setTheme(context, targetTheme)
+    }
 }
+
+val isNothingTheme: Boolean
+    @Composable
+    get() = ThemeManager.currentTheme.value == AppTheme.NOTHING
 
 /** Три цвета-образца для превью в настройках */
 fun themePreviewSwatches(theme: AppTheme): List<Color> = when (theme) {
@@ -195,6 +234,7 @@ private val TypographyNight = Typography.copy(
     headlineMedium = Typography.headlineMedium.copy(letterSpacing = (-0.1).sp)
 )
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CookingTheme(content: @Composable () -> Unit) {
     val theme = ThemeManager.currentTheme.value
@@ -202,31 +242,117 @@ fun CookingTheme(content: @Composable () -> Unit) {
     val darkTheme = theme.alwaysDark || systemDark
 
     val context = LocalContext.current
-    val colorScheme = when (theme) {
-        AppTheme.SYSTEM -> when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            darkTheme -> HerbalDarkPalette.toDarkScheme()
-            else -> HerbalLightPalette.toLightScheme()
+
+    // Подписка ТОЛЬКО на шрифт (а не на весь AppSettings), с кэшированным initial:
+    // загрузка остальных настроек из DataStore на старте не рекомпозирует всё дерево приложения.
+    val initialFont = androidx.compose.runtime.remember(context) {
+        com.aetnox.cooking.data.local.AppSettingsManager.getCachedAppFont(context)
+    }
+    val appFontFlow = androidx.compose.runtime.remember(context) {
+        com.aetnox.cooking.data.local.AppSettingsManager.getAppFontFlow(context)
+    }
+    val appFont by appFontFlow.collectAsState(initial = initialFont)
+
+    val customPrimary = if (theme == AppTheme.CUSTOM) CustomThemeManager.customPrimary.value else Color.Unspecified
+    val customSecondary = if (theme == AppTheme.CUSTOM) CustomThemeManager.customSecondary.value else Color.Unspecified
+
+    val rawColorScheme = androidx.compose.runtime.remember(theme, darkTheme, customPrimary, customSecondary) {
+        when (theme) {
+            AppTheme.SYSTEM -> when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                    if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                darkTheme -> HerbalDarkPalette.toDarkScheme()
+                else -> HerbalLightPalette.toLightScheme()
+            }
+            AppTheme.CUSTOM ->
+                if (darkTheme) theme.darkPalette().toDarkScheme()
+                else theme.lightPalette().toLightScheme()
+            else ->
+                if (darkTheme) theme.darkPalette().toDarkScheme()
+                else theme.lightPalette().toLightScheme()
         }
-        AppTheme.CUSTOM ->
-            if (darkTheme) theme.darkPalette().toDarkScheme()
-            else theme.lightPalette().toLightScheme()
-        else ->
-            if (darkTheme) theme.darkPalette().toDarkScheme()
-            else theme.lightPalette().toLightScheme()
     }
 
-    val typography = when (theme) {
-        AppTheme.NOTHING -> TypographyNothing
-        AppTheme.BAKERY, AppTheme.GARDEN -> TypographyPlayful
-        AppTheme.NIGHT_CHEF, AppTheme.CHOCOLATE, AppTheme.NEON -> TypographyNight
-        else -> Typography
+    val animatedPrimary by androidx.compose.animation.animateColorAsState(rawColorScheme.primary, label = "primary")
+    val animatedBackground by androidx.compose.animation.animateColorAsState(rawColorScheme.background, label = "bg")
+    val animatedSurface by androidx.compose.animation.animateColorAsState(rawColorScheme.surface, label = "surface")
+    val animatedOnSurface by androidx.compose.animation.animateColorAsState(rawColorScheme.onSurface, label = "onSurface")
+
+    val colorScheme = androidx.compose.runtime.remember(
+        rawColorScheme,
+        animatedPrimary,
+        animatedBackground,
+        animatedSurface,
+        animatedOnSurface
+    ) {
+        rawColorScheme.copy(
+            primary = animatedPrimary,
+            background = animatedBackground,
+            surface = animatedSurface,
+            onSurface = animatedOnSurface
+        )
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = typography,
-        content = content
-    )
+    // Переопределяем семейство шрифтов для всей Typography, если выбран нестандартный шрифт
+    val typography = androidx.compose.runtime.remember(theme, appFont) {
+        val baseTypography = when (theme) {
+            AppTheme.NOTHING -> TypographyNothing
+            AppTheme.BAKERY, AppTheme.GARDEN -> TypographyPlayful
+            AppTheme.NIGHT_CHEF, AppTheme.CHOCOLATE, AppTheme.NEON -> TypographyNight
+            else -> Typography
+        }
+        if (appFont != AppFont.SYSTEM) {
+            val selectedFontFamily = when (appFont) {
+                AppFont.SYSTEM -> FontFamily.Default
+                AppFont.NOTHING_DOT -> NDotFontFamily
+                AppFont.MONOSPACE -> FontFamily.Monospace
+                AppFont.SERIF -> FontFamily.Serif
+                AppFont.CURSIVE -> FontFamily.Cursive
+            }
+            androidx.compose.material3.Typography(
+                displayLarge = baseTypography.displayLarge.copy(fontFamily = selectedFontFamily),
+                displayMedium = baseTypography.displayMedium.copy(fontFamily = selectedFontFamily),
+                displaySmall = baseTypography.displaySmall.copy(fontFamily = selectedFontFamily),
+                headlineLarge = baseTypography.headlineLarge.copy(fontFamily = selectedFontFamily),
+                headlineMedium = baseTypography.headlineMedium.copy(fontFamily = selectedFontFamily),
+                headlineSmall = baseTypography.headlineSmall.copy(fontFamily = selectedFontFamily),
+                titleLarge = baseTypography.titleLarge.copy(fontFamily = selectedFontFamily),
+                titleMedium = baseTypography.titleMedium.copy(fontFamily = selectedFontFamily),
+                titleSmall = baseTypography.titleSmall.copy(fontFamily = selectedFontFamily),
+                bodyLarge = baseTypography.bodyLarge.copy(fontFamily = selectedFontFamily),
+                bodyMedium = baseTypography.bodyMedium.copy(fontFamily = selectedFontFamily),
+                bodySmall = baseTypography.bodySmall.copy(fontFamily = selectedFontFamily),
+                labelLarge = baseTypography.labelLarge.copy(fontFamily = selectedFontFamily),
+                labelMedium = baseTypography.labelMedium.copy(fontFamily = selectedFontFamily),
+                labelSmall = baseTypography.labelSmall.copy(fontFamily = selectedFontFamily),
+            )
+        } else {
+            baseTypography
+        }
+    }
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !darkTheme
+            controller.isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
+
+    // One Material 3 Expressive motion language, independent of the chosen palette.
+    val motionScheme = androidx.compose.runtime.remember { CookinMotionScheme() }
+    val windowLayout = rememberCookinWindowLayout()
+
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalCookinWindowLayout provides windowLayout
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = typography,
+            motionScheme = motionScheme,
+            content = content
+        )
+    }
 }

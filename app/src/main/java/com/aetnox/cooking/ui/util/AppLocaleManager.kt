@@ -6,8 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import java.util.Locale
 
 enum class AppLanguage(val code: String, val label: String) {
-    RUSSIAN("ru", "🇷🇺 Русский"),
-    ENGLISH("en", "🇬🇧 English")
+    RUSSIAN("ru", "Русский"),
+    ENGLISH("en", "English")
 }
 
 object AppLocaleManager {
@@ -21,7 +21,11 @@ object AppLocaleManager {
         val code = prefs.getString(KEY_LANGUAGE, AppLanguage.RUSSIAN.code) ?: AppLanguage.RUSSIAN.code
         val lang = AppLanguage.entries.find { it.code == code } ?: AppLanguage.RUSSIAN
         currentLanguage.value = lang
-        applyLocale(context, lang.code)
+        // attachBaseContext уже применил локаль к ресурсам — избегаем лишнего updateConfiguration
+        val activeLang = context.resources.configuration.locales.get(0)?.language
+        if (!activeLang.equals(lang.code, ignoreCase = true)) {
+            applyLocale(context, lang.code)
+        }
     }
 
     fun setLanguage(context: Context, language: AppLanguage) {

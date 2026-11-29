@@ -164,4 +164,47 @@ class ErrorLocalizationManagerTest {
         )
         assertEquals("Рецепт не найден в облаке", notFound)
     }
+
+    @Test
+    fun testGoogleAuthErrorCodes() {
+        val notConfigured = ErrorLocalizationManager.getLocalizedErrorMessage(
+            httpCode = 503,
+            errorCode = ApiErrorCodes.GOOGLE_AUTH_NOT_CONFIGURED,
+            serverErrorText = null,
+            isEnglish = false
+        )
+        assertEquals("Вход через Google временно отключен на сервере", notConfigured)
+
+        val invalidToken = ErrorLocalizationManager.getLocalizedErrorMessage(
+            httpCode = 400,
+            errorCode = ApiErrorCodes.INVALID_GOOGLE_TOKEN,
+            serverErrorText = null,
+            isEnglish = false
+        )
+        assertEquals("Сессия Google недействительна или истекла. Пожалуйста, выполните вход повторно.", invalidToken)
+
+        val audience = ErrorLocalizationManager.getLocalizedErrorMessage(
+            httpCode = 400,
+            errorCode = ApiErrorCodes.GOOGLE_AUDIENCE_REJECTED,
+            serverErrorText = null,
+            isEnglish = false
+        )
+        assertEquals("Токен Google выпущен под другим client ID", audience)
+
+        val alreadyLinked = ErrorLocalizationManager.getLocalizedErrorMessage(
+            httpCode = 409,
+            errorCode = ApiErrorCodes.GOOGLE_ALREADY_LINKED,
+            serverErrorText = null,
+            isEnglish = false
+        )
+        assertEquals("Этот Google-аккаунт уже привязан к другому аккаунту", alreadyLinked)
+
+        val unavailable = ErrorLocalizationManager.getLocalizedErrorMessage(
+            httpCode = 502,
+            errorCode = ApiErrorCodes.GOOGLE_UNAVAILABLE,
+            serverErrorText = null,
+            isEnglish = false
+        )
+        assertEquals("Сервис авторизации Google временно недоступен. Попробуйте позже.", unavailable)
+    }
 }

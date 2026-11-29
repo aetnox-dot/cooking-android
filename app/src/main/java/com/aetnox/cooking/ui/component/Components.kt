@@ -35,22 +35,24 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material3.Button
+import com.aetnox.cooking.ui.theme.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
+import com.aetnox.cooking.ui.theme.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.aetnox.cooking.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.aetnox.cooking.ui.theme.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,8 +61,16 @@ import com.aetnox.cooking.ui.theme.StatusArchivedColor
 import com.aetnox.cooking.ui.theme.StatusNeedsWorkColor
 import com.aetnox.cooking.ui.theme.StatusPlannedColor
 import com.aetnox.cooking.ui.theme.StatusVerifiedColor
+import com.aetnox.cooking.ui.theme.isNothingTheme
+import com.aetnox.cooking.ui.theme.NdTokens
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.outlined.Warning
 import com.aetnox.cooking.ui.util.AppLocaleManager
 import java.util.Locale
+import com.aetnox.cooking.ui.theme.cookinTogglePop
 
 enum class ViewMode {
     LIST, GRID
@@ -71,36 +81,84 @@ fun RecipeStatusChip(
     status: String,
     modifier: Modifier = Modifier
 ) {
-    val (color, icon, text) = when (status) {
-        RecipeEntity.STATUS_PLANNED -> Triple(StatusPlannedColor, Icons.Default.HourglassTop, AppLocaleManager.tr("В планах", "Planned"))
-        RecipeEntity.STATUS_VERIFIED -> Triple(StatusVerifiedColor, Icons.Default.CheckCircle, AppLocaleManager.tr("Проверено", "Verified"))
-        RecipeEntity.STATUS_NEEDS_WORK -> Triple(StatusNeedsWorkColor, Icons.Default.Build, AppLocaleManager.tr("Над ошибками", "Needs work"))
-        RecipeEntity.STATUS_ARCHIVED -> Triple(StatusArchivedColor, Icons.Default.Archive, AppLocaleManager.tr("Архив", "Archive"))
-        else -> Triple(MaterialTheme.colorScheme.primary, Icons.Default.CheckCircle, status)
-    }
-
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = color.copy(alpha = 0.15f)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+    if (isNothingTheme) {
+        val (borderColor, textColor, chipIcon) = when (status) {
+            RecipeEntity.STATUS_VERIFIED -> Triple(MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.onSurface, Icons.Default.Check)
+            RecipeEntity.STATUS_PLANNED -> Triple(MaterialTheme.colorScheme.outlineVariant, MaterialTheme.colorScheme.onSurfaceVariant, null)
+            RecipeEntity.STATUS_NEEDS_WORK -> Triple(NdTokens.AccentRed, NdTokens.AccentRed, Icons.Outlined.Warning)
+            RecipeEntity.STATUS_ARCHIVED -> Triple(MaterialTheme.colorScheme.outlineVariant, MaterialTheme.colorScheme.outline, null)
+            else -> Triple(MaterialTheme.colorScheme.outlineVariant, MaterialTheme.colorScheme.onSurfaceVariant, null)
+        }
+        val label = when (status) {
+            RecipeEntity.STATUS_PLANNED -> AppLocaleManager.tr("В планах", "Planned")
+            RecipeEntity.STATUS_VERIFIED -> AppLocaleManager.tr("Проверено", "Verified")
+            RecipeEntity.STATUS_NEEDS_WORK -> AppLocaleManager.tr("Над ошибками", "Needs work")
+            RecipeEntity.STATUS_ARCHIVED -> AppLocaleManager.tr("Архив", "Archive")
+            else -> status
+        }
+        Surface(
+            modifier = modifier,
+            shape = RoundedCornerShape(6.dp),
+            color = Color.Transparent,
+            border = BorderStroke(1.dp, borderColor)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = color,
-                modifier = Modifier.size(12.dp)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall,
-                color = color,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (chipIcon != null) {
+                    Icon(
+                        imageVector = chipIcon,
+                        contentDescription = null,
+                        tint = textColor,
+                        modifier = Modifier.size(10.dp)
+                    )
+                }
+                Text(
+                    text = label.uppercase(),
+                    style = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp
+                    ),
+                    color = textColor
+                )
+            }
+        }
+    } else {
+        val (color, icon, text) = when (status) {
+            RecipeEntity.STATUS_PLANNED -> Triple(StatusPlannedColor, Icons.Default.HourglassTop, AppLocaleManager.tr("В планах", "Planned"))
+            RecipeEntity.STATUS_VERIFIED -> Triple(StatusVerifiedColor, Icons.Default.CheckCircle, AppLocaleManager.tr("Проверено", "Verified"))
+            RecipeEntity.STATUS_NEEDS_WORK -> Triple(StatusNeedsWorkColor, Icons.Default.Build, AppLocaleManager.tr("Над ошибками", "Needs work"))
+            RecipeEntity.STATUS_ARCHIVED -> Triple(StatusArchivedColor, Icons.Default.Archive, AppLocaleManager.tr("Архив", "Archive"))
+            else -> Triple(MaterialTheme.colorScheme.primary, Icons.Default.CheckCircle, status)
+        }
+
+        Surface(
+            modifier = modifier,
+            shape = RoundedCornerShape(10.dp),
+            color = color.copy(alpha = 0.15f)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = color,
+                    modifier = Modifier.size(12.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = color,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }
@@ -122,7 +180,7 @@ fun TimeAndCountBadge(
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
             ) {
                 Text(
-                    text = "⏱ $totalMinutes ${AppLocaleManager.tr("мин", "min")}",
+                    text = "$totalMinutes ${AppLocaleManager.tr("мин", "min")}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     fontWeight = FontWeight.Medium,
@@ -137,7 +195,7 @@ fun TimeAndCountBadge(
                 color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
             ) {
                 Text(
-                    text = "🛒 $ingredientsCount ${AppLocaleManager.tr("ингред.", "ingred.")}",
+                    text = "$ingredientsCount ${AppLocaleManager.tr("ингред.", "ingred.")}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                     fontWeight = FontWeight.Medium,
@@ -170,13 +228,14 @@ fun StarRatingBar(
                     imageVector = if (isSelected) Icons.Default.Star else Icons.Outlined.Star,
                     contentDescription = "$starIndex ${AppLocaleManager.tr("звезд", "stars")}",
                     tint = if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant,
-                    modifier = Modifier.size(starSize.dp)
+                    modifier = Modifier.size(starSize.dp).cookinTogglePop(isSelected)
                 )
             }
         }
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpandableSectionCard(
     title: String,
@@ -187,6 +246,7 @@ fun ExpandableSectionCard(
     subtitle: String? = null,
     content: @Composable () -> Unit
 ) {
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -196,7 +256,11 @@ fun ExpandableSectionCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onToggle() },
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        haptics.performHapticFeedback(com.aetnox.cooking.ui.theme.CookinHaptic.Tap)
+                        onToggle()
+                    },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -238,17 +302,23 @@ fun ExpandableSectionCard(
                     }
                 }
 
+                val arrowRotation by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = if (expanded) 180f else 0f,
+                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                    label = "sectionArrow"
+                )
                 Icon(
-                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    imageVector = Icons.Default.ExpandMore,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.graphicsLayer { rotationZ = arrowRotation }
                 )
             }
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                enter = com.aetnox.cooking.ui.theme.cookinExpandIn(),
+                exit = com.aetnox.cooking.ui.theme.cookinCollapseOut()
             ) {
                 Column(modifier = Modifier.padding(top = 12.dp)) {
                     content()
@@ -258,12 +328,24 @@ fun ExpandableSectionCard(
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ViewModeToggle(
     currentMode: ViewMode,
     onModeSelected: (ViewMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colorSpec = MaterialTheme.motionScheme.fastEffectsSpec<Color>()
+    val listBg by androidx.compose.animation.animateColorAsState(
+        targetValue = if (currentMode == ViewMode.LIST) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        animationSpec = colorSpec,
+        label = "viewModeListBg"
+    )
+    val gridBg by androidx.compose.animation.animateColorAsState(
+        targetValue = if (currentMode == ViewMode.GRID) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        animationSpec = colorSpec,
+        label = "viewModeGridBg"
+    )
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
@@ -275,10 +357,7 @@ fun ViewModeToggle(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        if (currentMode == ViewMode.LIST) MaterialTheme.colorScheme.primaryContainer
-                        else Color.Transparent
-                    )
+                    .background(listBg)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ViewList,
@@ -294,10 +373,7 @@ fun ViewModeToggle(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        if (currentMode == ViewMode.GRID) MaterialTheme.colorScheme.primaryContainer
-                        else Color.Transparent
-                    )
+                    .background(gridBg)
             ) {
                 Icon(
                     imageVector = Icons.Default.GridView,
@@ -363,7 +439,7 @@ fun StepTimerCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isFinished) AppLocaleManager.tr("🔔 ТАЙМЕР ЗАВЕРШЁН!", "🔔 TIMER COMPLETED!") else if (isRunning) AppLocaleManager.tr("⏱ ИДЁТ ОТСЧЁТ...", "⏱ COUNTING DOWN...") else AppLocaleManager.tr("⏱ ТАЙМЕР", "⏱ TIMER"),
+                    text = if (isFinished) AppLocaleManager.tr("ТАЙМЕР ЗАВЕРШЁН!", "TIMER COMPLETED!") else if (isRunning) AppLocaleManager.tr("ИДЁТ ОТСЧЁТ...", "COUNTING DOWN...") else AppLocaleManager.tr("ТАЙМЕР", "TIMER"),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = textColor
@@ -389,7 +465,7 @@ fun StepTimerCard(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            Text(
+            com.aetnox.cooking.ui.theme.RollingNumberText(
                 text = timeFormatted,
                 style = MaterialTheme.typography.displayMedium,
                 fontWeight = FontWeight.ExtraBold,
@@ -397,6 +473,13 @@ fun StepTimerCard(
             )
 
             Spacer(modifier = Modifier.height(10.dp))
+
+            if (isRunning && !isFinished) {
+                com.aetnox.cooking.ui.theme.CookinWavyLinearProgress(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+            }
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

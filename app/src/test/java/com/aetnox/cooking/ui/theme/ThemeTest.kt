@@ -15,18 +15,19 @@ class ThemeTest {
 
         // OLED Pitch Black Background #000000
         assertEquals(Color(0xFF000000), dark.surface)
-        assertEquals(Color(0xFF000000), dark.surfaceContainerLow)
+        assertEquals(Color(0xFF141414), dark.surfaceContainerLow)
 
         // Surface Cards #141414
         assertEquals(Color(0xFF141414), dark.surfaceVariant)
-        assertEquals(Color(0xFF141414), dark.surfaceContainerHigh)
+        assertEquals(Color(0xFF242424), dark.surfaceContainerHigh)
 
-        // Nothing Red Accent #D71921
+        // Accent Nothing Red #D71921
         assertEquals(Color(0xFFD71921), dark.primary)
 
-        // Light mode background #F2F2F2 and cards #FFFFFF
-        assertEquals(Color(0xFFF2F2F2), light.surface)
+        // Light mode background #F4F4F4 and cards #FFFFFF
+        assertEquals(Color(0xFFF4F4F4), light.surface)
         assertEquals(Color(0xFFFFFFFF), light.surfaceVariant)
+        assertEquals(Color(0xFFD71921), light.primary)
     }
 
     @Test

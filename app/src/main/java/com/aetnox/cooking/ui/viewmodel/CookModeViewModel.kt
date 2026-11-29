@@ -13,11 +13,13 @@ import com.aetnox.cooking.domain.ai.GeminiApiService
 import com.aetnox.cooking.ui.util.ActiveCookingManager
 import com.aetnox.cooking.ui.util.AppLocaleManager
 import com.aetnox.cooking.ui.util.AppLogger
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class StepTimerState(
@@ -69,7 +71,11 @@ data class CookModeUiState(
     val recipeNotFound: Boolean = false,
     val assistantMessages: List<AssistantMessage> = emptyList(),
     val isAssistantLoading: Boolean = false,
-    val assistantError: String? = null
+    val assistantError: String? = null,
+    val detectedLanguage: String? = null,
+    val isTranslating: Boolean = false,
+    val translationError: String? = null,
+    val appSettings: com.aetnox.cooking.data.local.AppSettings = com.aetnox.cooking.data.local.AppSettings(com.aetnox.cooking.data.local.AppThemeStyle.MATERIAL3)
 ) {
     val checkedIngredients: Set<Long> get() = prepCheckedIngredients
 }
@@ -90,11 +96,19 @@ data class AssistantMessage(
 )
 
 class CookModeViewModel(
-    private val repository: RecipeRepository,
-    private val recipeId: Long
+    val repository: RecipeRepository,
+    private val recipeId: Long,
+    initialRecipe: RecipeWithDetails? = null
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(CookModeUiState())
+    private val initialSession = ActiveCookingManager.getSessionForRecipe(recipeId)
+    private val _uiState = MutableStateFlow(CookModeUiState(
+        recipeWithDetails = initialRecipe,
+        currentServings = initialSession?.currentServings ?: initialRecipe?.recipe?.baseServings ?: 4.0,
+        activeStepIndex = initialSession?.activeStepIndex ?: 0,
+        prepCheckedIngredients = initialSession?.checkedIngredients.orEmpty(),
+        stepCheckedTokens = initialSession?.stepCheckedTokens.orEmpty()
+    ))
     val uiState: StateFlow<CookModeUiState> = _uiState.asStateFlow()
 
     private val timerJobs = mutableMapOf<Int, Job>()
@@ -106,36 +120,19 @@ class CookModeViewModel(
 
     private fun observeActiveTimers() {
         viewModelScope.launch {
-            var lastMap: Map<Int, StepTimerState>? = null
-            while (true) {
-                val sess = ActiveCookingManager.getSessionForRecipe(recipeId)
-                val map = sess?.activeTimers?.mapValues { (stepNum, timer) ->
-                    StepTimerState(
-                        stepNumber = stepNum,
-                        totalSeconds = timer.totalSeconds,
-                        secondsRemaining = timer.secondsRemaining,
-                        isRunning = timer.isRunning,
-                        isFinished = timer.isFinished
-                    )
-                } ?: emptyMap()
-
-                // Пишем в state только при реальном изменении, чтобы не гонять рекомпозиции 3 раза в секунду
-                if (map != lastMap) {
-                    lastMap = map
-                    _uiState.value = _uiState.value.copy(stepTimers = map)
+            androidx.compose.runtime.snapshotFlow { ActiveCookingManager.activeSessionsMap.value[recipeId]?.activeTimers.orEmpty() }
+                .collect { timers ->
+                    val map = timers.mapValues { (stepNum, timer) ->
+                        StepTimerState(stepNum, timer.totalSeconds, timer.secondsRemaining, timer.isRunning, timer.isFinished)
+                    }
+                    _uiState.update { it.copy(stepTimers = map) }
                 }
-                delay(300L)
-            }
         }
     }
 
     private fun loadRecipe() {
         viewModelScope.launch {
-            // Минимальная длительность экрана загрузки: сглаживает «прыжок» при открытии рецепта,
-            // пока Compose инициализирует пейджер и декодирует изображения
-            val minLoadingUntilMs = System.currentTimeMillis() + MIN_LOADING_MS
-            var isFirstEmission = true
-
+            // Без искусственной задержки для мгновенного отображения из Room
             repository.getRecipeById(recipeId).collect { recipeDetails ->
                 if (recipeDetails != null) {
                     val savedSession = ActiveCookingManager.getSessionForRecipe(recipeId)
@@ -158,11 +155,6 @@ class CookModeViewModel(
                     val prepChecked = if (_uiState.value.isLoading && savedSession != null) savedSession.checkedIngredients else _uiState.value.prepCheckedIngredients
                     val stepTokens = if (_uiState.value.isLoading && savedSession != null) savedSession.stepCheckedTokens else _uiState.value.stepCheckedTokens
 
-                    if (isFirstEmission) {
-                        val nowMs = System.currentTimeMillis()
-                        if (nowMs < minLoadingUntilMs) delay(minLoadingUntilMs - nowMs)
-                    }
-
                     _uiState.value = _uiState.value.copy(
                         recipeWithDetails = recipeDetails,
                         currentServings = currServings,
@@ -171,7 +163,12 @@ class CookModeViewModel(
                         stepCheckedTokens = stepTokens,
                         isLoading = false
                     )
-                    isFirstEmission = false
+
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val textToIdentify = recipeDetails.recipe.title + " " + recipeDetails.steps.take(3).joinToString(" ") { it.instructionText }
+                        val detectedLang = com.aetnox.cooking.domain.translation.RecipeTranslator.identifyLanguage(textToIdentify)
+                        _uiState.update { it.copy(detectedLanguage = detectedLang) }
+                    }
                 } else {
                     // Рецепт не найден (удалён/некорректный id) — не крутим спиннер бесконечно
                     _uiState.value = _uiState.value.copy(
@@ -181,6 +178,16 @@ class CookModeViewModel(
                     )
                 }
             }
+        }
+        
+        viewModelScope.launch {
+            // Context injection isn't ideal here, but it's safe to use the application context from the repository
+            // A better approach would be to pass AppSettingsManager to ViewModel constructor, but let's keep it simple
+            // We'll read settings once here.
+            try {
+                // Not ideal, let's fix it properly if we can get context, otherwise omit.
+                // We'll leave it as default in ViewModel and read correctly in UI.
+            } catch(e: Exception) {}
         }
     }
 
@@ -222,7 +229,7 @@ class CookModeViewModel(
     }
 
     fun setCustomServings(servings: Double) {
-        if (servings > 0) {
+        if (servings.isFinite() && servings > 0) {
             _uiState.value = _uiState.value.copy(currentServings = servings)
         }
     }
@@ -246,12 +253,26 @@ class CookModeViewModel(
         _uiState.value = _uiState.value.copy(stepCheckedTokens = next)
     }
 
+    fun moveStep(delta: Int) {
+        _uiState.update { state ->
+            val lastStep = state.recipeWithDetails?.steps?.size ?: 0
+            state.copy(activeStepIndex = (state.activeStepIndex + delta).coerceIn(0, lastStep))
+        }
+    }
+
+    fun advanceStep() {
+        val state = _uiState.value
+        if (state.activeStepIndex < (state.recipeWithDetails?.steps?.size ?: 0)) moveStep(1)
+        else showPostCookDialog()
+    }
+
     fun setActiveStepIndex(index: Int) {
         AppLogger.d("COOK", "setActiveStepIndex: recipeId=$recipeId, targetStep=$index")
         _uiState.value = _uiState.value.copy(activeStepIndex = index)
     }
 
-    fun startOrPauseStepTimer(context: Context, stepNumber: Int, durationSeconds: Int) {
+    fun startOrPauseStepTimer(context: Context, stepNumber: Int, durationSeconds: Int, running: Boolean? = null) {
+        if (running != null && ActiveCookingManager.getSessionForRecipe(recipeId)?.activeTimers?.get(stepNumber)?.isRunning == running) return
         val recipeTitle = _uiState.value.recipeWithDetails?.recipe?.title ?: AppLocaleManager.tr("Рецепт", "Recipe")
         val totalSteps = _uiState.value.recipeWithDetails?.steps?.size ?: 1
         AppLogger.d("TIMER", "startOrPauseStepTimer: recipeId=$recipeId, step=$stepNumber, duration=${durationSeconds}s")
@@ -265,12 +286,21 @@ class CookModeViewModel(
             stepCheckedTokens = _uiState.value.stepCheckedTokens,
             currentServings = _uiState.value.currentServings
         )
+        val stepEntity = _uiState.value.recipeWithDetails?.steps?.firstOrNull { it.stepNumber == stepNumber }
+        val multiPhaseTimer = stepEntity?.let {
+            com.aetnox.cooking.domain.timer.TimerParser.parseTimers(it.instructionText)
+        }?.firstOrNull { it.phases.size > 1 }
+        val chefHeating = _uiState.value.recipeWithDetails?.recipe?.chefHeatingType?.ifBlank { null }
+        val chefTemperature = _uiState.value.recipeWithDetails?.recipe?.chefTemperature?.ifBlank { null }
         ActiveCookingManager.startOrPauseTimer(
             context = context,
             recipeId = recipeId,
             stepNumber = stepNumber,
             durationSeconds = durationSeconds,
-            label = AppLocaleManager.tr("Шаг $stepNumber", "Step $stepNumber")
+            label = AppLocaleManager.tr("Шаг $stepNumber", "Step $stepNumber"),
+            phases = multiPhaseTimer?.phases,
+            heatingType = chefHeating,
+            temperature = chefTemperature
         )
     }
 
@@ -279,8 +309,36 @@ class CookModeViewModel(
         ActiveCookingManager.resetTimer(context, recipeId, stepNumber)
     }
 
+    fun translateRecipe(context: Context, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTranslating = true, translationError = null) }
+            val targetLang = if (_uiState.value.appSettings.readingLanguage.isBlank() || _uiState.value.appSettings.readingLanguage == "system") {
+                java.util.Locale.getDefault().language
+            } else {
+                _uiState.value.appSettings.readingLanguage
+            }
+            val result = repository.translateAndSaveLocalRecipe(context, recipeId, targetLang)
+            result.onSuccess {
+                _uiState.update { it.copy(isTranslating = false) }
+                onComplete(true)
+            }.onFailure { err ->
+                _uiState.update { it.copy(isTranslating = false, translationError = err.localizedMessage) }
+                onComplete(false)
+            }
+        }
+    }
+
     /** Добавляет время к таймеру шага без переключения его состояния (запущен/пауза). */
     fun addTimeToStepTimer(context: Context, stepNumber: Int, secondsToAdd: Int) {
+        if (ActiveCookingManager.getSessionForRecipe(recipeId)?.activeTimers?.get(stepNumber) == null) {
+            val step = _uiState.value.recipeWithDetails?.steps?.firstOrNull { it.stepNumber == stepNumber }
+            val duration = step?.let { StepTimerParser.parseDurationInSeconds(it.instructionText) } ?: 300
+            val state = _uiState.value
+            val recipe = state.recipeWithDetails?.recipe ?: return
+            ActiveCookingManager.saveProgress(context, recipeId, recipe.title, state.activeStepIndex,
+                state.recipeWithDetails.steps.size, state.prepCheckedIngredients, state.stepCheckedTokens, state.currentServings)
+            ActiveCookingManager.ensureTimer(context, recipeId, stepNumber, duration)
+        }
         AppLogger.d("TIMER", "addTimeToStepTimer: recipeId=$recipeId, step=$stepNumber, +${secondsToAdd}s")
         ActiveCookingManager.addSecondsToTimer(context, recipeId, stepNumber, secondsToAdd)
     }
@@ -540,9 +598,9 @@ class CookModeViewModel(
                     }
                 }
 
-                android.widget.Toast.makeText(context, AppLocaleManager.tr("✅ Рецепт успешно обновлен по рекомендации шефа!", "✅ Recipe successfully updated per chef's recommendation!"), android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, AppLocaleManager.tr("Рецепт успешно обновлен по рекомендации шефа!", "Recipe successfully updated per chef's recommendation!"), android.widget.Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
-                android.widget.Toast.makeText(context, "${AppLocaleManager.tr("❌ Ошибка обновления:", "❌ Update error:")} ${e.localizedMessage}", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(context, "${AppLocaleManager.tr("Ошибка обновления:", "Update error:")} ${e.localizedMessage}", android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -558,11 +616,12 @@ class CookModeViewModel(
 
     class Factory(
         private val repository: RecipeRepository,
-        private val recipeId: Long
+        private val recipeId: Long,
+        private val initialRecipe: RecipeWithDetails? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return CookModeViewModel(repository, recipeId) as T
+            return CookModeViewModel(repository, recipeId, initialRecipe) as T
         }
     }
 

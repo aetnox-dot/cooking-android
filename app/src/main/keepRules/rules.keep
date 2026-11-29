@@ -20,3 +20,7 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -dontnote kotlinx.serialization.**
+
+# --- Android Credential Manager & Google ID ---
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }

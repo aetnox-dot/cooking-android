@@ -16,7 +16,7 @@ object GeminiSettingsManager {
     private const val KEY_MODEL = "gemini_model"
     private const val KEY_CUSTOM_BASE_URL = "gemini_custom_base_url"
 
-    const val DEFAULT_API_KEY = "AQ.Ab8RN6Ld9e655Prlb6VLjSA4bTuuFnT6UNMwRsWbZc1ZuRziVg"
+    const val DEFAULT_API_KEY = ""
     const val DEFAULT_MODEL = "gemini-3.8-flash"
     const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
 

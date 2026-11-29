@@ -48,10 +48,35 @@ data class ExportableIngredient(
 )
 
 @Serializable
+data class ExportableCollection(
+    val collectionId: String,
+    val title: String,
+    val description: String = "",
+    val slug: String = "",
+    val isPublic: Boolean = true,
+    val accessCode: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val coverUri: String? = null,
+    val isCloud: Boolean = false,
+    val recipeIds: List<String> = emptyList()
+)
+
+@Serializable
+data class ExportableAuthor(
+    val authorSlug: String,
+    val displayName: String,
+    val addedAt: Long = System.currentTimeMillis(),
+    val lastCheckedAt: Long = System.currentTimeMillis()
+)
+
+@Serializable
 data class FullDatabaseExport(
     val version: Int = 1,
     val exportTimestamp: Long = System.currentTimeMillis(),
-    val recipes: List<ExportableRecipe>
+    val recipes: List<ExportableRecipe>,
+    val collections: List<ExportableCollection> = emptyList(),
+    val authors: List<ExportableAuthor> = emptyList()
 )
 
 object RecipeExporter {
@@ -173,9 +198,33 @@ object RecipeExporter {
         }
     }
 
-    fun exportDatabaseToJson(recipes: List<RecipeWithDetails>): String {
+    fun createBackupShareFileUri(context: android.content.Context, jsonStr: String): android.net.Uri? {
+        return try {
+            val cacheDir = java.io.File(context.cacheDir, "backups").apply { mkdirs() }
+            val timeStamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.getDefault()).format(java.util.Date())
+            val file = java.io.File(cacheDir, "Cooking_Backup_$timeStamp.json")
+            file.writeText(jsonStr)
+            androidx.core.content.FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun exportDatabaseToJson(
+        recipes: List<RecipeWithDetails>,
+        collections: List<ExportableCollection> = emptyList(),
+        authors: List<ExportableAuthor> = emptyList()
+    ): String {
         val exportList = recipes.map { recipeToExportable(it) }
-        val dbExport = FullDatabaseExport(recipes = exportList)
+        val dbExport = FullDatabaseExport(
+            recipes = exportList,
+            collections = collections,
+            authors = authors
+        )
         return json.encodeToString(dbExport)
     }
 
@@ -184,9 +233,8 @@ object RecipeExporter {
         return exportableToRecipeWithDetails(exportable)
     }
 
-    fun importDatabaseFromJson(jsonStr: String): List<RecipeWithDetails> {
-        val dbExport = json.decodeFromString<FullDatabaseExport>(jsonStr)
-        return dbExport.recipes.map { exportableToRecipeWithDetails(it) }
+    fun importDatabaseFromJson(jsonStr: String): FullDatabaseExport {
+        return json.decodeFromString<FullDatabaseExport>(jsonStr)
     }
 
     private fun recipeToExportable(recipeWithDetails: RecipeWithDetails): ExportableRecipe {
@@ -228,7 +276,7 @@ object RecipeExporter {
         )
     }
 
-    private fun exportableToRecipeWithDetails(exp: ExportableRecipe): RecipeWithDetails {
+    fun exportableToRecipeWithDetails(exp: ExportableRecipe): RecipeWithDetails {
         val recipe = RecipeEntity(
             title = exp.title,
             prepTimeMinutes = exp.prepTimeMinutes,

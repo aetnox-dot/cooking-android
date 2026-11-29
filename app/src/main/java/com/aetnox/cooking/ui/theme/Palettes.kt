@@ -27,7 +27,12 @@ data class ThemePalette(
     val outline: Color,
     val outlineVariant: Color,
     val surfaceContainerLow: Color,
-    val surfaceContainerHigh: Color
+    val surfaceContainerHigh: Color,
+    val surfaceContainer: Color? = null,
+    val error: Color? = null,
+    val onError: Color? = null,
+    val background: Color? = null,
+    val onBackground: Color? = null
 ) {
     fun toLightScheme() = lightColorScheme(
         primary = primary,
@@ -49,7 +54,12 @@ data class ThemePalette(
         outline = outline,
         outlineVariant = outlineVariant,
         surfaceContainerLow = surfaceContainerLow,
-        surfaceContainerHigh = surfaceContainerHigh
+        surfaceContainer = surfaceContainer ?: surfaceContainerLow,
+        surfaceContainerHigh = surfaceContainerHigh,
+        background = background ?: surface,
+        onBackground = onBackground ?: onSurface,
+        error = error ?: Color(0xFFBA1A1A),
+        onError = onError ?: Color.White
     )
 
     fun toDarkScheme() = darkColorScheme(
@@ -72,7 +82,12 @@ data class ThemePalette(
         outline = outline,
         outlineVariant = outlineVariant,
         surfaceContainerLow = surfaceContainerLow,
-        surfaceContainerHigh = surfaceContainerHigh
+        surfaceContainer = surfaceContainer ?: surfaceContainerLow,
+        surfaceContainerHigh = surfaceContainerHigh,
+        background = background ?: surface,
+        onBackground = onBackground ?: onSurface,
+        error = error ?: Color(0xFFFF6B6B),
+        onError = onError ?: Color(0xFF000000)
     )
 }
 
@@ -336,51 +351,61 @@ val NeonPalette = ThemePalette(
     surfaceContainerHigh = Color(0xFF22222A)
 )
 
-// --- Nothing OS: Строгий монохром (#000000 / #141414) + Nothing Red (#D71921) ---
+// --- Nothing OS: Строгий монохром (#000000 / #141414) + Ненавязчивый Nothing Red (#D71921) ---
 val NothingDarkPalette = ThemePalette(
-    primary = Color(0xFFD71921),
+    primary = Color(0xFFD71921),       // Nothing Red акцент для активных состояний
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFF2B0A0C),
-    onPrimaryContainer = Color(0xFFFFD5D7),
-    secondary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFF261012),
+    onPrimaryContainer = Color(0xFFFFB4AB),
+    secondary = Color(0xFFE5E5EA),
     onSecondary = Color(0xFF000000),
     secondaryContainer = Color(0xFF262629),
     onSecondaryContainer = Color(0xFFFFFFFF),
     tertiary = Color(0xFFD71921),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFF2B0A0C),
-    onTertiaryContainer = Color(0xFFFFD5D7),
+    tertiaryContainer = Color(0xFF261012),
+    onTertiaryContainer = Color(0xFFFFB4AB),
     surface = Color(0xFF000000),
     onSurface = Color(0xFFFFFFFF),
     surfaceVariant = Color(0xFF141414),
     onSurfaceVariant = Color(0xFF8E8E93),
-    outline = Color(0xFF262629),
-    outlineVariant = Color(0xFF1F1F22),
-    surfaceContainerLow = Color(0xFF000000),
-    surfaceContainerHigh = Color(0xFF141414)
+    outline = Color(0xFF3A3A3E),
+    outlineVariant = Color(0xFF2A2A2E),
+    surfaceContainerLow = Color(0xFF141414),
+    surfaceContainerHigh = Color(0xFF242424),
+    surfaceContainer = Color(0xFF1A1A1A),
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFFFFFFF),
+    error = Color(0xFFFF6B6B),
+    onError = Color(0xFF000000)
 )
 
 val NothingLightPalette = ThemePalette(
-    primary = Color(0xFFD71921),
+    primary = Color(0xFFD71921),       // Nothing Red акцент для активных состояний
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFFDADB),
-    onPrimaryContainer = Color(0xFF410005),
-    secondary = Color(0xFF000000),
+    primaryContainer = Color(0xFFFFDAD6),
+    onPrimaryContainer = Color(0xFF410002),
+    secondary = Color(0xFF1C1C1E),
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFE5E5E5),
     onSecondaryContainer = Color(0xFF000000),
     tertiary = Color(0xFFD71921),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFFFDADB),
-    onTertiaryContainer = Color(0xFF410005),
-    surface = Color(0xFFF2F2F2),
+    tertiaryContainer = Color(0xFFFFDAD6),
+    onTertiaryContainer = Color(0xFF410002),
+    surface = Color(0xFFF4F4F4),
     onSurface = Color(0xFF000000),
     surfaceVariant = Color(0xFFFFFFFF),
     onSurfaceVariant = Color(0xFF6E6E73),
-    outline = Color(0xFFE0E0E0),
-    outlineVariant = Color(0xFFEBEBEB),
-    surfaceContainerLow = Color(0xFFF2F2F2),
-    surfaceContainerHigh = Color(0xFFFFFFFF)
+    outline = Color(0xFFBDBDBD),
+    outlineVariant = Color(0xFFD8D8D8),
+    surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFE0E0E0),
+    surfaceContainer = Color(0xFFFFFFFF),
+    background = Color(0xFFF4F4F4),
+    onBackground = Color(0xFF000000),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF)
 )
 
 fun buildCustomPalette(primary: Color, secondary: Color, isDark: Boolean): ThemePalette {

@@ -1,10 +1,14 @@
 package com.aetnox.cooking.ui.component
 
+import com.aetnox.cooking.ui.theme.cookinSharedOverlay
+import com.aetnox.cooking.ui.theme.recipeChromeMotion
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,36 +30,74 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.aetnox.cooking.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.Restaurant
+import com.aetnox.cooking.ui.theme.NdTokens
+import com.aetnox.cooking.ui.theme.isNothingTheme
 import com.aetnox.cooking.ui.util.ActiveCookingManager
 import com.aetnox.cooking.ui.util.AppLocaleManager
 import com.aetnox.cooking.ui.viewmodel.StepTimerParser
 
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 fun ActiveCookingTicker(
-    onNavigateToCookMode: (Long) -> Unit,
+    onNavigateToCookMode: (Long, String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val sessionsMap by ActiveCookingManager.activeSessionsMap
-    val sessionsList = sessionsMap.values.toList()
+    val navigation = com.aetnox.cooking.ui.theme.LocalCookinAnimatedVisibilityScope.current?.transition
+    val shared = com.aetnox.cooking.ui.theme.LocalCookinSharedTransitionScope.current
+    val settled = shared?.isTransitionActive != true && (navigation == null || (!navigation.isRunning &&
+        navigation.currentState == androidx.compose.animation.EnterExitState.Visible &&
+        navigation.targetState == androidx.compose.animation.EnterExitState.Visible))
+    // Navigation disposes the list after exit. Restore its previous ticker membership on
+    // return, not the newly-created cooking session: otherwise the card's target jumps.
+    var displayedIds by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf(sessionsMap.keys.toList())
+    }
+    var displayedSessions by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(displayedIds.mapNotNull { sessionsMap[it] })
+    }
+    androidx.compose.runtime.LaunchedEffect(settled, sessionsMap) {
+        if (settled) {
+            displayedIds = sessionsMap.keys.toList()
+            displayedSessions = sessionsMap.values.toList()
+        }
+    }
+    val liveSessions = displayedSessions
+    // Keep the last frame alive while AnimatedVisibility finishes its exit.
+    var retainedSessions by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(liveSessions)
+    }
+    androidx.compose.runtime.SideEffect {
+        if (liveSessions.isNotEmpty()) retainedSessions = liveSessions
+    }
+    val sessionsList = liveSessions.ifEmpty { retainedSessions }
 
     AnimatedVisibility(
-        visible = sessionsList.isNotEmpty(),
-        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+        visible = liveSessions.isNotEmpty(),
+        enter = com.aetnox.cooking.ui.theme.cookinExpandIn(),
+        exit = com.aetnox.cooking.ui.theme.cookinCollapseOut(),
+        // Как и остальной хром списка: рисуется в overlay выше летящей карточки рецепта
         modifier = modifier
+            .cookinSharedOverlay(zIndexInOverlay = 2f)
+            .recipeChromeMotion(
+                fromTop = true,
+                flightHidden = com.aetnox.cooking.ui.theme.LocalCookinFlightHidden.current
+            )
     ) {
         if (sessionsList.isNotEmpty()) {
             val pagerState = rememberPagerState(initialPage = 0, pageCount = { sessionsList.size })
@@ -63,6 +105,7 @@ fun ActiveCookingTicker(
             Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalPager(
                     state = pagerState,
+                    key = { sessionsList[it].recipeId },
                     modifier = Modifier.fillMaxWidth()
                 ) { page ->
                     val session = sessionsList.getOrNull(page) ?: return@HorizontalPager
@@ -73,12 +116,13 @@ fun ActiveCookingTicker(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 4.dp)
-                            .clickable { onNavigateToCookMode(session.recipeId) },
+                            .clickable { onNavigateToCookMode(session.recipeId, session.recipeTitle) },
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer
                         ),
-                        shape = RoundedCornerShape(16.dp),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+                        shape = RoundedCornerShape(NdTokens.CardRadius),
+                        border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                        elevation = CardDefaults.cardElevation(defaultElevation = if (isNothingTheme) 0.dp else 4.dp)
                     ) {
                         Row(
                             modifier = Modifier
@@ -96,10 +140,11 @@ fun ActiveCookingTicker(
                                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
                                     modifier = Modifier.size(36.dp)
                                 ) {
-                                    Text(
-                                        text = "🍳",
-                                        modifier = Modifier.padding(6.dp),
-                                        style = MaterialTheme.typography.titleMedium
+                                    Icon(
+                                        imageVector = Icons.Outlined.Restaurant,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(8.dp).size(20.dp)
                                     )
                                 }
 
@@ -169,7 +214,7 @@ fun ActiveCookingTicker(
                                                     timer.label
                                                 )
                                             },
-                                            modifier = Modifier.size(24.dp)
+                                            modifier = Modifier.size(NdTokens.CompactTouch)
                                         ) {
                                             Icon(
                                                 imageVector = if (timer.isRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -183,7 +228,7 @@ fun ActiveCookingTicker(
 
                             IconButton(
                                 onClick = { ActiveCookingManager.clearSession(context, session.recipeId) },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(NdTokens.CompactTouch)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
@@ -205,10 +250,12 @@ fun ActiveCookingTicker(
                             val isSelected = pagerState.currentPage == index
                             Surface(
                                 shape = CircleShape,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                color = if (isSelected) {
+                                    if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary
+                                } else MaterialTheme.colorScheme.outlineVariant,
                                 modifier = Modifier
-                                    .padding(horizontal = 2.dp)
-                                    .size(if (isSelected) 8.dp else 6.dp)
+                                    .padding(horizontal = 3.dp)
+                                    .size(4.dp)
                             ) {}
                         }
                     }

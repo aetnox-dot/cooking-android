@@ -41,13 +41,15 @@ object ErrorLocalizationManager {
                 }
 
                 ApiErrorCodes.SESSION_NOT_FOUND -> {
-                    return if (isEnglish) "Search session not found"
-                    else "Сессия поиска не найдена. Начните поиск заново"
+                    // Код приходит и от auth-сессии (user/status), и от legacy-фолбэка
+                    // поиска — текст нейтральный.
+                    return if (isEnglish) "Session not found. Please sign in again"
+                    else "Сессия не найдена. Войдите снова"
                 }
 
                 ApiErrorCodes.ACCOUNT_BANNED -> {
-                    return if (isEnglish) "Account banned by administrator / This device is banned"
-                    else "Аккаунт или устройство заблокировано администратором"
+                    return if (isEnglish) "Account banned by administrator"
+                    else "Аккаунт заблокирован администратором"
                 }
 
                 ApiErrorCodes.RATE_LIMITED -> {
@@ -280,6 +282,31 @@ object ErrorLocalizationManager {
                     else "Доступ ограничен автором рецепта"
                 }
 
+                ApiErrorCodes.GOOGLE_AUTH_NOT_CONFIGURED -> {
+                    return if (isEnglish) "Google sign-in is disabled on the server"
+                    else "Вход через Google временно отключен на сервере"
+                }
+
+                ApiErrorCodes.INVALID_GOOGLE_TOKEN, ApiErrorCodes.GOOGLE_TOKEN_EXPIRED -> {
+                    return if (isEnglish) "Google session expired or invalid. Please sign in again."
+                    else "Сессия Google недействительна или истекла. Пожалуйста, выполните вход повторно."
+                }
+
+                ApiErrorCodes.GOOGLE_AUDIENCE_REJECTED -> {
+                    return if (isEnglish) "Invalid Google client ID configuration"
+                    else "Токен Google выпущен под другим client ID"
+                }
+
+                ApiErrorCodes.GOOGLE_ALREADY_LINKED -> {
+                    return if (isEnglish) "This Google account is already linked to another account"
+                    else "Этот Google-аккаунт уже привязан к другому аккаунту"
+                }
+
+                ApiErrorCodes.GOOGLE_UNAVAILABLE -> {
+                    return if (isEnglish) "Google authorization service is temporarily unavailable. Try again later."
+                    else "Сервис авторизации Google временно недоступен. Попробуйте позже."
+                }
+
                 ApiErrorCodes.FORBIDDEN -> {
                     return if (isEnglish) "You cannot modify another user's recipe"
                     else "Нет доступа к изменению чужого рецепта"
@@ -295,6 +322,12 @@ object ErrorLocalizationManager {
         // --- ТАБЛИЦА B (устарела, только для ответов серверов до 17.11.2026):
         // ошибки без error_code — маппинг по тексту / HTTP коду ---
         val text = serverErrorText.orEmpty()
+
+        if (httpCode == 503 || text.contains("maintenance", ignoreCase = true) || text.contains("технические работы", ignoreCase = true)) {
+            return if (text.isNotBlank() && text != "Ошибка сервера (503)") text
+            else if (isEnglish) "Under maintenance. Please try again later."
+            else "Ведутся плановые технические работы. Пожалуйста, попробуйте позже."
+        }
 
         if (httpCode == 502 || text.contains("temporarily unavailable", ignoreCase = true) || text.contains("overloaded", ignoreCase = true)) {
             return if (isEnglish) "The AI service is temporarily unavailable. Please try again later."

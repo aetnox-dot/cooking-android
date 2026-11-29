@@ -41,17 +41,17 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Button
+import com.aetnox.cooking.ui.theme.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.aetnox.cooking.ui.theme.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.aetnox.cooking.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -126,34 +126,34 @@ fun SpotlightWalkthrough(
         listOf(
             GameQuestStep(
                 key = SpotlightTargetKey.COOK_BUTTON,
-                ruQuestTitle = "КВЕСТ 1: ШЕФ-РЕЖИМ 👨‍🍳",
-                enQuestTitle = "QUEST 1: CHEF MODE 👨‍🍳",
-                ruActionPrompt = "Жми «Готовить» на карточке брауни!",
-                enActionPrompt = "Tap 'Cook' on the brownie card!",
+                ruQuestTitle ="КВЕСТ 1: ШЕФ-РЕЖИМ ‍",
+                enQuestTitle ="QUEST 1: CHEF MODE ‍",
+                ruActionPrompt ="Жми «Готовить» на карточке брауни!",
+                enActionPrompt ="Tap 'Cook' on the brownie card!",
                 icon = Icons.Default.PlayArrow
             ),
             GameQuestStep(
                 key = SpotlightTargetKey.SEARCH_BAR,
-                ruQuestTitle = "КВЕСТ 2: БЫСТРЫЙ ПОИСК 🔍",
-                enQuestTitle = "QUEST 2: QUICK SEARCH 🔍",
-                ruActionPrompt = "Жми на поисковую строку!",
-                enActionPrompt = "Tap on the search bar!",
+                ruQuestTitle ="КВЕСТ 2: БЫСТРЫЙ ПОИСК",
+                enQuestTitle ="QUEST 2: QUICK SEARCH",
+                ruActionPrompt ="Жми на поисковую строку!",
+                enActionPrompt ="Tap on the search bar!",
                 icon = Icons.Default.Search
             ),
             GameQuestStep(
                 key = SpotlightTargetKey.FILTER_BUTTON,
-                ruQuestTitle = "КВЕСТ 3: ПОИСК ПО ПРОДУКТАМ ⚙️",
-                enQuestTitle = "QUEST 3: PRODUCT FILTER ⚙️",
-                ruActionPrompt = "Жми сюда, чтобы найти рецепты по продуктам!",
-                enActionPrompt = "Tap here to filter recipes by ingredients!",
+                ruQuestTitle ="КВЕСТ 3: ПОИСК ПО ПРОДУКТАМ ️",
+                enQuestTitle ="QUEST 3: PRODUCT FILTER ️",
+                ruActionPrompt ="Жми сюда, чтобы найти рецепты по продуктам!",
+                enActionPrompt ="Tap here to filter recipes by ingredients!",
                 icon = Icons.Default.Tune
             ),
             GameQuestStep(
                 key = SpotlightTargetKey.SETTINGS_BUTTON,
-                ruQuestTitle = "КВЕСТ 4: НАСТРОЙКИ & БЭКАП 💾",
-                enQuestTitle = "QUEST 4: SETTINGS & BACKUP 💾",
-                ruActionPrompt = "Жми сюда для настройки тем и сохранения!",
-                enActionPrompt = "Tap here for themes and backup options!",
+                ruQuestTitle ="КВЕСТ 4: НАСТРОЙКИ & БЭКАП",
+                enQuestTitle ="QUEST 4: SETTINGS & BACKUP",
+                ruActionPrompt ="Жми сюда для настройки тем и сохранения!",
+                enActionPrompt ="Tap here for themes and backup options!",
                 icon = Icons.Default.Settings
             )
         )
@@ -165,7 +165,7 @@ fun SpotlightWalkthrough(
 
     val currentRect = targetBounds[currentStep.key]
 
-    val infiniteTransition = rememberInfiniteTransition(label = "GamePulse")
+    val infiniteTransition = rememberInfiniteTransition(label ="GamePulse")
     val pulseScale by infiniteTransition.animateFloat(
         initialValue = 1f,
         targetValue = 1.18f,
@@ -173,7 +173,7 @@ fun SpotlightWalkthrough(
             animation = tween(650, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "pulseScale"
+        label ="pulseScale"
     )
 
     Box(
@@ -263,7 +263,7 @@ fun SpotlightWalkthrough(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Default.AdsClick,
-                            contentDescription = AppLocaleManager.tr("Жми сюда", "Tap here"),
+                            contentDescription = AppLocaleManager.tr("Жми сюда","Tap here"),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(32.dp)
                         )
@@ -317,7 +317,7 @@ fun SpotlightWalkthrough(
                             Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "🎯 ${currentStep.questTitle}",
+                                text ="${currentStep.questTitle}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = MaterialTheme.colorScheme.primary
@@ -325,18 +325,16 @@ fun SpotlightWalkthrough(
                         }
 
                         IconButton(onClick = onDismissRequest, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = AppLocaleManager.tr("Пропустить", "Skip"), modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Close, contentDescription = AppLocaleManager.tr("Пропустить","Skip"), modifier = Modifier.size(18.dp))
                         }
                     }
 
                     val progress = (currentStepIndex + 1).toFloat() / questSteps.size.toFloat()
-                    LinearProgressIndicator(
-                        progress = { progress },
+                    NDProgressBar(
+                        progress = progress,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
-                        color = MaterialTheme.colorScheme.primary
+                            .clip(RoundedCornerShape(3.dp))
                     )
 
                     // 1-SENTENCE ACTION PROMPT IN GAME BUBBLE
@@ -357,7 +355,7 @@ fun SpotlightWalkthrough(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "👉 ${currentStep.actionPrompt}",
+                                text ="${currentStep.actionPrompt}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -367,7 +365,7 @@ fun SpotlightWalkthrough(
 
                     if (showMissHint) {
                         Text(
-                            text = AppLocaleManager.tr("⚡ Жми прямо на подсвеченную кнопку на экране!", "⚡ Tap directly on the highlighted button on screen!"),
+                            text = AppLocaleManager.tr("Жми прямо на подсвеченную кнопку на экране!","Tap directly on the highlighted button on screen!"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.error,
                             fontWeight = FontWeight.Bold
@@ -381,7 +379,7 @@ fun SpotlightWalkthrough(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = AppLocaleManager.tr("Шаг ${currentStepIndex + 1} из ${questSteps.size}", "Step ${currentStepIndex + 1} of ${questSteps.size}"),
+                            text = AppLocaleManager.tr("Шаг ${currentStepIndex + 1} из ${questSteps.size}","Step ${currentStepIndex + 1} of ${questSteps.size}"),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -397,7 +395,7 @@ fun SpotlightWalkthrough(
                             ) {
                                 Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(AppLocaleManager.tr("Погнали!", "Let's go!"), fontWeight = FontWeight.Bold)
+                                Text(AppLocaleManager.tr("Погнали!","Let's go!"), fontWeight = FontWeight.Bold)
                             }
                         }
                     }

@@ -2,28 +2,24 @@ package com.aetnox.cooking.data.remote
 
 import android.content.Context
 import com.aetnox.cooking.BuildConfig
-import com.aetnox.cooking.data.remote.model.AuthInitRequest
-import com.aetnox.cooking.data.remote.model.AuthInitResponse
 import com.aetnox.cooking.domain.net.AppOkHttp
 import com.aetnox.cooking.domain.net.ExperimentalSettingsManager
 import kotlinx.serialization.json.Json
-import okhttp3.Authenticator
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okhttp3.Route
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.concurrent.TimeUnit
+import java.io.IOException
 
 /**
  * Сборка сетевого стека Cooking Backend (документация, раздел 7):
- *  - AuthInterceptor: Bearer-токен на все запросы, кроме /app/config и /auth/init;
- *  - VersionInterceptor: X-App-Version на каждый запрос;
- *  - TokenAuthenticator: при 401 фоново вызывает /auth/init и повторяет запрос.
+ *  - VersionBlockInterceptor: блокирует сетевые вызовы при устаревшей версии (кроме /app/config);
+ *  - AuthInterceptor: Bearer-токен на все запросы, кроме публичных путей;
+ *  - VersionInterceptor: X-App-Version на каждый запрос.
  */
 object BackendClient {
 
@@ -32,10 +28,14 @@ object BackendClient {
     val json: Json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        explicitNulls = false
     }
 
     /** Пути, которым не нужен Bearer-токен. */
-    private val PUBLIC_PATHS = setOf("app/config", "auth/init")
+    private val PUBLIC_PATHS = setOf("app/config", "auth/google")
+    
+    @Volatile
+    var isNetworkBlockedByVersion = false
 
     private fun isPublic(request: Request): Boolean {
         val path = request.url.encodedPath.removePrefix("/api/v1/")
@@ -55,6 +55,17 @@ object BackendClient {
                     .header("Authorization", "Bearer $token")
                     .build()
             )
+        }
+    }
+
+    class VersionBlockInterceptor : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val request = chain.request()
+            val path = request.url.encodedPath.removePrefix("/api/v1/")
+            if (isNetworkBlockedByVersion && path != "app/config") {
+                throw IOException("App version is outdated. Network requests are blocked.")
+            }
+            return chain.proceed(request)
         }
     }
 
@@ -124,86 +135,6 @@ object BackendClient {
         }
     }
 
-    /**
-     * Обработка 401: синхронный вызов /auth/init (другим клиентом, без интерсепторов),
-     * сохранение нового токена и повтор оригинального запроса.
-     */
-    class TokenAuthenticator(
-        private val appContext: Context
-    ) : Authenticator {
-
-        private val refreshLock = Any()
-
-        override fun authenticate(route: Route?, response: Response): Request? {
-            // Не уходим в рекурсию на самом /auth/init.
-            if (isPublic(response.request)) return null
-            // Уже пробовали повторить — токен действительно невалиден.
-            if (responseCount(response) >= 2) return null
-
-            val newToken = synchronized(refreshLock) {
-                // Возможно, параллельный поток уже обновил токен.
-                val current = SessionManager.getTokenBlocking()
-                val failedToken = response.request.header("Authorization")
-                    ?.removePrefix("Bearer ")
-                if (current != null && current != failedToken) {
-                    return@synchronized current
-                }
-                refreshTokenBlocking()
-            } ?: return null
-
-            return response.request.newBuilder()
-                .header("Authorization", "Bearer $newToken")
-                .build()
-        }
-
-        private fun refreshTokenBlocking(): String? {
-            return try {
-                val deviceId = DeviceUtils.getHardwareDeviceId(appContext)
-                val body = json.encodeToString(
-                    AuthInitRequest.serializer(),
-                    AuthInitRequest(deviceId = deviceId, deviceInfo = DeviceUtils.getDeviceInfo())
-                )
-                val request = Request.Builder()
-                    .url(BASE_URL + "auth/init")
-                    .header("X-App-Version", BuildConfig.VERSION_CODE.toString())
-                    .header("Content-Type", "application/json")
-                    .post(body.toRequestBody("application/json".toMediaType()))
-                    .build()
-
-                plainClient(appContext).newCall(request).execute().use { resp ->
-                    if (!resp.isSuccessful) return null
-                    val payload = resp.body?.string() ?: return null
-                    val parsed = json.decodeFromString(AuthInitResponse.serializer(), payload)
-                    if (!parsed.success) return null
-
-                    // Authenticator синхронный — пишем в DataStore блокирующе.
-                    kotlinx.coroutines.runBlocking {
-                        SessionManager.saveSession(
-                            appContext,
-                            parsed.sessionToken,
-                            parsed.accountId,
-                            parsed.planLevel,
-                            parsed.subscriptionUntil
-                        )
-                    }
-                    parsed.sessionToken
-                }
-            } catch (e: Exception) {
-                null
-            }
-        }
-
-        private fun responseCount(response: Response): Int {
-            var count = 1
-            var prior = response.priorResponse
-            while (prior != null) {
-                count++
-                prior = prior.priorResponse
-            }
-            return count
-        }
-    }
-
     /** Базовый клиент с DNS-настройками и подробным логированием. */
     private fun baseBuilder(context: Context): OkHttpClient.Builder {
         val builder = OkHttpClient.Builder()
@@ -216,9 +147,6 @@ object BackendClient {
         AppOkHttp.createDns(netSettings)?.let { builder.dns(it) }
         return builder
     }
-
-    /** Клиент без интерсепторов — для служебного /auth/init внутри Authenticator. */
-    private fun plainClient(context: Context): OkHttpClient = baseBuilder(context).build()
 
     @Volatile
     private var cachedApi: CookingApiService? = null
@@ -236,9 +164,9 @@ object BackendClient {
             cachedApi?.let { if (cachedDnsKey == dnsKey) return it }
 
             val client = baseBuilder(context)
+                .addInterceptor(VersionBlockInterceptor())
                 .addInterceptor(AuthInterceptor())
                 .addInterceptor(VersionInterceptor())
-                .authenticator(TokenAuthenticator(context.applicationContext))
                 .build()
 
             val api = Retrofit.Builder()

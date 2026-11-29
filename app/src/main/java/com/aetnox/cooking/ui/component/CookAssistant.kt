@@ -26,18 +26,17 @@ import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.SmartToy
-import androidx.compose.material3.Button
+import com.aetnox.cooking.ui.theme.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.aetnox.cooking.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
+import com.aetnox.cooking.ui.theme.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SuggestionChip
+import com.aetnox.cooking.ui.theme.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,6 +45,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +70,7 @@ fun CookAssistantSheet(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
-    var input by remember { mutableStateOf("") }
+    var input by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
 
     val quickQuestions = remember {
@@ -85,7 +85,9 @@ fun CookAssistantSheet(
     LaunchedEffect(uiState.assistantMessages.size, uiState.isAssistantLoading) {
         val count = uiState.assistantMessages.size
         if (count > 0) {
-            listState.animateScrollToItem(count - 1)
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            if (count - 1 - lastVisible > 3) listState.scrollToItem(count - 1)
+            else listState.animateScrollToItem(count - 1)
         }
     }
 
@@ -132,7 +134,7 @@ fun CookAssistantSheet(
                 if (uiState.assistantMessages.isEmpty() && !uiState.isAssistantLoading) {
                     item {
                         Text(
-                            text = AppLocaleManager.tr("Спросите ассистента или выберите быстрый вопрос ниже 👇", "Ask assistant or pick a quick question below 👇"),
+                            text = AppLocaleManager.tr("Спросите ассистента или выберите быстрый вопрос ниже", "Ask assistant or pick a quick question below"),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -157,10 +159,7 @@ fun CookAssistantSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp
-                            )
+                            com.aetnox.cooking.ui.theme.CookinLoadingIndicator(modifier = Modifier.size(18.dp))
                             Text(
                                 text = AppLocaleManager.tr("Ассистент думает...", "Assistant is thinking..."),
                                 style = MaterialTheme.typography.bodySmall,
@@ -309,7 +308,7 @@ private fun AssistantBubble(
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
                             ) {
                                 Text(
-                                    text = AppLocaleManager.tr("✅ Запущен", "✅ Started"),
+                                    text = AppLocaleManager.tr("Запущен", "Started"),
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold,
                                     style = MaterialTheme.typography.labelMedium,
@@ -401,10 +400,10 @@ private fun ProposedUpdateCard(
                     }
                     patch.suggestedStatus?.let { newStatus ->
                         val statusLabel = when (newStatus) {
-                            "NEEDS_WORK" -> AppLocaleManager.tr("🔧 Работа над ошибками", "🔧 Needs work")
-                            "VERIFIED" -> AppLocaleManager.tr("✅ Проверено", "✅ Verified")
-                            "PLANNED" -> AppLocaleManager.tr("📌 В планах", "📌 Planned")
-                            "ARCHIVED" -> AppLocaleManager.tr("📦 Архив", "📦 Archive")
+                            "NEEDS_WORK" -> AppLocaleManager.tr("Работа над ошибками", "Needs work")
+                            "VERIFIED" -> AppLocaleManager.tr("Проверено", "Verified")
+                            "PLANNED" -> AppLocaleManager.tr("В планах", "Planned")
+                            "ARCHIVED" -> AppLocaleManager.tr("Архив", "Archive")
                             else -> newStatus
                         }
                         Text("• ${AppLocaleManager.tr("Статус", "Status")}: $statusLabel", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
@@ -434,7 +433,7 @@ private fun ProposedUpdateCard(
             ) {
                 if (isApplied) {
                     Text(
-                        text = AppLocaleManager.tr("✅ Применено к рецепту", "✅ Applied to recipe"),
+                        text = AppLocaleManager.tr("Применено к рецепту", "Applied to recipe"),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary

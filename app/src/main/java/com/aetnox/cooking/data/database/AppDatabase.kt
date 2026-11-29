@@ -8,6 +8,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.aetnox.cooking.data.dao.RecipeDao
 import com.aetnox.cooking.data.entity.IngredientEntity
 import com.aetnox.cooking.data.entity.RecipeEntity
+import com.aetnox.cooking.data.entity.ServerNotificationEntity
 import com.aetnox.cooking.data.entity.RecipeTagCrossRef
 import com.aetnox.cooking.data.entity.StepEntity
 import com.aetnox.cooking.data.entity.TagEntity
@@ -17,20 +18,39 @@ import kotlinx.coroutines.launch
 
 import androidx.room.migration.Migration
 
+import com.aetnox.cooking.data.dao.FavoriteAuthorDao
+import com.aetnox.cooking.data.dao.LocalCollectionDao
+import com.aetnox.cooking.data.dao.SyncTombstoneDao
+import com.aetnox.cooking.data.entity.FavoriteAuthorEntity
+import com.aetnox.cooking.data.entity.LocalCollectionEntity
+import com.aetnox.cooking.data.entity.LocalCollectionRecipeCrossRef
+import com.aetnox.cooking.data.entity.RecipeFtsEntity
+import com.aetnox.cooking.data.entity.SyncTombstoneEntity
+
 @Database(
     entities = [
         RecipeEntity::class,
         IngredientEntity::class,
         StepEntity::class,
         TagEntity::class,
-        RecipeTagCrossRef::class
+        RecipeTagCrossRef::class,
+        RecipeFtsEntity::class,
+        FavoriteAuthorEntity::class,
+        LocalCollectionEntity::class,
+        LocalCollectionRecipeCrossRef::class,
+        SyncTombstoneEntity::class,
+        ServerNotificationEntity::class
     ],
-    version = 6,
+    version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun recipeDao(): RecipeDao
+    abstract fun favoriteAuthorDao(): FavoriteAuthorDao
+    abstract fun localCollectionDao(): LocalCollectionDao
+    abstract fun syncTombstoneDao(): SyncTombstoneDao
+    abstract fun serverNotificationDao(): ServerNotificationDao
 
     companion object {
         @Volatile
@@ -55,6 +75,118 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE recipes ADD COLUMN recipe_id TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE recipes ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''")
+
+                db.query("SELECT id, cloudId FROM recipes").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(0)
+                        val cloudId = if (!cursor.isNull(1)) cursor.getString(1) else null
+                        val rcpId = RecipeEntity.generateRecipeId(cloudId)
+                        db.execSQL("UPDATE recipes SET recipe_id = ? WHERE id = ?", arrayOf<Any>(rcpId, id))
+                    }
+                }
+
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_recipes_recipe_id ON recipes (recipe_id)")
+                db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS recipes_fts USING FTS4(recipeId, title, ingredients, chefNotes, tags)")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS favorite_authors (
+                        authorSlug TEXT NOT NULL PRIMARY KEY,
+                        displayName TEXT NOT NULL,
+                        addedAt INTEGER NOT NULL,
+                        lastCheckedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS local_collections (
+                        collectionId TEXT NOT NULL PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        description TEXT NOT NULL DEFAULT '',
+                        slug TEXT NOT NULL DEFAULT '',
+                        isPublic INTEGER NOT NULL DEFAULT 1,
+                        accessCode TEXT DEFAULT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS local_collection_recipe_cross_ref (
+                        collectionId TEXT NOT NULL,
+                        recipeId TEXT NOT NULL,
+                        orderIndex INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(collectionId, recipeId)
+                    )
+                """.trimIndent())
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE local_collections ADD COLUMN coverUri TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE local_collections ADD COLUMN isCloud INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS sync_tombstones (
+                        recipe_id TEXT NOT NULL PRIMARY KEY,
+                        deleted_at INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("ALTER TABLE recipes ADD COLUMN last_synced_hash TEXT DEFAULT NULL")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS local_collection_recipe_cross_ref_new (
+                        collectionId TEXT NOT NULL,
+                        recipeId TEXT NOT NULL,
+                        orderIndex INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(collectionId, recipeId)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT OR IGNORE INTO local_collection_recipe_cross_ref_new (collectionId, recipeId, orderIndex)
+                    SELECT 
+                        cr.collectionId,
+                        COALESCE(
+                            CASE 
+                                WHEN cr.recipeId GLOB '[0-9]*' THEN (SELECT r.recipe_id FROM recipes r WHERE r.id = CAST(cr.recipeId AS INTEGER))
+                                ELSE cr.recipeId 
+                            END, 
+                            cr.recipeId
+                        ) as targetRecipeId,
+                        cr.orderIndex
+                    FROM local_collection_recipe_cross_ref cr
+                """.trimIndent())
+                db.execSQL("DROP TABLE IF EXISTS local_collection_recipe_cross_ref")
+                db.execSQL("ALTER TABLE local_collection_recipe_cross_ref_new RENAME TO local_collection_recipe_cross_ref")
+            }
+        }
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `server_notifications` (
+                        `id` TEXT NOT NULL, 
+                        `title` TEXT NOT NULL, 
+                        `body` TEXT NOT NULL, 
+                        `type` TEXT NOT NULL, 
+                        `receivedAt` INTEGER NOT NULL, 
+                        `isRead` INTEGER NOT NULL, 
+                        PRIMARY KEY(`id`)
+                    )
+                """.trimIndent())
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -62,7 +194,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "cooking_recipes.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                     .fallbackToDestructiveMigration()
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {

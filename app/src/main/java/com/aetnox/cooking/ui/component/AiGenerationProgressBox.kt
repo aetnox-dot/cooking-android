@@ -5,6 +5,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -69,7 +70,7 @@ private data class ProgressStage(
 
 private val STAGES = listOf(
     ProgressStage(
-        iconEmoji = "📡",
+        iconEmoji = "",
         ruTitle = "Подключение к Шеф-ИИ...",
         enTitle = "Connecting to Chef AI...",
         ruDetail = "Передача запроса и данных рецепта",
@@ -78,7 +79,7 @@ private val STAGES = listOf(
         endPercent = 25
     ),
     ProgressStage(
-        iconEmoji = "🧠",
+        iconEmoji = "",
         ruTitle = "Анализ рецепта и ингредиентов...",
         enTitle = "Analyzing recipe & ingredients...",
         ruDetail = "Распознавание продуктов, единиц и дозировок",
@@ -87,7 +88,7 @@ private val STAGES = listOf(
         endPercent = 55
     ),
     ProgressStage(
-        iconEmoji = "⏱️",
+        iconEmoji = "",
         ruTitle = "Формирование шагов и таймеров...",
         enTitle = "Generating steps & timers...",
         ruDetail = "Расчет порядка готовки и времени",
@@ -96,7 +97,7 @@ private val STAGES = listOf(
         endPercent = 80
     ),
     ProgressStage(
-        iconEmoji = "✨",
+        iconEmoji = "",
         ruTitle = "Финализация структуры рецепта...",
         enTitle = "Finalizing recipe structure...",
         ruDetail = "Упаковка рецепта в карточку блюда",
@@ -105,7 +106,7 @@ private val STAGES = listOf(
         endPercent = 95
     ),
     ProgressStage(
-        iconEmoji = "✅",
+        iconEmoji = "",
         ruTitle = "Готово!",
         enTitle = "Done!",
         ruDetail = "Поля рецепта успешно структурированы!",
@@ -126,10 +127,10 @@ fun AiGenerationProgressBox(
 
     val culinaryTips = remember {
         listOf(
-            AppLocaleManager.tr("💡 Совет: Встроенные таймеры в шагах активируются в 1 клик в режиме готовки!", "💡 Tip: Built-in timers in steps are activated in 1 click in cooking mode!"),
-            AppLocaleManager.tr("💡 Совет: Шеф-Помощник автоматически разбивает продукты по категориям.", "💡 Tip: Chef Assistant automatically categorizes products into sections."),
-            AppLocaleManager.tr("💡 Совет: В режиме готовки экран смартфона автоматически остается включенным!", "💡 Tip: In cooking mode, your smartphone screen stays on automatically!"),
-            AppLocaleManager.tr("💡 Совет: Вы можете делиться своими рецептами через облачный код доступа.", "💡 Tip: You can share your recipes via cloud access code.")
+            AppLocaleManager.tr("Совет: Встроенные таймеры в шагах активируются в 1 клик в режиме готовки!", "Tip: Built-in timers in steps are activated in 1 click in cooking mode!"),
+            AppLocaleManager.tr("Совет: Шеф-Помощник автоматически разбивает продукты по категориям.", "Tip: Chef Assistant automatically categorizes products into sections."),
+            AppLocaleManager.tr("Совет: В режиме готовки экран смартфона автоматически остается включенным!", "Tip: In cooking mode, your smartphone screen stays on automatically!"),
+            AppLocaleManager.tr("Совет: Вы можете делиться своими рецептами через облачный код доступа.", "Tip: You can share your recipes via cloud access code.")
         )
     }
 
@@ -226,7 +227,7 @@ fun AiGenerationProgressBox(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(68.dp)
-                    .scale(pulsingScale)
+                    .graphicsLayer { scaleX = pulsingScale; scaleY = pulsingScale }
                     .clip(CircleShape)
                     .background(
                         Brush.horizontalGradient(
@@ -292,15 +293,11 @@ fun AiGenerationProgressBox(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                LinearProgressIndicator(
-                    progress = { animatedProgress },
+                NDProgressBar(
+                    progress = animatedProgress,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    strokeCap = StrokeCap.Round
+                        .clip(RoundedCornerShape(4.dp))
                 )
 
                 Row(

@@ -33,16 +33,16 @@ class RecipeExporterTest {
         val details = RecipeWithDetails(recipe, ingredients, steps, tags)
 
         val jsonStr = RecipeExporter.exportDatabaseToJson(listOf(details))
-        val importedList = RecipeExporter.importDatabaseFromJson(jsonStr)
+        val dbExport = RecipeExporter.importDatabaseFromJson(jsonStr)
 
-        assertEquals(1, importedList.size)
-        val imported = importedList[0]
-        assertEquals("Омлет с сыром", imported.recipe.title)
-        assertEquals(2, imported.ingredients.size)
-        assertEquals("Яйца", imported.ingredients[0].name)
-        assertEquals(1, imported.steps.size)
-        assertEquals(1, imported.tags.size)
-        assertEquals("Завтрак", imported.tags[0].name)
+        assertEquals(1, dbExport.recipes.size)
+        val exp = dbExport.recipes[0]
+        assertEquals("Омлет с сыром", exp.title)
+        assertEquals(2, exp.ingredients.size)
+        assertEquals("Яйца", exp.ingredients[0].name)
+        assertEquals(1, exp.steps.size)
+        assertEquals(1, exp.tags.size)
+        assertEquals("Завтрак", exp.tags[0])
     }
 
     @Test

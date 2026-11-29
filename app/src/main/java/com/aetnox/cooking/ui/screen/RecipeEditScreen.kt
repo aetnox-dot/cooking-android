@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
@@ -57,28 +61,28 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Reorder
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
+import com.aetnox.cooking.ui.theme.AlertDialog
+import com.aetnox.cooking.ui.theme.AssistChip
+import com.aetnox.cooking.ui.theme.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import com.aetnox.cooking.ui.theme.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.aetnox.cooking.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.aetnox.cooking.ui.theme.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import com.aetnox.cooking.ui.theme.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.aetnox.cooking.ui.theme.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -91,6 +95,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -108,6 +113,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import com.aetnox.cooking.ui.theme.CookinCenteredScreenBox
+import com.aetnox.cooking.ui.theme.LocalCookinWindowLayout
+import com.aetnox.cooking.ui.theme.NdTokens
+import com.aetnox.cooking.ui.theme.isNothingTheme
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -122,7 +131,7 @@ import com.aetnox.cooking.ui.util.MediaViewerUtils
 import com.aetnox.cooking.ui.viewmodel.IngredientUiItem
 import com.aetnox.cooking.ui.viewmodel.RecipeEditViewModel
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RecipeEditScreen(
     viewModel: RecipeEditViewModel,
@@ -131,16 +140,23 @@ fun RecipeEditScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    val windowLayout = LocalCookinWindowLayout.current
     val scrollState = rememberScrollState()
+    val rightScrollState = rememberScrollState()
+    val draftScrollState = rememberScrollState()
 
-    var focusedStepIndex by remember { mutableIntStateOf(0) }
-    var newTagInput by remember { mutableStateOf("") }
-    var selectedFullscreenMediaUri by remember { mutableStateOf<String?>(null) }
-    var showGeminiDialog by remember { mutableStateOf(false) }
+    var focusedStepIndex by rememberSaveable { mutableIntStateOf(0) }
+    var newTagInput by rememberSaveable { mutableStateOf("") }
+    var selectedFullscreenMediaUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var showGeminiDialog by rememberSaveable { mutableStateOf(false) }
     val isAiDisabled = remember { ExperimentalSettingsManager.getSettings(context).aiDisabled }
 
-    var showAddGroupDialog by remember { mutableStateOf(false) }
-    var newGroupInput by remember { mutableStateOf("") }
+    var showAddGroupDialog by rememberSaveable { mutableStateOf(false) }
+    var newGroupInput by rememberSaveable { mutableStateOf("") }
+
+    var showTimerEditorDialog by rememberSaveable { mutableStateOf(false) }
+    var editingTimerStepIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var editingTimer by remember { mutableStateOf<com.aetnox.cooking.domain.timer.RecipeTimer?>(null) }
 
     var lastTrigger by remember { mutableLongStateOf(0L) }
     var showAiSuccessBanner by remember { mutableStateOf(false) }
@@ -179,52 +195,54 @@ fun RecipeEditScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        if (uiState.recipeId > 0) AppLocaleManager.tr("Редактирование", "Edit Recipe") else AppLocaleManager.tr("Новый рецепт", "New Recipe"),
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = AppLocaleManager.tr("Назад", "Back"))
-                    }
-                },
-                actions = {
-                    if (!isAiDisabled) {
-                        IconButton(onClick = { showGeminiDialog = true }) {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = AppLocaleManager.tr("Заполнить с помощью Шеф-Помощника", "Fill with Chef Assistant"), tint = MaterialTheme.colorScheme.primary)
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            if (!uiState.isLoaded) AppLocaleManager.tr("Загрузка рецепта", "Loading recipe") else if (uiState.recipeId > 0) AppLocaleManager.tr("Редактирование", "Edit Recipe") else AppLocaleManager.tr("Новый рецепт", "New Recipe"),
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = AppLocaleManager.tr("Назад", "Back"))
                         }
-                    }
-                    Button(
-                        onClick = {
-                            if (!uiState.isQuickDraft && uiState.title.isBlank()) {
-                                Toast.makeText(context, AppLocaleManager.tr("Введите название блюда!", "Enter recipe title!"), Toast.LENGTH_SHORT).show()
-                            } else {
-                                viewModel.saveRecipe(onSaved = onRecipeSaved)
+                    },
+                    actions = {
+                        if (!isAiDisabled) {
+                            IconButton(onClick = { showGeminiDialog = true }) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = AppLocaleManager.tr("Заполнить с помощью Шеф-Помощника", "Fill with Chef Assistant"), tint = MaterialTheme.colorScheme.primary)
                             }
-                        },
-                        modifier = Modifier.padding(end = 8.dp),
-                        enabled = !uiState.isSaving
-                    ) {
-                        Icon(Icons.Default.Check, contentDescription = null)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(AppLocaleManager.tr("Сохранить", "Save"))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        }
+                        Button(
+                            onClick = {
+                                if (!uiState.isQuickDraft && uiState.title.isBlank()) {
+                                    Toast.makeText(context, AppLocaleManager.tr("Введите название блюда!", "Enter recipe title!"), Toast.LENGTH_SHORT).show()
+                                } else {
+                                    viewModel.saveRecipe(onSaved = onRecipeSaved)
+                                }
+                            },
+                            modifier = Modifier.padding(end = 8.dp),
+                            enabled = uiState.isLoaded && !uiState.isSaving
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(AppLocaleManager.tr("Сохранить", "Save"))
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface
+                    )
                 )
-            )
+                com.aetnox.cooking.ui.component.AdaptiveDivider()
+            }
         }
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .imePadding()
         ) {
             // Mode Selector Tabs
             PrimaryTabRow(selectedTabIndex = if (uiState.isQuickDraft) 1 else 0) {
@@ -240,43 +258,54 @@ fun RecipeEditScreen(
                 )
             }
 
-            if (uiState.isQuickDraft) {
+            if (!uiState.isLoaded) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    com.aetnox.cooking.ui.theme.CookinLoadingIndicator()
+                }
+            } else {
+            com.aetnox.cooking.ui.theme.CookinTabTransition(
+                targetTab = if (uiState.isQuickDraft) 1 else 0,
+                modifier = Modifier.weight(1f)
+            ) { modeIdx ->
+            val quickDraft = modeIdx == 1
+            if (quickDraft) {
                 // Quick Draft UI
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scrollState)
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Text(
-                        text = "⚡ ${AppLocaleManager.tr("Быстрый черновик", "Quick Draft")}",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = AppLocaleManager.tr("Сохраняйте сырые заметки, ссылки, фото и видео на бегу. Рецепт автоматически получит статус «В планах».", "Save raw notes, links, photos and videos on the go. The recipe will automatically be set to 'Planned' status."),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    OutlinedTextField(
-                        value = uiState.title,
-                        onValueChange = { viewModel.updateTitle(it) },
-                        label = { Text(AppLocaleManager.tr("Название блюда (опционально)", "Recipe title (optional)")) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-
-                    OutlinedTextField(
-                        value = uiState.rawNotes,
-                        onValueChange = { viewModel.updateRawNotes(it) },
-                        label = { Text(AppLocaleManager.tr("Свободные заметки / текст рецепта", "Free notes / recipe text")) },
+                CookinCenteredScreenBox(maxWidth = 760.dp) {
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp),
-                        maxLines = 10
-                    )
+                            .fillMaxSize()
+                            .verticalScroll(draftScrollState)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Text(
+                            text = AppLocaleManager.tr("Быстрый черновик", "Quick Draft"),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = AppLocaleManager.tr("Сохраняйте сырые заметки, ссылки, фото и видео на бегу. Рецепт автоматически получит статус «В планах».", "Save raw notes, links, photos and videos on the go. The recipe will automatically be set to 'Planned' status."),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        com.aetnox.cooking.ui.component.AdaptiveTextField(
+                            value = uiState.title,
+                            onValueChange = { viewModel.updateTitle(it) },
+                            label = { Text(AppLocaleManager.tr("Название блюда (опционально)", "Recipe title (optional)")) },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+
+                        com.aetnox.cooking.ui.component.AdaptiveTextField(
+                            value = uiState.rawNotes,
+                            onValueChange = { viewModel.updateRawNotes(it) },
+                            label = { Text(AppLocaleManager.tr("Свободные заметки / текст рецепта", "Free notes / recipe text")) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (windowLayout.isCompactHeight) 120.dp else 180.dp),
+                            maxLines = 10
+                        )
 
                     Button(
                         onClick = {
@@ -289,10 +318,10 @@ fun RecipeEditScreen(
                     ) {
                         Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(AppLocaleManager.tr("📷 Прикрепить фото / видео из галереи", "📷 Attach photo / video from gallery"))
+                        Text(AppLocaleManager.tr("Прикрепить фото / видео из галереи", "Attach photo / video from gallery"))
                     }
 
-                    OutlinedTextField(
+                    com.aetnox.cooking.ui.component.AdaptiveTextField(
                         value = uiState.sourceUrl,
                         onValueChange = { viewModel.updateSourceUrl(it) },
                         label = { Text(AppLocaleManager.tr("Ссылка на источник (URL)", "Source URL")) },
@@ -347,7 +376,7 @@ fun RecipeEditScreen(
                                                     MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
                                                     CircleShape
                                                 )
-                                                .size(28.dp)
+                                                .size(NdTokens.CompactTouch)
                                         ) {
                                             Icon(
                                                 Icons.Default.Close,
@@ -361,20 +390,15 @@ fun RecipeEditScreen(
                         }
                     }
                 }
+                }
             } else {
                 // Full Visual Editor
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scrollState)
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
+                val metaAndIngredientsSection: @Composable ColumnScope.() -> Unit = {
                     // AI Success Sparkling Banner
                     AnimatedVisibility(
                         visible = showAiSuccessBanner,
-                        enter = slideInVertically { -it } + fadeIn(),
-                        exit = slideOutVertically { -it } + fadeOut()
+                        enter = com.aetnox.cooking.ui.theme.cookinExpandIn(),
+                        exit = com.aetnox.cooking.ui.theme.cookinCollapseOut()
                     ) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -394,7 +418,7 @@ fun RecipeEditScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text(
-                                        text = "✨ ${AppLocaleManager.tr("Поля оцифрованы Шеф-Помощником!", "Fields digitized by Chef Assistant!")}",
+                                        text = AppLocaleManager.tr("Поля оцифрованы Шеф-Помощником!", "Fields digitized by Chef Assistant!"),
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -409,7 +433,7 @@ fun RecipeEditScreen(
                         }
                     }
                     // Title & Time
-                    OutlinedTextField(
+                    com.aetnox.cooking.ui.component.AdaptiveTextField(
                         value = uiState.title,
                         onValueChange = { viewModel.updateTitle(it) },
                         label = { Text(AppLocaleManager.tr("Название блюда *", "Recipe title *")) },
@@ -421,7 +445,7 @@ fun RecipeEditScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        OutlinedTextField(
+                        com.aetnox.cooking.ui.component.AdaptiveTextField(
                             value = uiState.prepTimeMinutesStr,
                             onValueChange = { viewModel.updatePrepTime(it) },
                             label = { Text(AppLocaleManager.tr("Подготовка (мин)", "Prep (min)")) },
@@ -429,7 +453,7 @@ fun RecipeEditScreen(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true
                         )
-                        OutlinedTextField(
+                        com.aetnox.cooking.ui.component.AdaptiveTextField(
                             value = uiState.cookTimeMinutesStr,
                             onValueChange = { viewModel.updateCookTime(it) },
                             label = { Text(AppLocaleManager.tr("Готовка (мин)", "Cook (min)")) },
@@ -448,7 +472,7 @@ fun RecipeEditScreen(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
                         ) {
                             Text(
-                                text = "⏱ ${AppLocaleManager.tr("Общее время", "Total time")}: $totalMins ${AppLocaleManager.tr("мин", "min")} (${AppLocaleManager.tr("Подготовка", "Prep")} $prepMins ${AppLocaleManager.tr("мин", "min")} + ${AppLocaleManager.tr("Готовка", "Cook")} $cookMins ${AppLocaleManager.tr("мин", "min")})",
+                                text = "${AppLocaleManager.tr("Общее время", "Total time")}: $totalMins ${AppLocaleManager.tr("мин", "min")} (${AppLocaleManager.tr("Подготовка", "Prep")} $prepMins ${AppLocaleManager.tr("мин", "min")} + ${AppLocaleManager.tr("Готовка", "Cook")} $cookMins ${AppLocaleManager.tr("мин", "min")})",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 fontWeight = FontWeight.Bold,
@@ -458,7 +482,7 @@ fun RecipeEditScreen(
                     }
 
                     // Portions
-                    Card(
+                    com.aetnox.cooking.ui.component.AdaptiveCard(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                     ) {
@@ -485,7 +509,7 @@ fun RecipeEditScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    OutlinedTextField(
+                                    com.aetnox.cooking.ui.component.AdaptiveTextField(
                                         value = uiState.baseServingsStr,
                                         onValueChange = { viewModel.updateBaseServings(it) },
                                         label = { Text(AppLocaleManager.tr("Базовое кол-во", "Base count")) },
@@ -493,7 +517,7 @@ fun RecipeEditScreen(
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         singleLine = true
                                     )
-                                    OutlinedTextField(
+                                    com.aetnox.cooking.ui.component.AdaptiveTextField(
                                         value = uiState.yieldUnit,
                                         onValueChange = { viewModel.updateYieldUnit(it) },
                                         label = { Text(AppLocaleManager.tr("Единица выхода", "Yield unit")) },
@@ -507,7 +531,7 @@ fun RecipeEditScreen(
                     }
 
                     // Favorite Toggle Card
-                    Card(
+                    com.aetnox.cooking.ui.component.AdaptiveCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { viewModel.updateFavorite(!uiState.isFavorite) },
@@ -587,6 +611,32 @@ fun RecipeEditScreen(
                             }
                         }
 
+                        // Перевод быстрых подсказок тегов на выбранный язык рецептов (JSON-кэш + переводчик)
+                        val editAppSettings by com.aetnox.cooking.data.local.AppSettingsManager
+                            .getSettingsFlow(context).collectAsState(initial = null)
+                        val tagTargetLang = editAppSettings?.readingLanguage
+                            ?.takeIf { it.isNotBlank() && it != "system" }
+                            ?: java.util.Locale.getDefault().language
+                        val translatedTagLabels by androidx.compose.runtime.produceState(
+                            initialValue = suggestedTags.associateWith { it },
+                            suggestedTags, tagTargetLang
+                        ) {
+                            value = suggestedTags.associateWith { tag ->
+                                val sourceLang = if (tag.all { ch -> ch.code < 128 }) "en" else tagTargetLang
+                                if (sourceLang == tagTargetLang) {
+                                    tag
+                                } else {
+                                    runCatching {
+                                        com.aetnox.cooking.domain.translation.RecipeTranslator.translateTag(
+                                            context, tag, sourceLang, tagTargetLang
+                                        )
+                                    }.getOrDefault(tag).replaceFirstChar { ch ->
+                                        if (ch.isLowerCase()) ch.titlecase(java.util.Locale.getDefault()) else ch.toString()
+                                    }
+                                }
+                            }
+                        }
+
                         if (suggestedTags.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
@@ -602,7 +652,7 @@ fun RecipeEditScreen(
                                             viewModel.addTag(tag)
                                             newTagInput = ""
                                         },
-                                        label = { Text("+$tag") }
+                                        label = { Text("+${translatedTagLabels[tag] ?: tag}") }
                                     )
                                 }
                             }
@@ -611,7 +661,7 @@ fun RecipeEditScreen(
                         Spacer(modifier = Modifier.height(6.dp))
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
+                            com.aetnox.cooking.ui.component.AdaptiveTextField(
                                 value = newTagInput,
                                 onValueChange = { newTagInput = it },
                                 placeholder = { Text(AppLocaleManager.tr("Поиск / новый тег...", "Search / new tag...")) },
@@ -658,7 +708,7 @@ fun RecipeEditScreen(
                         }
 
                         groupedMap.forEach { (groupName, list) ->
-                            Card(
+                            com.aetnox.cooking.ui.component.AdaptiveCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 6.dp),
@@ -675,14 +725,14 @@ fun RecipeEditScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "📌 $groupName",
+                                                text = groupName,
                                                 style = MaterialTheme.typography.titleMedium,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
                                             IconButton(
                                                 onClick = { viewModel.removeIngredientGroup(groupName) },
-                                                modifier = Modifier.size(24.dp)
+                                                modifier = Modifier.size(NdTokens.CompactTouch)
                                             ) {
                                                 Icon(
                                                     Icons.Default.Close,
@@ -727,7 +777,9 @@ fun RecipeEditScreen(
                             }
                         }
                     }
+                }
 
+                val stepsAndExtrasSection: @Composable ColumnScope.() -> Unit = {
                     // STEP INPUT WITH STEP MEDIA ILLUSTRATIONS, CONTEXT BAR AND CURSOR TRACKING
                     Column {
                         Row(
@@ -783,7 +835,7 @@ fun RecipeEditScreen(
                         }
 
                         uiState.steps.forEachIndexed { index, stepItem ->
-                            Card(
+                            com.aetnox.cooking.ui.component.AdaptiveCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp),
@@ -805,7 +857,7 @@ fun RecipeEditScreen(
                                             IconButton(
                                                 onClick = { viewModel.moveStepUp(index) },
                                                 enabled = index > 0,
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier.size(NdTokens.CompactTouch)
                                             ) {
                                                 Icon(
                                                     Icons.Default.ArrowUpward,
@@ -817,7 +869,7 @@ fun RecipeEditScreen(
                                             IconButton(
                                                 onClick = { viewModel.moveStepDown(index) },
                                                 enabled = index < uiState.steps.size - 1,
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier.size(NdTokens.CompactTouch)
                                             ) {
                                                 Icon(
                                                     Icons.Default.ArrowDownward,
@@ -837,10 +889,45 @@ fun RecipeEditScreen(
                                                 Text(AppLocaleManager.tr("Фото", "Photo"), style = MaterialTheme.typography.labelSmall)
                                             }
 
+                                            val stepTimers = remember(stepItem.instructionText) {
+                                                com.aetnox.cooking.domain.timer.TimerParser.parseTimers(stepItem.instructionText)
+                                            }
+                                            val stepTimer = stepTimers.firstOrNull()
+
+                                            if (stepTimer != null) {
+                                                AssistChip(
+                                                    onClick = {
+                                                        editingTimerStepIndex = index
+                                                        editingTimer = stepTimer
+                                                        showTimerEditorDialog = true
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = com.aetnox.cooking.domain.timer.TimerParser.formatTimer(stepTimer),
+                                                            style = MaterialTheme.typography.labelSmall
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    },
+                                                    shape = CircleShape
+                                                )
+                                            } else {
+                                                TextButton(onClick = {
+                                                    editingTimerStepIndex = index
+                                                    editingTimer = null
+                                                    showTimerEditorDialog = true
+                                                }) {
+                                                    Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(AppLocaleManager.tr("+ Таймер", "+ Timer"), style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+
                                             if (uiState.steps.size > 1) {
                                                 IconButton(
                                                     onClick = { viewModel.removeStep(index) },
-                                                    modifier = Modifier.size(32.dp)
+                                                    modifier = Modifier.size(NdTokens.CompactTouch)
                                                 ) {
                                                     Icon(
                                                         Icons.Default.Delete,
@@ -862,9 +949,9 @@ fun RecipeEditScreen(
                                         )
                                     }
 
-                                    OutlinedTextField(
+                                    com.aetnox.cooking.ui.component.AdaptiveTextField(
                                         value = stepTextFieldValue,
-                                        onValueChange = { newValue ->
+                                        onValueChange = { newValue: TextFieldValue ->
                                             stepTextFieldValue = newValue
                                             focusedStepIndex = index
                                             viewModel.updateStep(index, newValue.text, newValue.selection.start)
@@ -908,9 +995,9 @@ fun RecipeEditScreen(
                                                         modifier = Modifier
                                                             .align(Alignment.TopEnd)
                                                             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), CircleShape)
-                                                            .size(22.dp)
+                                                            .size(NdTokens.CompactTouch)
                                                     ) {
-                                                        Icon(Icons.Default.Close, contentDescription = AppLocaleManager.tr("Удалить", "Delete"), modifier = Modifier.size(12.dp))
+                                                        Icon(Icons.Default.Close, contentDescription = AppLocaleManager.tr("Удалить", "Delete"), modifier = Modifier.size(16.dp))
                                                     }
                                                 }
                                             }
@@ -924,7 +1011,7 @@ fun RecipeEditScreen(
                     // COLLAPSIBLE NUTRITION BLOCK (КБЖУ)
                     val hasNutrition = uiState.caloriesStr.isNotBlank() || uiState.proteinStr.isNotBlank() || uiState.fatStr.isNotBlank() || uiState.carbsStr.isNotBlank()
 
-                    Card(
+                    com.aetnox.cooking.ui.component.AdaptiveCard(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                     ) {
@@ -938,7 +1025,7 @@ fun RecipeEditScreen(
                             ) {
                                 Column {
                                     Text(
-                                        text = "📊 ${AppLocaleManager.tr("Пищевая ценность (КБЖУ на порцию)", "Nutritional Value (per serving)")}",
+                                        text = AppLocaleManager.tr("Пищевая ценность (КБЖУ на порцию)", "Nutritional Value (per serving)"),
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -950,7 +1037,7 @@ fun RecipeEditScreen(
                                         val cWord = AppLocaleManager.tr("У", "C")
                                         val gWord = AppLocaleManager.tr("г", "g")
                                         Text(
-                                            text = "🔥 ${uiState.caloriesStr.ifBlank { "0" }} $calWord | 🥩 $pWord: ${uiState.proteinStr.ifBlank { "0" }}$gWord | 🧈 $fWord: ${uiState.fatStr.ifBlank { "0" }}$gWord | 🌾 $cWord: ${uiState.carbsStr.ifBlank { "0" }}$gWord",
+                                            text = "${uiState.caloriesStr.ifBlank { "0" }} $calWord | $pWord: ${uiState.proteinStr.ifBlank { "0" }}$gWord | $fWord: ${uiState.fatStr.ifBlank { "0" }}$gWord | $cWord: ${uiState.carbsStr.ifBlank { "0" }}$gWord",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.primary,
                                             fontWeight = FontWeight.SemiBold
@@ -963,10 +1050,14 @@ fun RecipeEditScreen(
                                 )
                             }
 
-                            AnimatedVisibility(visible = uiState.showNutrition) {
+                            AnimatedVisibility(
+                                visible = uiState.showNutrition,
+                                enter = com.aetnox.cooking.ui.theme.cookinExpandIn(),
+                                exit = com.aetnox.cooking.ui.theme.cookinCollapseOut()
+                            ) {
                                 Column(modifier = Modifier.padding(top = 12.dp)) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedTextField(
+                                        com.aetnox.cooking.ui.component.AdaptiveTextField(
                                             value = uiState.caloriesStr,
                                             onValueChange = { viewModel.updateCalories(it) },
                                             label = { Text(AppLocaleManager.tr("Ккал", "Kcal")) },
@@ -974,7 +1065,7 @@ fun RecipeEditScreen(
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                             singleLine = true
                                         )
-                                        OutlinedTextField(
+                                        com.aetnox.cooking.ui.component.AdaptiveTextField(
                                             value = uiState.proteinStr,
                                             onValueChange = { viewModel.updateProtein(it) },
                                             label = { Text(AppLocaleManager.tr("Белки (г)", "Protein (g)")) },
@@ -985,7 +1076,7 @@ fun RecipeEditScreen(
                                     }
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedTextField(
+                                        com.aetnox.cooking.ui.component.AdaptiveTextField(
                                             value = uiState.fatStr,
                                             onValueChange = { viewModel.updateFat(it) },
                                             label = { Text(AppLocaleManager.tr("Жиры (г)", "Fat (g)")) },
@@ -993,7 +1084,7 @@ fun RecipeEditScreen(
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                             singleLine = true
                                         )
-                                        OutlinedTextField(
+                                        com.aetnox.cooking.ui.component.AdaptiveTextField(
                                             value = uiState.carbsStr,
                                             onValueChange = { viewModel.updateCarbs(it) },
                                             label = { Text(AppLocaleManager.tr("Углеводы (г)", "Carbs (g)")) },
@@ -1019,7 +1110,7 @@ fun RecipeEditScreen(
                                         ) {
                                             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text(AppLocaleManager.tr("✨ Рассчитать КБЖУ через Шеф-Помощника", "✨ Calculate macros with Chef Assistant"), style = MaterialTheme.typography.labelMedium)
+                                            Text(AppLocaleManager.tr("Рассчитать КБЖУ через Шеф-Помощника", "Calculate macros with Chef Assistant"), style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                 }
@@ -1028,7 +1119,7 @@ fun RecipeEditScreen(
                     }
 
                     // CHEF'S CHEAT SHEET FIELDS
-                    Card(
+                    com.aetnox.cooking.ui.component.AdaptiveCard(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                     ) {
@@ -1041,7 +1132,7 @@ fun RecipeEditScreen(
                             Spacer(modifier = Modifier.height(8.dp))
 
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
+                                com.aetnox.cooking.ui.component.AdaptiveTextField(
                                     value = uiState.chefHeatingType,
                                     onValueChange = { viewModel.updateChefHeatingType(it) },
                                     label = { Text(AppLocaleManager.tr("Тип нагрева", "Heating type")) },
@@ -1049,7 +1140,7 @@ fun RecipeEditScreen(
                                     modifier = Modifier.weight(1f),
                                     singleLine = true
                                 )
-                                OutlinedTextField(
+                                com.aetnox.cooking.ui.component.AdaptiveTextField(
                                     value = uiState.chefTemperature,
                                     onValueChange = { viewModel.updateChefTemperature(it) },
                                     label = { Text(AppLocaleManager.tr("Температура", "Temperature")) },
@@ -1062,7 +1153,7 @@ fun RecipeEditScreen(
                             Spacer(modifier = Modifier.height(8.dp))
 
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
+                                com.aetnox.cooking.ui.component.AdaptiveTextField(
                                     value = uiState.chefTiming,
                                     onValueChange = { viewModel.updateChefTiming(it) },
                                     label = { Text(AppLocaleManager.tr("Тайминг", "Timing")) },
@@ -1070,7 +1161,7 @@ fun RecipeEditScreen(
                                     modifier = Modifier.weight(1f),
                                     singleLine = true
                                 )
-                                OutlinedTextField(
+                                com.aetnox.cooking.ui.component.AdaptiveTextField(
                                     value = uiState.chefReadinessSign,
                                     onValueChange = { viewModel.updateChefReadinessSign(it) },
                                     label = { Text(AppLocaleManager.tr("Признак готовности", "Readiness sign")) },
@@ -1083,7 +1174,7 @@ fun RecipeEditScreen(
                     }
 
                     // ATTACHED MEDIA SECTION IN VISUAL EDITOR
-                    Card(
+                    com.aetnox.cooking.ui.component.AdaptiveCard(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                     ) {
@@ -1149,7 +1240,7 @@ fun RecipeEditScreen(
                                                         MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
                                                         CircleShape
                                                     )
-                                                    .size(28.dp)
+                                                    .size(NdTokens.CompactTouch)
                                             ) {
                                                 Icon(
                                                     Icons.Default.Close,
@@ -1165,7 +1256,7 @@ fun RecipeEditScreen(
                     }
 
                     // NOTES
-                    OutlinedTextField(
+                    com.aetnox.cooking.ui.component.AdaptiveTextField(
                         value = uiState.notes,
                         onValueChange = { viewModel.updateNotes(it) },
                         label = { Text(AppLocaleManager.tr("Заметки, кулинарные хитрости, бренды", "Notes, culinary tips, brands")) },
@@ -1175,17 +1266,59 @@ fun RecipeEditScreen(
                         maxLines = 5
                     )
                 }
+
+                if (windowLayout.isTwoPane) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(0.46f)
+                                .fillMaxHeight()
+                                .verticalScroll(scrollState)
+                                .padding(vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            content = metaAndIngredientsSection
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(0.54f)
+                                .fillMaxHeight()
+                                .verticalScroll(rightScrollState)
+                                .padding(vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            content = stepsAndExtrasSection
+                        )
+                    }
+                } else {
+                    CookinCenteredScreenBox(maxWidth = 760.dp) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scrollState)
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            metaAndIngredientsSection()
+                            stepsAndExtrasSection()
+                        }
+                    }
+                }
             }
         }
     }
 
-    // Add Ingredient Section / Group Dialog
+    }
+    }
     if (showAddGroupDialog) {
         AlertDialog(
             onDismissRequest = { showAddGroupDialog = false },
             title = { Text(AppLocaleManager.tr("Добавить секцию ингредиентов", "Add ingredient section")) },
             text = {
-                OutlinedTextField(
+                com.aetnox.cooking.ui.component.AdaptiveTextField(
                     value = newGroupInput,
                     onValueChange = { newGroupInput = it },
                     label = { Text(AppLocaleManager.tr("Название секции (напр. Для теста, Для крема)", "Section name (e.g. For dough, For cream)")) },
@@ -1229,6 +1362,32 @@ fun RecipeEditScreen(
             onDismiss = { showGeminiDialog = false }
         )
     }
+
+    if (showTimerEditorDialog && editingTimerStepIndex >= 0) {
+        com.aetnox.cooking.ui.theme.Dialog(
+            onDismissRequest = { showTimerEditorDialog = false }
+        ) {
+            com.aetnox.cooking.ui.component.TimerEditorDialog(
+                initialTimer = editingTimer,
+                onDismiss = { showTimerEditorDialog = false },
+                onSave = { savedTimer ->
+                    showTimerEditorDialog = false
+                    val step = uiState.steps.getOrNull(editingTimerStepIndex)
+                    if (step != null) {
+                        val oldText = step.instructionText
+                        val oldTimers = com.aetnox.cooking.domain.timer.TimerParser.parseTimers(oldText)
+                        val newTag = com.aetnox.cooking.domain.timer.TimerParser.formatTimer(savedTimer)
+                        val newText = if (oldTimers.isNotEmpty()) {
+                            oldText.replace(Regex("""#\[(.*?)\]"""), newTag)
+                        } else {
+                            if (oldText.isBlank()) newTag else "$oldText $newTag"
+                        }
+                        viewModel.updateStep(editingTimerStepIndex, newText, newText.length)
+                    }
+                }
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1245,8 +1404,9 @@ fun ChefEditorDialog(
             AppLocaleManager.tr("Заполни и сгруппируй ингредиенты и шаги для: ${uiState.title}", "Fill and group ingredients and steps for: ${uiState.title}")
         } else ""
     }
-    var promptInput by remember(defaultPrompt) { mutableStateOf(defaultPrompt) }
-    var selectedImageUri by remember { mutableStateOf<String?>(null) }
+    val windowLayout = LocalCookinWindowLayout.current
+    var promptInput by rememberSaveable(defaultPrompt) { mutableStateOf(defaultPrompt) }
+    var selectedImageUri by rememberSaveable { mutableStateOf<String?>(null) }
     var isGenerating by remember { mutableStateOf(false) }
     var isConnected by remember { mutableStateOf(false) }
     var isCompleted by remember { mutableStateOf(false) }
@@ -1270,14 +1430,14 @@ fun ChefEditorDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("👨‍🍳 ${AppLocaleManager.tr("Шеф-Помощник редактора", "Editor Chef Assistant")}", fontWeight = FontWeight.Bold)
+                Text(AppLocaleManager.tr("Шеф-Помощник редактора", "Editor Chef Assistant"), fontWeight = FontWeight.Bold)
             }
         },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 480.dp)
+                    .heightIn(max = (windowLayout.heightDp * 0.65f).coerceAtMost(480.dp))
                     .verticalScroll(rememberScrollState())
                     .imePadding(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1296,7 +1456,7 @@ fun ChefEditorDialog(
                     // Quick Action Chips
                     Column {
                         Text(
-                            text = "💡 ${AppLocaleManager.tr("Быстрый сценарий:", "Quick scenario:")}",
+                            text = AppLocaleManager.tr("Быстрый сценарий:", "Quick scenario:"),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
@@ -1306,36 +1466,39 @@ fun ChefEditorDialog(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            FilterChip(
-                                selected = false,
+                            com.aetnox.cooking.ui.component.NDPill(
+                                text = AppLocaleManager.tr("Сгруппировать ингредиенты", "Group ingredients"),
                                 onClick = {
                                     promptInput = AppLocaleManager.tr("Сгруппируй все ингредиенты по кулинарным секциям и структурируй шаги", "Group all ingredients by culinary sections and structure steps")
                                 },
-                                label = { Text(AppLocaleManager.tr("🛒 Сгруппировать ингредиенты", "🛒 Group ingredients")) },
+                                small = true,
+                                filled = false,
                                 enabled = !isGenerating
                             )
-                            FilterChip(
-                                selected = false,
+                            com.aetnox.cooking.ui.component.NDPill(
+                                text = AppLocaleManager.tr("Добавить таймеры", "Add timers"),
                                 onClick = {
                                     promptInput = AppLocaleManager.tr("Рассчитай общее время приготовления, параметры нагрева и расставь таймеры в минутах к шагам", "Calculate total cooking time, heating params and set timers in steps")
                                 },
-                                label = { Text(AppLocaleManager.tr("⏱ Добавить таймеры", "⏱ Add timers")) },
+                                small = true,
+                                filled = false,
                                 enabled = !isGenerating
                             )
-                            FilterChip(
-                                selected = false,
+                            com.aetnox.cooking.ui.component.NDPill(
+                                text = AppLocaleManager.tr("Фото кулинарной книги", "Cookbook photo"),
                                 onClick = {
                                     photoPickerLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
-                                label = { Text(AppLocaleManager.tr("📷 Фото кулинарной книги", "📷 Cookbook photo")) },
+                                small = true,
+                                filled = false,
                                 enabled = !isGenerating
                             )
                         }
                     }
 
-                    OutlinedTextField(
+                    com.aetnox.cooking.ui.component.AdaptiveTextField(
                         value = promptInput,
                         onValueChange = { promptInput = it },
                         modifier = Modifier
@@ -1396,7 +1559,7 @@ fun ChefEditorDialog(
 
                 errorMessage?.let { err ->
                     Text(
-                        text = "⚠️ $err",
+                        text = err,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -1464,8 +1627,8 @@ fun IngredientRowEdit(
 ) {
     val context = LocalContext.current
     var showUnitMenu by remember { mutableStateOf(false) }
-    var showNoteInput by remember { mutableStateOf(false) } // HIDDEN BY DEFAULT
-    var showGroupInput by remember { mutableStateOf(false) }
+    var showNoteInput by rememberSaveable { mutableStateOf(false) } // HIDDEN BY DEFAULT
+    var showGroupInput by rememberSaveable { mutableStateOf(false) }
 
     val isDensityEnabled = remember { ExperimentalSettingsManager.getSettings(context).densityHintsEnabled }
     val densityInfo = remember(item.name, isDensityEnabled) {
@@ -1479,7 +1642,7 @@ fun IngredientRowEdit(
         UnitConverter.getSupportedUnits()
     }
 
-    Card(
+    com.aetnox.cooking.ui.component.AdaptiveCard(
         modifier = Modifier
             .fillMaxWidth()
             .pointerInput(isFirst, isLast) {
@@ -1515,7 +1678,7 @@ fun IngredientRowEdit(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                OutlinedTextField(
+                com.aetnox.cooking.ui.component.AdaptiveTextField(
                     value = item.name,
                     onValueChange = { onUpdate(item.copy(name = it)) },
                     placeholder = { Text(AppLocaleManager.tr("Ингредиент (название)", "Ingredient (name)")) },
@@ -1530,7 +1693,14 @@ fun IngredientRowEdit(
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                     ) {
-                        Text(UnitConverter.formatUnitForDisplay(item.unit), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(UnitConverter.formatUnitForDisplay(item.unit), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(14.dp))
+                        }
                     }
                     DropdownMenu(
                         expanded = showUnitMenu,
@@ -1573,7 +1743,7 @@ fun IngredientRowEdit(
                     )
 
                     // Spacious Amount Field
-                    OutlinedTextField(
+                    com.aetnox.cooking.ui.component.AdaptiveTextField(
                         value = item.amountStr,
                         onValueChange = { onUpdate(item.copy(amountStr = it)) },
                         placeholder = { Text(AppLocaleManager.tr("Кол-во", "Qty")) },
@@ -1635,7 +1805,7 @@ fun IngredientRowEdit(
 
                 IconButton(
                     onClick = onDelete,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(NdTokens.CompactTouch)
                 ) {
                     Icon(
                         Icons.Default.Delete,
@@ -1648,7 +1818,7 @@ fun IngredientRowEdit(
 
             if (showGroupInput) {
                 Spacer(modifier = Modifier.height(4.dp))
-                OutlinedTextField(
+                com.aetnox.cooking.ui.component.AdaptiveTextField(
                     value = item.groupName,
                     onValueChange = { onUpdate(item.copy(groupName = it)) },
                     placeholder = { Text(AppLocaleManager.tr("Секция (например: Для теста, Для крема, Для соуса)", "Section (e.g.: For dough, For cream, For sauce)")) },
@@ -1659,7 +1829,7 @@ fun IngredientRowEdit(
 
             if (showNoteInput) {
                 Spacer(modifier = Modifier.height(4.dp))
-                OutlinedTextField(
+                com.aetnox.cooking.ui.component.AdaptiveTextField(
                     value = item.note,
                     onValueChange = { onUpdate(item.copy(note = it)) },
                     placeholder = { Text(AppLocaleManager.tr("Примечание (например: просеять, комнатной температуры)", "Note (e.g.: sifted, room temperature)")) },
@@ -1679,7 +1849,7 @@ fun IngredientRowEdit(
                     val cupWord = AppLocaleManager.tr("стакан", "cup")
                     val gWord = AppLocaleManager.tr("г", "g")
                     Text(
-                        text = "💡 1 $tbspWord = ${densityInfo.gPerTbsp.toInt()}$gWord | 1 $tspWord = ${densityInfo.gPerTsp.toInt()}$gWord | 1 $cupWord = ${densityInfo.gPerCup.toInt()}$gWord",
+                        text = "1 $tbspWord = ${densityInfo.gPerTbsp.toInt()}$gWord | 1 $tspWord = ${densityInfo.gPerTsp.toInt()}$gWord | 1 $cupWord = ${densityInfo.gPerCup.toInt()}$gWord",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -1715,21 +1885,17 @@ fun AiFillHighlightCard(
         label = "glowAlpha"
     )
 
+    val highlightColor = if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary
+
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(NdTokens.InnerRadius))
             .then(
                 if (glowAlpha > 0.01f) {
                     Modifier.border(
-                        width = 2.dp,
-                        brush = Brush.horizontalGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = glowAlpha),
-                                MaterialTheme.colorScheme.tertiary.copy(alpha = glowAlpha),
-                                MaterialTheme.colorScheme.secondary.copy(alpha = glowAlpha)
-                            )
-                        ),
-                        shape = RoundedCornerShape(18.dp)
+                        width = 1.5.dp,
+                        color = highlightColor.copy(alpha = glowAlpha),
+                        shape = RoundedCornerShape(NdTokens.InnerRadius)
                     )
                 } else Modifier
             )

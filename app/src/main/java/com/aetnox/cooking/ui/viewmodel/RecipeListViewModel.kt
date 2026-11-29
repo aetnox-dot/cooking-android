@@ -51,6 +51,14 @@ enum class CloudCategory(private val ruLabel: String, private val enLabel: Strin
         get() = com.aetnox.cooking.ui.util.AppLocaleManager.tr(ruLabel, enLabel)
 }
 
+enum class CookbookSubTab(private val ruLabel: String, private val enLabel: String) {
+    RECIPES("Рецепты", "Recipes"),
+    COLLECTIONS("Подборки", "Collections");
+
+    val label: String
+        get() = com.aetnox.cooking.ui.util.AppLocaleManager.tr(ruLabel, enLabel)
+}
+
 private data class FilterOptions(
     val searchQuery: String,
     val ingredientQuery: String,
@@ -59,10 +67,10 @@ private data class FilterOptions(
     val maxTimeMinutes: Int?,
     val onlyFavorites: Boolean,
     val maxCalories: Int?,
-    val sortMode: SortMode
+    val sortMode: SortMode,
+    val selectedCollectionId: String? = null
 )
 
-@androidx.compose.runtime.Immutable
 data class RecipeItemUiModel(
     val recipeWithDetails: RecipeWithDetails,
     val coverUri: String?,
@@ -73,6 +81,7 @@ data class RecipeItemUiModel(
 
 data class RecipeListUiState(
     // Local Cookbook state
+    val cookbookSubTab: CookbookSubTab = CookbookSubTab.RECIPES,
     val recipes: List<RecipeWithDetails> = emptyList(),
     val recipeUiModels: List<RecipeItemUiModel> = emptyList(),
     val allTags: List<TagEntity> = emptyList(),
@@ -87,6 +96,8 @@ data class RecipeListUiState(
     val sortMode: SortMode = SortMode.RECENT,
     val isLoading: Boolean = false,
     val isShowingOnboardingDialog: Boolean = false,
+    val localCollections: List<com.aetnox.cooking.data.entity.LocalCollectionEntity> = emptyList(),
+    val selectedCollectionId: String? = null,
 
     // Cloud Catalog state
     val activeMainTab: MainTab = MainTab.LOCAL,
@@ -106,9 +117,11 @@ data class RecipeListUiState(
     val isAiSearchDialogVisible: Boolean = false,
     val aiSearchScope: String = "all",
     val aiSearchMode: String = "auto", // "auto", "two_phase", "single"
+    val aiSearchIntent: String = "search", // "search" (Поиск блюд), "menu" (Собрать меню)
     val aiSearchPlanInfo: com.aetnox.cooking.data.remote.model.AiSearchPlanDto? = null,
     val aiSearchMessages: List<com.aetnox.cooking.data.remote.model.ChatMessageDto> = emptyList(),
     val aiSearchResults: List<com.aetnox.cooking.data.remote.model.AiSearchResultItemDto> = emptyList(),
+    val aiSearchSideRecommendations: List<com.aetnox.cooking.data.remote.model.SideRecommendationDto> = emptyList(),
     val isAiSearching: Boolean = false,
     val aiSearchError: String? = null,
     val userSession: com.aetnox.cooking.data.remote.UserSessionData = com.aetnox.cooking.data.remote.UserSessionData()
@@ -124,7 +137,7 @@ data class RecipeListUiState(
     }
 }
 
-class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel() {
+class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
     private val _ingredientQuery = MutableStateFlow("")
@@ -135,6 +148,10 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
     private val _maxCalories = MutableStateFlow<Int?>(null)
     private val _sortMode = MutableStateFlow(SortMode.RECENT)
     private val _showOnboardingDialog = MutableStateFlow(false)
+    private val _cookbookSubTab = MutableStateFlow(CookbookSubTab.RECIPES)
+    private var isDefaultSectionLoaded = false
+    private var isOnboardingObserverStarted = false
+    private var isOpeningSampleRecipe = false
 
     // Cloud StateFlows
     private val _activeMainTab = MutableStateFlow(MainTab.LOCAL)
@@ -155,28 +172,30 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
     private val _isAiSearchDialogVisible = MutableStateFlow(false)
     private val _aiSearchScope = MutableStateFlow("all")
     private val _aiSearchMode = MutableStateFlow("auto")
+    private val _aiSearchIntent = MutableStateFlow("search")
     private val _aiSearchPlanInfo = MutableStateFlow<com.aetnox.cooking.data.remote.model.AiSearchPlanDto?>(null)
     private val _aiSearchMessages = MutableStateFlow<List<com.aetnox.cooking.data.remote.model.ChatMessageDto>>(emptyList())
     private val _aiSearchResults = MutableStateFlow<List<com.aetnox.cooking.data.remote.model.AiSearchResultItemDto>>(emptyList())
+    private val _aiSearchSideRecommendations = MutableStateFlow<List<com.aetnox.cooking.data.remote.model.SideRecommendationDto>>(emptyList())
     private val _isAiSearching = MutableStateFlow(false)
     private val _aiSearchError = MutableStateFlow<String?>(null)
     private val processedFinishTokens = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private val coverUriCache = java.util.concurrent.ConcurrentHashMap<Long, Pair<Long, String?>>()
+    private val uiModelCache = java.util.concurrent.ConcurrentHashMap<Long, RecipeItemUiModel>()
     private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
-    private fun extractCoverUri(item: RecipeWithDetails): String? {
-        return runCatching {
-            val list = json.decodeFromString<List<String>>(item.recipe.imageUrisJson)
-            if (list.isNotEmpty()) list.first() else {
-                item.steps.mapNotNull { step ->
-                    runCatching {
-                        json.decodeFromString<List<String>>(step.imageUrisJson).firstOrNull()
-                    }.getOrNull()
-                }.firstOrNull()
-            }
-        }.getOrNull()
+    private fun firstImageUriFromJson(raw: String): String? {
+        if (raw.length <= 2) return null // пустая строка или "[]"
+        return runCatching { json.decodeFromString<List<String>>(raw).firstOrNull() }.getOrNull()
     }
+
+    private fun extractCoverUri(item: RecipeWithDetails): String? {
+        return firstImageUriFromJson(item.recipe.imageUrisJson)
+            ?: item.steps.firstNotNullOfOrNull { firstImageUriFromJson(it.imageUrisJson) }
+    }
+
+    private val _selectedCollectionId = MutableStateFlow<String?>(null)
 
     private val filterOptionsFlow = combine(
         _searchQuery,
@@ -186,7 +205,8 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
         _maxTimeMinutes,
         _onlyFavorites,
         _maxCalories,
-        _sortMode
+        _sortMode,
+        _selectedCollectionId
     ) { args: Array<Any?> ->
         @Suppress("UNCHECKED_CAST")
         FilterOptions(
@@ -197,7 +217,8 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
             maxTimeMinutes = args[4] as Int?,
             onlyFavorites = args[5] as Boolean,
             maxCalories = args[6] as Int?,
-            sortMode = args[7] as SortMode
+            sortMode = args[7] as SortMode,
+            selectedCollectionId = args[8] as String?
         )
     }
 
@@ -236,8 +257,10 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
         _isAiSearchDialogVisible,
         _aiSearchScope,
         _aiSearchMode,
+        _aiSearchIntent,
         _aiSearchMessages,
         _aiSearchResults,
+        _aiSearchSideRecommendations,
         _isAiSearching,
         _aiSearchError,
         _aiSearchPlanInfo,
@@ -247,20 +270,25 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
             "isAiSearchDialogVisible" to args[0],
             "aiSearchScope" to args[1],
             "aiSearchMode" to args[2],
-            "aiSearchMessages" to args[3],
-            "aiSearchResults" to args[4],
-            "isAiSearching" to args[5],
-            "aiSearchError" to args[6],
-            "aiSearchPlanInfo" to args[7],
-            "userSession" to args[8]
+            "aiSearchIntent" to args[3],
+            "aiSearchMessages" to args[4],
+            "aiSearchResults" to args[5],
+            "aiSearchSideRecommendations" to args[6],
+            "isAiSearching" to args[7],
+            "aiSearchError" to args[8],
+            "aiSearchPlanInfo" to args[9],
+            "userSession" to args[10]
         )
     }
 
     val uiState: StateFlow<RecipeListUiState> = combine(
         repository.allRecipes,
         repository.allTags,
+        repository.getAllLocalCollections(),
+        repository.getAllLocalCollectionCrossRefs(),
         filterOptionsFlow,
         _showOnboardingDialog,
+        _cookbookSubTab,
         cloudStateFlow,
         aiSearchStateFlow
     ) { args: Array<Any?> ->
@@ -268,12 +296,22 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
         val allRecipes = args[0] as List<RecipeWithDetails>
         @Suppress("UNCHECKED_CAST")
         val allTags = args[1] as List<TagEntity>
-        val filters = args[2] as FilterOptions
-        val showOnboarding = args[3] as Boolean
         @Suppress("UNCHECKED_CAST")
-        val cloudMap = args[4] as Map<String, Any?>
+        val localCollections = args[2] as List<com.aetnox.cooking.data.entity.LocalCollectionEntity>
         @Suppress("UNCHECKED_CAST")
-        val aiSearchMap = args[5] as Map<String, Any?>
+        val collectionCrossRefs = args[3] as List<com.aetnox.cooking.data.entity.LocalCollectionRecipeCrossRef>
+        val filters = args[4] as FilterOptions
+        val showOnboarding = args[5] as Boolean
+        val subTab = args[6] as CookbookSubTab
+        @Suppress("UNCHECKED_CAST")
+        val cloudMap = args[7] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val aiSearchMap = args[8] as Map<String, Any?>
+
+        val collectionRecipeIds = if (filters.selectedCollectionId != null) {
+            collectionCrossRefs.filter { it.collectionId == filters.selectedCollectionId }
+                .mapNotNull { it.recipeId.toLongOrNull() }.toSet()
+        } else null
 
         val counts = mutableMapOf<String?, Int>()
         counts[null] = allRecipes.size
@@ -304,7 +342,9 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
                 item.tags.any { it.name.equals(selectedTag, ignoreCase = true) }
             }
 
-            matchesTitle && matchesStatus && matchesTime && matchesFavorite && matchesCalories && matchesIngredient && matchesTags
+            val matchesCollection = collectionRecipeIds == null || collectionRecipeIds.contains(recipe.id)
+
+            matchesCollection && matchesTitle && matchesStatus && matchesTime && matchesFavorite && matchesCalories && matchesIngredient && matchesTags
         }.sortedWith { a, b ->
             when (filters.sortMode) {
                 SortMode.RECENT -> b.recipe.updatedAt.compareTo(a.recipe.updatedAt)
@@ -318,26 +358,32 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
 
         val uiModels = filtered.map { item ->
             val recipe = item.recipe
-            val cached = coverUriCache[recipe.id]
-            val coverUri = if (cached != null && cached.first == recipe.updatedAt) {
-                cached.second
+            val existingModel = uiModelCache[recipe.id]
+            if (existingModel != null && existingModel.recipeWithDetails === item) {
+                existingModel
             } else {
-                val uri = extractCoverUri(item)
-                coverUriCache[recipe.id] = Pair(recipe.updatedAt, uri)
-                uri
-            }
+                val cached = coverUriCache[recipe.id]
+                val coverUri = if (cached != null && cached.first == recipe.updatedAt) {
+                    cached.second
+                } else {
+                    val uri = extractCoverUri(item)
+                    coverUriCache[recipe.id] = Pair(recipe.updatedAt, uri)
+                    uri
+                }
 
-            RecipeItemUiModel(
-                recipeWithDetails = item,
-                coverUri = coverUri,
-                totalTimeMinutes = recipe.prepTimeMinutes + recipe.cookTimeMinutes,
-                ingredientsCount = item.ingredients.size,
-                formattedTags = item.tags.map { it.name }
-            )
+                RecipeItemUiModel(
+                    recipeWithDetails = item,
+                    coverUri = coverUri,
+                    totalTimeMinutes = recipe.prepTimeMinutes + recipe.cookTimeMinutes,
+                    ingredientsCount = item.ingredients.size,
+                    formattedTags = item.tags.map { it.name }
+                ).also { uiModelCache[recipe.id] = it }
+            }
         }
 
         @Suppress("UNCHECKED_CAST")
         RecipeListUiState(
+            cookbookSubTab = subTab,
             recipes = filtered,
             recipeUiModels = uiModels,
             allTags = allTags,
@@ -352,6 +398,8 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
             sortMode = filters.sortMode,
             isLoading = false,
             isShowingOnboardingDialog = showOnboarding,
+            localCollections = localCollections,
+            selectedCollectionId = filters.selectedCollectionId,
 
             activeMainTab = cloudMap["activeMainTab"] as MainTab,
             cloudCategory = cloudMap["cloudCategory"] as CloudCategory,
@@ -369,8 +417,10 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
             isAiSearchDialogVisible = aiSearchMap["isAiSearchDialogVisible"] as Boolean,
             aiSearchScope = aiSearchMap["aiSearchScope"] as String,
             aiSearchMode = aiSearchMap["aiSearchMode"] as String,
+            aiSearchIntent = aiSearchMap["aiSearchIntent"] as String,
             aiSearchMessages = aiSearchMap["aiSearchMessages"] as List<com.aetnox.cooking.data.remote.model.ChatMessageDto>,
             aiSearchResults = aiSearchMap["aiSearchResults"] as List<com.aetnox.cooking.data.remote.model.AiSearchResultItemDto>,
+            aiSearchSideRecommendations = aiSearchMap["aiSearchSideRecommendations"] as List<com.aetnox.cooking.data.remote.model.SideRecommendationDto>,
             isAiSearching = aiSearchMap["isAiSearching"] as Boolean,
             aiSearchError = aiSearchMap["aiSearchError"] as String?,
             aiSearchPlanInfo = aiSearchMap["aiSearchPlanInfo"] as com.aetnox.cooking.data.remote.model.AiSearchPlanDto?,
@@ -382,9 +432,94 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
         initialValue = RecipeListUiState(isLoading = true)
     )
 
+    fun selectCollection(collectionId: String?) {
+        _selectedCollectionId.value = collectionId
+    }
+
+    fun setCookbookSubTab(tab: CookbookSubTab) {
+        _cookbookSubTab.value = tab
+    }
+
+    fun initSettingsObserver(context: Context) {
+        viewModelScope.launch {
+            com.aetnox.cooking.data.local.AppSettingsManager.getSettingsFlow(context).collect { settings ->
+                if (!isDefaultSectionLoaded) {
+                    isDefaultSectionLoaded = true
+                    _cookbookSubTab.value = if (settings.defaultCookbookSection == com.aetnox.cooking.data.local.DefaultCookbookSection.COLLECTIONS) {
+                        CookbookSubTab.COLLECTIONS
+                    } else {
+                        CookbookSubTab.RECIPES
+                    }
+                }
+            }
+        }
+    }
+
+    fun toggleRecipeInCollection(collectionId: String, recipeId: Long, add: Boolean) {
+        viewModelScope.launch {
+            val r = repository.getRecipeById(recipeId).first()
+            val globalId = r?.recipe?.recipeId?.ifBlank { null } ?: "rcp_$recipeId"
+            repository.toggleRecipeInCollection(collectionId, globalId, add)
+        }
+    }
+
+    fun createLocalCollection(
+        title: String,
+        description: String = "",
+        coverUri: String? = null,
+        recipeIds: List<String> = emptyList()
+    ) {
+        viewModelScope.launch {
+            val entity = com.aetnox.cooking.data.entity.LocalCollectionEntity(
+                title = title,
+                description = description,
+                coverUri = coverUri,
+                updatedAt = System.currentTimeMillis()
+            )
+            repository.saveLocalCollection(entity, recipeIds)
+        }
+    }
+
+    fun rateCloudRecipe(
+        context: Context,
+        recipeId: String,
+        score: Int,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.rateRecipe(recipeId, score)
+            res.onSuccess {
+                onResult(true, null)
+            }.onFailure { err ->
+                onResult(false, err.localizedMessage)
+            }
+        }
+    }
+
+    fun deleteLocalCollection(collectionId: String) {
+        viewModelScope.launch {
+            repository.deleteLocalCollection(collectionId)
+            if (_selectedCollectionId.value == collectionId) {
+                _selectedCollectionId.value = null
+            }
+        }
+    }
+
     fun checkOnboardingOnLaunch(context: Context) {
         if (!OnboardingManager.isOnboardingCompleted(context)) {
             _showOnboardingDialog.value = true
+        }
+        if (!isOnboardingObserverStarted) {
+            isOnboardingObserverStarted = true
+            viewModelScope.launch {
+                OnboardingManager.onboardingCompletedFlow.collect { completed ->
+                    when (completed) {
+                        false -> _showOnboardingDialog.value = true
+                        true -> _showOnboardingDialog.value = false
+                        null -> Unit
+                    }
+                }
+            }
         }
     }
 
@@ -398,9 +533,15 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
     }
 
     fun openSampleRecipe(onRecipeIdReady: (Long) -> Unit) {
+        if (isOpeningSampleRecipe) return
+        isOpeningSampleRecipe = true
         viewModelScope.launch {
-            val sampleId = repository.getOrCreateSampleRecipeId()
-            onRecipeIdReady(sampleId)
+            try {
+                val sampleId = repository.getOrCreateSampleRecipeId()
+                onRecipeIdReady(sampleId)
+            } finally {
+                isOpeningSampleRecipe = false
+            }
         }
     }
 
@@ -474,9 +615,12 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
             val repo = BackendRepository(context.applicationContext)
             val result = repo.listPublicRecipes()
             result.onSuccess { res ->
+                AppLogger.i("RecipeListViewModel", AppLocaleManager.tr("Публичные рецепты загружены: ${res.recipes.size} шт.", "Public recipes loaded: ${res.recipes.size}"))
                 _isLoadingPublicCloud.value = false
                 _publicCloudRecipes.value = res.recipes
-            }.onFailure {
+            }.onFailure { err ->
+                val errorMsg = com.aetnox.cooking.data.remote.NetworkDiagnostics.formatErrorMessage(context, err)
+                AppLogger.e("RecipeListViewModel", AppLocaleManager.tr("Ошибка загрузки публичных рецептов: $errorMsg", "Failed to load public recipes: $errorMsg"), err)
                 _isLoadingPublicCloud.value = false
             }
         }
@@ -488,9 +632,12 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
             val repo = BackendRepository(context.applicationContext)
             val result = repo.listMyRecipes()
             result.onSuccess { res ->
+                AppLogger.i("RecipeListViewModel", AppLocaleManager.tr("Мои облачные рецепты загружены: ${res.recipes.size} шт.", "My cloud recipes loaded: ${res.recipes.size}"))
                 _isLoadingMyCloud.value = false
                 _myCloudRecipes.value = res.recipes
-            }.onFailure {
+            }.onFailure { err ->
+                val errorMsg = com.aetnox.cooking.data.remote.NetworkDiagnostics.formatErrorMessage(context, err)
+                AppLogger.e("RecipeListViewModel", AppLocaleManager.tr("Ошибка загрузки моих рецептов: $errorMsg", "Failed to load my recipes: $errorMsg"), err)
                 _isLoadingMyCloud.value = false
             }
         }
@@ -691,7 +838,7 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
                 val item = repository.getRecipeByIdSync(recipeId)
                     ?: throw IllegalStateException(AppLocaleManager.tr("Рецепт не найден", "Recipe not found"))
 
-                val cloudId = "cloud-${recipeId}-${System.currentTimeMillis() % 100000}"
+                val cloudId = item.recipe.cloudId?.takeIf { it.isNotBlank() } ?: item.recipe.recipeId
                 val repo = BackendRepository(context.applicationContext)
 
                 val result = repo.uploadRecipe(
@@ -701,13 +848,55 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
                 )
 
                 result.onSuccess { resp ->
-                    repository.updateRecipeCloudInfo(recipeId, cloudId, resp.accessCode)
-                    onSuccess(cloudId, resp.accessCode)
+                    repository.updateRecipeCloudInfo(recipeId, resp.recipeId, resp.accessCode)
+                    onSuccess(resp.recipeId, resp.accessCode)
                 }.onFailure { err ->
+                    if (err is com.aetnox.cooking.data.remote.ApiException && err.httpCode == 404) {
+                        repository.handleRecipe404(cloudId)
+                    }
                     onError(err.localizedMessage ?: AppLocaleManager.tr("Ошибка загрузки в облако", "Cloud upload error"))
                 }
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: AppLocaleManager.tr("Ошибка подготовки рецепта", "Recipe preparation error"))
+            }
+        }
+    }
+
+    fun changeRecipeCloudVisibility(
+        recipeId: Long,
+        cloudId: String,
+        isPublic: Boolean,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.changeRecipeVisibility(cloudId, isPublic)
+            res.onSuccess {
+                onSuccess()
+            }.onFailure { err ->
+                if (err is com.aetnox.cooking.data.remote.ApiException && err.httpCode == 404) {
+                    repository.handleRecipe404(cloudId)
+                    onError(AppLocaleManager.tr("Рецепт уже отсутствует на сервере, локальный статус сброшен — при желании его можно выгрузить заново", "Recipe already absent on server, local status reset — upload again if desired"))
+                } else {
+                    onError(err.localizedMessage ?: "Error changing visibility")
+                }
+            }
+        }
+    }
+
+    fun deleteRecipeFromCloud(
+        recipeId: Long,
+        cloudId: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.deleteCloudRecipe(cloudId)
+            if (res.isSuccess || (res.exceptionOrNull() as? com.aetnox.cooking.data.remote.ApiException)?.httpCode == 404) {
+                repository.handleRecipe404(cloudId)
+                onSuccess()
+            } else {
+                onError(res.exceptionOrNull()?.localizedMessage ?: "Error deleting from cloud")
             }
         }
     }
@@ -813,21 +1002,128 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
         _aiSearchMode.value = mode
     }
 
+    fun setAiSearchIntent(intent: String) {
+        _aiSearchIntent.value = intent
+    }
+
+    private fun deduplicateAiSearchResults(
+        results: List<com.aetnox.cooking.data.remote.model.AiSearchResultItemDto>,
+        currentLocalRecipes: List<RecipeWithDetails>
+    ): List<com.aetnox.cooking.data.remote.model.AiSearchResultItemDto> {
+        val localCloudIds = currentLocalRecipes.mapNotNull { it.recipe.cloudId?.ifBlank { null } }.toSet()
+        val localTitles = currentLocalRecipes.map { it.recipe.title.trim().lowercase() }.toSet()
+
+        val seenIds = mutableSetOf<String>()
+        val seenTitles = mutableSetOf<String>()
+        val deduplicated = mutableListOf<com.aetnox.cooking.data.remote.model.AiSearchResultItemDto>()
+
+        for (item in results) {
+            val normTitle = item.title.trim().lowercase()
+            if (seenTitles.contains(normTitle) || seenIds.contains(item.id)) {
+                continue
+            }
+
+            if (item.source == "cloud" && (localCloudIds.contains(item.id) || localTitles.contains(normTitle))) {
+                val match = currentLocalRecipes.firstOrNull {
+                    (it.recipe.cloudId != null && it.recipe.cloudId == item.id) ||
+                            it.recipe.title.trim().equals(item.title.trim(), ignoreCase = true)
+                }
+                if (match != null) {
+                    val localIdStr = match.recipe.id.toString()
+                    if (!seenIds.contains(localIdStr)) {
+                        seenIds.add(localIdStr)
+                        seenTitles.add(normTitle)
+                        deduplicated.add(item.copy(source = "local", id = localIdStr))
+                    }
+                    continue
+                }
+            }
+
+            seenIds.add(item.id)
+            seenTitles.add(normTitle)
+            deduplicated.add(item)
+        }
+        return deduplicated
+    }
+
+    fun saveAiSearchResultsAsCollection(collectionName: String? = null, onSaved: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            val currentResults = _aiSearchResults.value
+            val sideRecs = _aiSearchSideRecommendations.value
+            val localIds = currentResults.filter { it.source == "local" }.mapNotNull { it.id.toLongOrNull() }
+            if (localIds.isEmpty() && sideRecs.isEmpty()) return@launch
+
+            val name = collectionName?.ifBlank { null }
+                ?: (AppLocaleManager.tr("ИИ-меню", "AI Menu") + " (${java.text.SimpleDateFormat("dd.MM", java.util.Locale.getDefault()).format(java.util.Date())})")
+
+            if (localIds.isNotEmpty()) {
+                repository.saveRecipesAsCollection(name, localIds)
+            }
+
+            val descText = if (sideRecs.isNotEmpty()) {
+                AppLocaleManager.tr("Рекомендации:", "Recommendations:") + "\n" +
+                sideRecs.joinToString("\n") { rec ->
+                    val catLabel = when (rec.category) {
+                        "sauce" -> AppLocaleManager.tr("Соус", "Sauce")
+                        "drink" -> AppLocaleManager.tr("Напиток", "Drink")
+                        else -> AppLocaleManager.tr("Гарнир", "Side")
+                    }
+                    "• [$catLabel] ${rec.title}" + (if (rec.description.isNotBlank()) ": ${rec.description}" else "")
+                }
+            } else ""
+
+            val colId = com.aetnox.cooking.data.entity.LocalCollectionEntity.generateCollectionId()
+            val colEntity = com.aetnox.cooking.data.entity.LocalCollectionEntity(
+                collectionId = colId,
+                title = name,
+                description = descText
+            )
+            val rcpGlobalIds = localIds.map { "rcp_$it" }
+            repository.saveLocalCollection(colEntity, rcpGlobalIds)
+
+            onSaved(name)
+        }
+    }
+
     fun clearAiSearch() {
         _aiSearchMessages.value = emptyList()
         _aiSearchResults.value = emptyList()
+        _aiSearchSideRecommendations.value = emptyList()
         _aiSearchError.value = null
         _aiSearchPlanInfo.value = null
         processedFinishTokens.clear()
+    }
+
+    private fun normalizeAiResultIds(
+        results: List<com.aetnox.cooking.data.remote.model.AiSearchResultItemDto>
+    ): List<com.aetnox.cooking.data.remote.model.AiSearchResultItemDto> {
+        return results.map { item ->
+            val cleanId = when (item.source) {
+                "local" -> item.id.removePrefix("loc_")
+                "cloud" -> item.id.removePrefix("cloud_")
+                else -> item.id
+            }
+            item.copy(id = cleanId)
+        }
     }
 
     fun sendAiSearchQuery(context: Context, userQuery: String) {
         val trimmed = userQuery.trim()
         if (trimmed.isEmpty() || _isAiSearching.value) return
 
+        val searchIntentMode = _aiSearchIntent.value
+        val messageContent = if (searchIntentMode == "menu") {
+            AppLocaleManager.tr(
+                "[Меню (первое, второе, салат, напиток) с распределением по калориям и БЖУ]: $trimmed",
+                "[Menu (starter, main, salad, beverage) with calorie and macro distribution]: $trimmed"
+            )
+        } else {
+            trimmed
+        }
+
         val newMsg = com.aetnox.cooking.data.remote.model.ChatMessageDto(
             role = "user",
-            content = trimmed.take(600)
+            content = messageContent.take(600)
         )
         val currentMessages = (_aiSearchMessages.value + newMsg).map {
             it.copy(content = it.content.take(600))
@@ -850,6 +1146,11 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
                 val currentRecipes = if (scope != "cloud") repository.allRecipes.first() else emptyList()
                 val installedCloudIds = currentRecipes.mapNotNull { it.recipe.cloudId?.ifBlank { null } }
 
+                val queryLang = com.aetnox.cooking.domain.translation.RecipeTranslator.identifyLanguage(trimmed) ?: "ru"
+                val searchQueryEn = if (queryLang != "en" && trimmed.isNotBlank()) {
+                    com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(trimmed, queryLang, "en")
+                } else null
+
                 val selectedMode = _aiSearchMode.value
                 val useTwoPhase = when (selectedMode) {
                     "two_phase" -> true
@@ -859,9 +1160,11 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
 
                 if (useTwoPhase) {
                     var planResult = repo.aiSearchPlan(
+                        mode = searchIntentMode,
                         scope = scope,
                         messages = currentMessages,
-                        cloudIds = installedCloudIds
+                        cloudIds = installedCloudIds,
+                        searchQueryEn = searchQueryEn
                     )
 
                     if (planResult.isSuccess) {
@@ -888,6 +1191,7 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
                                     finishErrCode == com.aetnox.cooking.data.remote.model.ApiErrorCodes.SESSION_EXPIRED
                             if (finishResult.isFailure && isSessionError) {
                                 planResult = repo.aiSearchPlan(
+                                    mode = searchIntentMode,
                                     scope = scope,
                                     messages = currentMessages,
                                     cloudIds = installedCloudIds
@@ -915,7 +1219,8 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
                                 if (res.reply.isNotBlank()) {
                                     _aiSearchMessages.value = currentMessages + com.aetnox.cooking.data.remote.model.ChatMessageDto(role = "assistant", content = res.reply)
                                 }
-                                _aiSearchResults.value = res.results
+                                _aiSearchSideRecommendations.value = res.sideRecommendations
+                                _aiSearchResults.value = deduplicateAiSearchResults(normalizeAiResultIds(res.results), currentRecipes)
                                 return@launch
                             }
                         }
@@ -943,10 +1248,12 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
                 }
 
                 val singleResult = repo.aiSearch(
+                    mode = searchIntentMode,
                     scope = scope,
                     limit = 10,
                     messages = currentMessages,
-                    localRecipes = localDtos
+                    localRecipes = localDtos,
+                    searchQueryEn = searchQueryEn
                 )
 
                 singleResult.onSuccess { res ->
@@ -954,7 +1261,8 @@ class RecipeListViewModel(private val repository: RecipeRepository) : ViewModel(
                     if (res.reply.isNotBlank()) {
                         _aiSearchMessages.value = currentMessages + com.aetnox.cooking.data.remote.model.ChatMessageDto(role = "assistant", content = res.reply)
                     }
-                    _aiSearchResults.value = res.results
+                    _aiSearchSideRecommendations.value = res.sideRecommendations
+                    _aiSearchResults.value = deduplicateAiSearchResults(normalizeAiResultIds(res.results), currentRecipes)
                 }.onFailure { err ->
                     _isAiSearching.value = false
                     _aiSearchError.value = err.localizedMessage ?: AppLocaleManager.tr("Ошибка выполнения ИИ-поиска", "AI search error")

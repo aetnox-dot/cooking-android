@@ -17,6 +17,8 @@ private val Context.sessionDataStore by preferencesDataStore(name = "backend_ses
 data class UserSessionData(
     val sessionToken: String? = null,
     val accountId: String = "",
+    val googleEmail: String? = null,
+    val isGoogleAccount: Boolean = false,
     val planLevel: Int = 1,
     val planName: String = "Free",
     val subscriptionUntil: Long = 0L,
@@ -40,8 +42,20 @@ data class UserSessionData(
     val cloudRemaining: Int = 0,
     val allowPhotos: Boolean = false,
     val maxAgentDepth: Int = 3,
+    val authorSlug: String = "",
     val aiCosts: com.aetnox.cooking.data.remote.model.AiCostsDto = com.aetnox.cooking.data.remote.model.AiCostsDto()
-)
+) {
+    fun isSelfAuthor(targetSlug: String?): Boolean {
+        val clean = targetSlug?.trim()?.lowercase().orEmpty()
+        if (clean.isBlank()) return false
+        if (authorSlug.isNotBlank() && clean == authorSlug.trim().lowercase()) return true
+        val emailSlug = googleEmail?.substringBefore("@")?.trim()?.lowercase().orEmpty()
+        if (emailSlug.isNotBlank() && clean == emailSlug) return true
+        val accId = accountId.trim().lowercase()
+        if (accId.isNotBlank() && clean == accId) return true
+        return false
+    }
+}
 
 /**
  * Хранилище сессии бэкенда (session_token, account_id, тариф, квоты) в DataStore.
@@ -88,6 +102,10 @@ object SessionManager {
     private val KEY_COST_SEARCH_FINISH = intPreferencesKey("cost_search_finish")
     private val KEY_COST_SEARCH_PLAN = intPreferencesKey("cost_search_plan")
 
+    private val KEY_GOOGLE_EMAIL = stringPreferencesKey("google_email")
+    private val KEY_IS_GOOGLE_ACCOUNT = booleanPreferencesKey("is_google_account")
+    private val KEY_AUTHOR_SLUG = stringPreferencesKey("author_slug")
+
     @Volatile
     private var cachedToken: String? = null
 
@@ -96,16 +114,20 @@ object SessionManager {
 
     suspend fun getToken(context: Context): String? {
         cachedToken?.let { return it }
-        val token = context.sessionDataStore.data.first()[KEY_SESSION_TOKEN]
+        val prefs = context.sessionDataStore.data.first()
+        val token = prefs[KEY_SESSION_TOKEN]
         cachedToken = token
         return token
     }
 
     fun getSessionFlow(context: Context): Flow<UserSessionData> {
         return context.sessionDataStore.data.map { prefs ->
+            val isGoogle = prefs[KEY_IS_GOOGLE_ACCOUNT] ?: (prefs[KEY_ACCOUNT_ID]?.startsWith("google_") == true)
             UserSessionData(
                 sessionToken = prefs[KEY_SESSION_TOKEN],
                 accountId = prefs[KEY_ACCOUNT_ID] ?: "",
+                googleEmail = prefs[KEY_GOOGLE_EMAIL],
+                isGoogleAccount = isGoogle,
                 planLevel = prefs[KEY_PLAN_LEVEL] ?: 1,
                 planName = prefs[KEY_PLAN_NAME] ?: "Free",
                 subscriptionUntil = prefs[KEY_SUBSCRIPTION_UNTIL] ?: 0L,
@@ -129,6 +151,7 @@ object SessionManager {
                 cloudRemaining = prefs[KEY_CLOUD_REMAINING] ?: 0,
                 allowPhotos = prefs[KEY_ALLOW_PHOTOS] ?: false,
                 maxAgentDepth = prefs[KEY_MAX_AGENT_DEPTH] ?: 3,
+                authorSlug = prefs[KEY_AUTHOR_SLUG] ?: "",
                 aiCosts = com.aetnox.cooking.data.remote.model.AiCostsDto(
                     assistant = prefs[KEY_COST_ASSISTANT] ?: 1,
                     parse = prefs[KEY_COST_PARSE] ?: 1,
@@ -146,13 +169,27 @@ object SessionManager {
         sessionToken: String,
         accountId: String,
         planLevel: Int,
-        subscriptionUntil: Long
+        subscriptionUntil: Long,
+        googleEmail: String? = null,
+        isGoogleAccount: Boolean? = null,
+        authorSlug: String? = null
     ) {
+        val googleFlag = isGoogleAccount ?: (googleEmail != null || accountId.startsWith("google_"))
         context.sessionDataStore.edit { prefs ->
             prefs[KEY_SESSION_TOKEN] = sessionToken
             prefs[KEY_ACCOUNT_ID] = accountId
             prefs[KEY_PLAN_LEVEL] = planLevel
             prefs[KEY_SUBSCRIPTION_UNTIL] = subscriptionUntil
+            prefs[KEY_IS_GOOGLE_ACCOUNT] = googleFlag
+            if (googleEmail != null) {
+                prefs[KEY_GOOGLE_EMAIL] = googleEmail
+            }
+            val cleanSlug = authorSlug?.trim()
+            if (!cleanSlug.isNullOrBlank()) {
+                prefs[KEY_AUTHOR_SLUG] = cleanSlug
+            } else {
+                prefs.remove(KEY_AUTHOR_SLUG)
+            }
         }
         cachedToken = sessionToken
     }
@@ -166,6 +203,15 @@ object SessionManager {
             prefs[KEY_SUBSCRIPTION_ACTIVE] = status.subscriptionActive
             prefs[KEY_IS_QUARANTINED] = status.isQuarantined
             prefs[KEY_MONTHLY_RESETS_AT] = status.monthlyResetsAt
+            status.authorSlug?.trim()?.takeIf { it.isNotBlank() }?.let { slug ->
+                prefs[KEY_AUTHOR_SLUG] = slug
+            }
+            if (status.googleLinked == true) {
+                prefs[KEY_IS_GOOGLE_ACCOUNT] = true
+            }
+            status.email?.trim()?.takeIf { it.isNotBlank() }?.let { email ->
+                prefs[KEY_GOOGLE_EMAIL] = email
+            }
 
             status.quotas.aiRequests?.let { ai ->
                 prefs[KEY_AI_USED_MONTH] = ai.usedThisMonth

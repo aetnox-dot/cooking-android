@@ -1,18 +1,14 @@
 # 🍳 Cooking — Smart Culinary Assistant & Recipe Book
 
-### Security
-* [VirusTotal](https://www.virustotal.com/gui/file/7ee5f56825acf5c0e785875de10c68fa7f23002c28d65a2f5e3e72fc8e30575b)
-* [Koodous](https://koodous.com/apks/7ee5f56825acf5c0e785875de10c68fa7f23002c28d65a2f5e3e72fc8e30575b)
-
-
-
-[![Latest Release](https://img.shields.io/badge/Release-v1.0.0-success.svg?style=flat&logo=github)](https://github.com/aetnox-dot/cooking-android/releases)
+[![Latest Release](https://img.shields.io/badge/Release-v1.9.0--rc-success.svg?style=flat&logo=github)](https://github.com/aetnox-dot/cooking-android/releases)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF.svg?style=flat&logo=kotlin)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-2026.02.01-4285F4.svg?style=flat&logo=android)](https://developer.android.com/jetpack/compose)
 [![Material 3](https://img.shields.io/badge/Material%203-Latest-006C4C.svg?style=flat&logo=materialdesign)](https://m3.material.io)
 [![Nothing OS Design](https://img.shields.io/badge/Design-Nothing%20OS%20Style-D71921.svg?style=flat)](https://nothing.tech)
 
-**Cooking** is a modern Android application written in **Kotlin** and **Jetpack Compose** for organizing, creating, searching, and cooking recipes. It features an interactive AI sous-chef, automatic device manufacturer detection (Nothing Phone / Nothing OS styling), live dynamic serving recalculations, step-by-step cooking timers, and JSON backups.
+**Cooking** is a modern Android application written in **Kotlin** and **Jetpack Compose** for organizing, creating, searching, and cooking recipes. It features an interactive AI sous-chef, automatic device manufacturer detection (Nothing Phone / Nothing OS styling), live dynamic serving recalculations, step-by-step cooking timers, and JSON + Google Drive backups.
+
+> 🍡 **Latest: v1.9.0-rc «Mochi»** — *Made for every screen. Ready for every kitchen.*
 
 ---
 
@@ -20,21 +16,47 @@
 
 Get the latest APK directly from the [GitHub Releases Page](https://github.com/aetnox-dot/cooking-android/releases).
 
+**v1.9.0-rc «Mochi»** (`versionCode 10900`) — SHA-256:
+
+```
+43bcc8b8efeb6c70e8d679e9400a06bbad24c54b718a02c5791158cd82bfa4de
+```
+
+### 🔒 Antivirus Scan Reports
+- [VirusTotal](https://www.virustotal.com/gui/file/43bcc8b8efeb6c70e8d679e9400a06bbad24c54b718a02c5791158cd82bfa4de/behavior) — **0 / 67** detections, no security vendor flags the file as malicious
+- [Koodous](https://koodous.com/apks/43bcc8b8efeb6c70e8d679e9400a06bbad24c54b718a02c5791158cd82bfa4de/general-information) — undetected (ClamAV, Ikarus, KoodousAI)
+
 ---
 
 ## 🌟 Key Features
 
 ### 🤖 Interactive AI Sous-Chef & Smart Search
 - **AI Cooking Assistant**: Real-time culinary Q&A during cook mode, ingredient substitution suggestions, baking timer recommendations, and live recipe patch application.
-- **Two-Phase Cloud Search**: AI-powered cloud recipe search with quota management and local catalog filtering.
+- **Post-Cooking Debrief**: After the last step, the sous-chef reviews the session and proposes one-tap fixes to the recipe.
+- **Two-Phase Cloud Search**: AI-powered community search with quota management, local catalog filtering, and whole-menu planning.
 - **Smart AI Editor**: Parse raw recipe text into structured sections and steps automatically using AI.
 
 ### ⏱️ Chef Mode & Cooking Timers
 - **Dynamic Servings Scaler**: Automatically recalculates all ingredient weights and units as servings change.
-- **Interactive Timers**: Built-in notifications, sound alerts, and background timer tracking.
+- **Interactive Multi-Timers**: Built-in notifications, sound alerts, background tracking, and catch-up after reboot.
+- **Hands-Free Voice Control**: Fully voice-driven cooking — "Cookin', next / read it / timer / stop" with spoken step narration.
 - **ExoPlayer Video Viewer**: Seamless step-by-step video instructions using Media3 ExoPlayer.
 
+### 📚 Recipe Book & Organization
+- **FTS5 Full-Text Search**: Instant search across the entire library, with five recipe statuses and quick drafts.
+- **Collections**: Group recipes into personal collections with quick add and remove.
+- **Printing & Conversion**: Clean A4 / Eco print layouts and an inline unit & density converter (grams ↔ millilitres and beyond).
+- **Smart Shopping Cart**: Consolidates ingredients across recipes with automatic summation by category.
+
+### ☁️ Account, Cloud & Social
+- **Google Sign-In**: Secure account access with multi-device limit protection.
+- **Google Drive Backups**: ZIP snapshots with storage presets, selective restore, and delta sync to `appDataFolder`.
+- **Cloud Hub**: Community recipe catalog, publishing, and public collections shareable via a 10-digit access code.
+- **Authors & Ratings**: Author profiles, locally-subscribed favorite authors (no spam), and an interactive five-dot rating system.
+- **Notification Center**: Server announcements and maintenance history with an unread counter and a live status banner.
+
 ### 🎨 Personalization & Nothing OS Design
+- **Made for Every Screen**: Adaptive layouts for phones, tablets, and foldables — including a Tabletop mode that props the recipe up on the kitchen counter.
 - **Nothing OS Style Integration**: Pitch-black dark mode (`#000000` / `#141414`), signature Nothing Red `#D71921` accent, NDot typography, and springy Haptic Feedback.
 - **Nothing Device Auto-Detection**: Devices running Nothing OS automatically launch in Nothing style by default.
 - **10 Dynamic App Themes**: System (Material You), Nothing (Dot Style), Herbal Kitchen, Light Bakery, Morning Garden, Deep Ocean, Night Chef, Chocolate & Caramel, Neon Kitchen, and Custom Accent Theme.
@@ -43,6 +65,7 @@ Get the latest APK directly from the [GitHub Releases Page](https://github.com/a
 ### 💾 Data Safety & Export
 - **One-Click JSON Backup**: Transactional import and export of all recipe data.
 - **Markdown Export**: Instant copy of any recipe to clipboard formatted in clean Markdown.
+- **Offline Translation**: Read any recipe in your language with on-device ML Kit translation and downloadable language packs.
 - **Bilingual Interface**: Full support for English (🇬🇧) and Russian (🇷🇺) with proper pluralization rules.
 
 ---
@@ -86,3 +109,12 @@ export JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"
 ```
 
 ---
+
+## 📚 Documentation
+
+| Document | Description |
+| :--- | :--- |
+| [PROJECT_MAP.md](PROJECT_MAP.md) | **Project map** — the single source of truth: every mechanic (data, network, AI, cloud, cooking, UI transitions), annotated file tree, gotchas, and smoke-test checklists (RU) |
+| [CLIENT_API_REFERENCE.md](CLIENT_API_REFERENCE.md) | Backend API v1 reference (canonical copy lives in the Cloudflare Worker repo) |
+| [AGENTS.md](AGENTS.md) | Coding guidelines for AI agents: build commands, known pitfalls, design system rules |
+

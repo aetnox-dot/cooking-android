@@ -316,4 +316,101 @@ class CloudBackupAndAiSearchV2Test {
         assertNotNull(toolWithLeadingText)
         assertEquals("get_ingredients", toolWithLeadingText?.name)
     }
+
+    @Test
+    fun testFullDatabaseBackupExportImportWithCollectionsAndAuthors() {
+        val recipe = RecipeEntity(
+            id = 1,
+            title = "Паста Карбонара",
+            prepTimeMinutes = 10,
+            cookTimeMinutes = 15
+        )
+        val details = RecipeWithDetails(recipe, emptyList(), emptyList(), emptyList())
+        val collection = com.aetnox.cooking.domain.exporter.ExportableCollection(
+            collectionId = "col-1",
+            title = "Итальянская кухня",
+            description = "Любимая паста и пицца",
+            recipeIds = listOf("rcp-1")
+        )
+        val author = com.aetnox.cooking.domain.exporter.ExportableAuthor(
+            authorSlug = "chef-mario",
+            displayName = "Шеф Марио"
+        )
+
+        val jsonStr = RecipeExporter.exportDatabaseToJson(
+            recipes = listOf(details),
+            collections = listOf(collection),
+            authors = listOf(author)
+        )
+
+        val imported = RecipeExporter.importDatabaseFromJson(jsonStr)
+
+        assertEquals(1, imported.recipes.size)
+        assertEquals("Паста Карбонара", imported.recipes[0].title)
+
+        assertEquals(1, imported.collections.size)
+        assertEquals("Итальянская кухня", imported.collections[0].title)
+        assertEquals(listOf("rcp-1"), imported.collections[0].recipeIds)
+
+        assertEquals(1, imported.authors.size)
+        assertEquals("chef-mario", imported.authors[0].authorSlug)
+        assertEquals("Шеф Марио", imported.authors[0].displayName)
+    }
+
+    @Test
+    fun testAiSearchMenuModeAndSideRecommendations() {
+        val jsonStr = """
+            {
+              "success": true,
+              "scope": "all",
+              "reply": "Составил меню",
+              "results": [
+                {"source": "local", "id": "loc_12", "title": "Паста Карбонара", "minutes": 20},
+                {"source": "cloud", "id": "cloud_456", "title": "Стейк Рибай", "minutes": 25}
+              ],
+              "side_recommendations": [
+                {"title": "Овощи гриль", "description": "Кабачки и перец", "category": "side"},
+                {"title": "Соус Песто", "description": "Базилик и кедровые орехи", "category": "sauce"},
+                {"title": "Лимонад", "description": "Свежевыжатый лимон", "category": "drink"}
+              ],
+              "cost": 1
+            }
+        """.trimIndent()
+
+        val parsed = json.decodeFromString<AiSearchResponse>(jsonStr)
+        assertEquals(2, parsed.results.size)
+        assertEquals("loc_12", parsed.results[0].id)
+        assertEquals("cloud_456", parsed.results[1].id)
+
+        assertEquals(3, parsed.sideRecommendations.size)
+        assertEquals("Овощи гриль", parsed.sideRecommendations[0].title)
+        assertEquals("side", parsed.sideRecommendations[0].category)
+        assertEquals("sauce", parsed.sideRecommendations[1].category)
+        assertEquals("drink", parsed.sideRecommendations[2].category)
+    }
+
+    @Test
+    fun testSyncIndexTombstoneSerialization() {
+        val indexJson = """
+            {
+              "version": 1,
+              "lastSyncTime": 1700000000000,
+              "recipes": {
+                "rcp_123": {
+                  "recipeId": "rcp_123",
+                  "title": "Удалённый рецепт",
+                  "updatedAt": 1700000005000,
+                  "contentHash": "",
+                  "is_deleted": true
+                }
+              }
+            }
+        """.trimIndent()
+
+        val index = json.decodeFromString<com.aetnox.cooking.data.local.SyncIndex>(indexJson)
+        val item = index.recipes["rcp_123"]
+        assertNotNull(item)
+        assertTrue(item!!.isDeleted)
+        assertEquals(1700000005000L, item.updatedAt)
+    }
 }

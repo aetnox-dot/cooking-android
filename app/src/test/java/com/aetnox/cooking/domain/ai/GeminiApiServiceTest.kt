@@ -10,7 +10,7 @@ class GeminiApiServiceTest {
 
     @Test
     fun testDefaultSettings() {
-        assertEquals("AQ.Ab8RN6Ld9e655Prlb6VLjSA4bTuuFnT6UNMwRsWbZc1ZuRziVg", GeminiSettingsManager.DEFAULT_API_KEY)
+        assertEquals("", GeminiSettingsManager.DEFAULT_API_KEY)
         assertEquals("gemini-3.8-flash", GeminiSettingsManager.DEFAULT_MODEL)
         assertEquals("https://generativelanguage.googleapis.com", GeminiSettingsManager.DEFAULT_BASE_URL)
 

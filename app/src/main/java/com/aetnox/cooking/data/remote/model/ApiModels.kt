@@ -14,6 +14,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 
 // --- Системные ---
 
@@ -32,7 +34,44 @@ data class ConfigFeaturesDto(
     @SerialName("parse_enabled") val parseEnabled: Boolean = true,
     @SerialName("assistant_enabled") val assistantEnabled: Boolean = true,
     @SerialName("ai_search_enabled") val aiSearchEnabled: Boolean = true,
-    @SerialName("feedback_enabled") val feedbackEnabled: Boolean = true
+    @SerialName("feedback_enabled") val feedbackEnabled: Boolean = true,
+    @SerialName("google_auth_enabled") val googleAuthEnabled: Boolean = false
+)
+
+/** Флаги модулей на обслуживании (формат сервера §2.1 доков: maintenance.modules.*). */
+@Serializable
+data class MaintenanceModuleFlagsDto(
+    @SerialName("auth") val auth: Boolean = false,
+    @SerialName("cloud_catalog") val cloudCatalog: Boolean = false,
+    @SerialName("cloud_publish") val cloudPublish: Boolean = false,
+    @SerialName("cloud_rating") val cloudRating: Boolean = false,
+    @SerialName("ai_parse") val aiParse: Boolean = false,
+    @SerialName("ai_search") val aiSearch: Boolean = false,
+    @SerialName("ai_assistant") val aiAssistant: Boolean = false
+)
+
+/**
+ * Модульная карта техработ из `GET /app/config`:
+ * `{ global, message, modules: { auth, cloud_catalog, ... } }`.
+ * `global = true` — сервер целиком на обслуживании; отдельный модуль —
+ * только его эндпоинты отвечают 503 MAINTENANCE с полем `module`.
+ */
+@Serializable
+data class MaintenanceModulesDto(
+    @SerialName("global") val global: Boolean = false,
+    @SerialName("message") val message: String? = null,
+    @SerialName("modules") val modules: MaintenanceModuleFlagsDto = MaintenanceModuleFlagsDto()
+)
+
+@Serializable
+data class ServerAnnouncementDto(
+    @SerialName("id") val id: String,
+    @SerialName("title") val title: String,
+    @SerialName("body") val body: String,
+    @SerialName("type") val type: String = "info",
+    @SerialName("min_app_version") val minAppVersion: Int? = null,
+    @SerialName("max_app_version") val maxAppVersion: Int? = null,
+    @SerialName("created_at") val createdAt: Long? = null
 )
 
 @Serializable
@@ -41,25 +80,30 @@ data class AppConfigResponse(
     @SerialName("latest_version_code") val latestVersionCode: Int,
     @SerialName("update_url") val updateUrl: String,
     @SerialName("maintenance_active") val maintenanceActive: Boolean,
+    @SerialName("maintenance_message") val maintenanceMessage: String? = null,
     @SerialName("features") val features: ConfigFeaturesDto? = null,
-    @SerialName("ai_costs") val aiCosts: AiCostsDto? = null
+    @SerialName("ai_costs") val aiCosts: AiCostsDto? = null,
+    @SerialName("maintenance") val maintenance: MaintenanceModulesDto? = null,
+    @SerialName("announcement") val announcement: ServerAnnouncementDto? = null
 )
 
 // --- Авторизация ---
 
+/** Общий контракт ответа авторизации (вход через Google-аккаунт). */
 @Serializable
-data class AuthInitRequest(
-    @SerialName("device_id") val deviceId: String,
-    @SerialName("device_info") val deviceInfo: String
-)
-
-@Serializable
-data class AuthInitResponse(
+data class AuthResponse(
     @SerialName("success") val success: Boolean,
     @SerialName("session_token") val sessionToken: String,
     @SerialName("account_id") val accountId: String,
     @SerialName("plan_level") val planLevel: Int,
-    @SerialName("subscription_until") val subscriptionUntil: Long
+    @SerialName("subscription_until") val subscriptionUntil: Long,
+    @SerialName("author_slug") val authorSlug: String? = null
+)
+
+@Serializable
+data class AuthGoogleRequest(
+    @SerialName("id_token") val idToken: String,
+    @SerialName("evict_oldest") val evictOldest: Boolean? = null
 )
 
 @Serializable
@@ -91,6 +135,9 @@ data class UserStatusResponse(
     @SerialName("subscription_until") val subscriptionUntil: Long,
     @SerialName("subscription_active") val subscriptionActive: Boolean = false,
     @SerialName("is_quarantined") val isQuarantined: Boolean,
+    @SerialName("author_slug") val authorSlug: String? = null,
+    @SerialName("google_linked") val googleLinked: Boolean? = null,
+    @SerialName("email") val email: String? = null,
     @SerialName("daily_resets_at") val dailyResetsAt: Long = 0L,
     @SerialName("monthly_resets_at") val monthlyResetsAt: Long = 0L,
     @SerialName("quotas") val quotas: UserQuotasDto,
@@ -344,14 +391,24 @@ data class RecipeUploadResponse(
 data class CloudRecipeResponse(
     @SerialName("recipe_id") val recipeId: String,
     @SerialName("title") val title: String,
-    @SerialName("payload_json") val payloadJson: String
+    @SerialName("payload_json") val payloadJson: String,
+    @SerialName("author_slug") val authorSlug: String? = null,
+    @SerialName("my_rating") val myRating: Int? = null,
+    @SerialName("rating_avg") val ratingAvg: Double = 0.0,
+    @SerialName("rating_count") val ratingCount: Int = 0,
+    @SerialName("access_code") val accessCode: String? = null
 )
 
 @Serializable
 data class CloudRecipeByCodeResponse(
     @SerialName("recipe_id") val recipeId: String,
     @SerialName("title") val title: String,
-    @SerialName("payload_json") val payloadJson: String
+    @SerialName("payload_json") val payloadJson: String,
+    @SerialName("author_slug") val authorSlug: String? = null,
+    @SerialName("my_rating") val myRating: Int? = null,
+    @SerialName("rating_avg") val ratingAvg: Double = 0.0,
+    @SerialName("rating_count") val ratingCount: Int = 0,
+    @SerialName("access_code") val accessCode: String? = null
 )
 
 // --- DTO для ответов списков и поиска ---
@@ -398,6 +455,28 @@ object RecipeMetaTagsSerializer : KSerializer<List<String>?> {
     }
 }
 
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+object BooleanFlexibleSerializer : KSerializer<Boolean> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("BooleanFlexible", PrimitiveKind.BOOLEAN)
+
+    override fun deserialize(decoder: Decoder): Boolean {
+        val jsonInput = decoder as? JsonDecoder ?: return runCatching { decoder.decodeBoolean() }.getOrDefault(true)
+        val element = jsonInput.decodeJsonElement()
+        return when {
+            element is JsonPrimitive && element.isString ->
+                element.content.equals("true", true) || element.content == "1"
+            element is JsonPrimitive ->
+                element.booleanOrNull ?: ((element.intOrNull ?: 1) == 1)
+            else -> true
+        }
+    }
+
+    override fun serialize(encoder: Encoder, value: Boolean) {
+        encoder.encodeBoolean(value)
+    }
+}
+
 @Serializable
 data class RecipeMeta(
     @SerialName("recipe_id") val recipeId: String,
@@ -405,9 +484,14 @@ data class RecipeMeta(
     @Serializable(with = RecipeMetaTagsSerializer::class)
     @SerialName("tags") val tags: List<String>? = null,
     @SerialName("access_code") val accessCode: String? = null,
-    @SerialName("is_public") val isPublic: Int = 1,
+    @Serializable(with = BooleanFlexibleSerializer::class)
+    @SerialName("is_public") val isPublic: Boolean = true,
     @SerialName("created_at") val createdAt: Long = 0L,
-    @SerialName("updated_at") val updatedAt: Long = 0L
+    @SerialName("updated_at") val updatedAt: Long = 0L,
+    @SerialName("author_slug") val authorSlug: String? = null,
+    @SerialName("my_rating") val myRating: Int? = null,
+    @SerialName("rating_avg") val ratingAvg: Double = 0.0,
+    @SerialName("rating_count") val ratingCount: Int = 0
 )
 
 @Serializable
@@ -442,19 +526,23 @@ data class AiSearchLocalRecipeDto(
 
 @Serializable
 data class AiSearchRequest(
+    @SerialName("mode") val mode: String = "search",
     @SerialName("scope") val scope: String = "all",
     @SerialName("limit") val limit: Int = 10,
     @SerialName("messages") val messages: List<ChatMessageDto>,
-    @SerialName("local_recipes") val localRecipes: List<AiSearchLocalRecipeDto>? = null
+    @SerialName("local_recipes") val localRecipes: List<AiSearchLocalRecipeDto>? = null,
+    @SerialName("search_query_en") val searchQueryEn: String? = null
 )
 
 // Двухфазный протокол ИИ-поиска (v2)
 
 @Serializable
 data class AiSearchPlanRequest(
+    @SerialName("mode") val mode: String = "search",
     @SerialName("scope") val scope: String = "all",
     @SerialName("messages") val messages: List<ChatMessageDto>,
-    @SerialName("cloud_ids") val cloudIds: List<String>? = null
+    @SerialName("cloud_ids") val cloudIds: List<String>? = null,
+    @SerialName("search_query_en") val searchQueryEn: String? = null
 )
 
 @Serializable
@@ -502,11 +590,19 @@ data class AiSearchResultItemDto(
 )
 
 @Serializable
+data class SideRecommendationDto(
+    @SerialName("title") val title: String,
+    @SerialName("description") val description: String = "",
+    @SerialName("category") val category: String = "side" // "side" | "sauce" | "drink"
+)
+
+@Serializable
 data class AiSearchResponse(
     @SerialName("success") val success: Boolean = true,
     @SerialName("scope") val scope: String = "all",
     @SerialName("reply") val reply: String = "",
     @SerialName("results") val results: List<AiSearchResultItemDto> = emptyList(),
+    @SerialName("side_recommendations") val sideRecommendations: List<SideRecommendationDto> = emptyList(),
     @SerialName("remaining_month") val remainingMonth: Int? = null,
     @SerialName("cost") val cost: Int? = null
 )
@@ -520,8 +616,12 @@ data class FeedbackRequest(
 
 @Serializable
 data class ApiErrorResponse(
-    @SerialName("error") val error: String,
-    @SerialName("error_code") val errorCode: String? = null
+    // Сервер присылает текст то в "error", то в "message" (503 глобальных
+    // техработ отдаёт ТОЛЬКО "message") — читаем оба поля.
+    @SerialName("error") val error: String? = null,
+    @SerialName("message") val message: String? = null,
+    @SerialName("error_code") val errorCode: String? = null,
+    @SerialName("module") val module: String? = null
 )
 
 /** Известные коды ошибок бэкенда (см. раздел 4 документации). */
@@ -542,6 +642,15 @@ object ApiErrorCodes {
     const val INVALID_BACKUP = "INVALID_BACKUP"
     const val SESSION_NOT_FOUND = "SESSION_NOT_FOUND"
     const val SESSION_EXPIRED = "SESSION_EXPIRED"
+    const val CANNOT_RATE_OWN = "CANNOT_RATE_OWN"
+
+    // Google-авторизация
+    const val GOOGLE_AUTH_NOT_CONFIGURED = "GOOGLE_AUTH_NOT_CONFIGURED"
+    const val INVALID_GOOGLE_TOKEN = "INVALID_GOOGLE_TOKEN"
+    const val GOOGLE_TOKEN_EXPIRED = "GOOGLE_TOKEN_EXPIRED"
+    const val GOOGLE_AUDIENCE_REJECTED = "GOOGLE_AUDIENCE_REJECTED"
+    const val GOOGLE_ALREADY_LINKED = "GOOGLE_ALREADY_LINKED"
+    const val GOOGLE_UNAVAILABLE = "GOOGLE_UNAVAILABLE"
 
     // С 17.11.2026 сервер возвращает явный error_code на любой ошибке.
     // Сессии поиска выделены в отдельные коды (старые SESSION_* — фолбэк для старых серверов).
@@ -650,3 +759,136 @@ fun RecipeJsonDto.toParsedRecipe(): com.aetnox.cooking.domain.parser.ParsedRecip
         tags = tags
     )
 }
+
+// ─── СОЦ-СЛОЙ V4 (АВТОРЫ, ПОДБОРКИ, РЕЙТИНГ) ───
+
+@Serializable
+data class AuthorDto(
+    @SerialName("slug") val slug: String,
+    @SerialName("created_at") val createdAt: Long = 0,
+    @SerialName("public_recipes_count") val publicRecipesCount: Int = 0,
+    @SerialName("public_collections_count") val publicCollectionsCount: Int = 0,
+    @SerialName("avg_recipe_rating") val avgRecipeRating: Double = 0.0
+)
+
+@Serializable
+data class AuthorCatalogItemDto(
+    @SerialName("author_slug") val authorSlug: String,
+    @SerialName("public_recipes_count") val publicRecipesCount: Int = 0,
+    @SerialName("public_collections_count") val publicCollectionsCount: Int = 0,
+    @SerialName("avg_recipe_rating") val avgRecipeRating: Double = 0.0,
+    @SerialName("max_recipe_rating") val maxRecipeRating: Double = 0.0,
+    @SerialName("total_ratings_count") val totalRatingsCount: Int = 0
+)
+
+@Serializable
+data class AuthorsResponse(
+    @SerialName("success") val success: Boolean = true,
+    @SerialName("page") val page: Int = 0,
+    @SerialName("has_more") val hasMore: Boolean = false,
+    @SerialName("authors") val authors: List<AuthorCatalogItemDto> = emptyList()
+)
+
+@Serializable
+data class AuthorRecipeDto(
+    @SerialName("recipe_id") val recipeId: String,
+    @SerialName("title") val title: String,
+    @SerialName("tags") val tags: List<String> = emptyList(),
+    @SerialName("total_minutes") val totalMinutes: Int = 0,
+    @SerialName("updated_at") val updatedAt: Long = 0,
+    @SerialName("rating_avg") val ratingAvg: Double = 0.0,
+    @SerialName("rating_count") val ratingCount: Int = 0,
+    @SerialName("author_slug") val authorSlug: String? = null,
+    @SerialName("my_rating") val myRating: Int? = null
+)
+
+@Serializable
+data class CollectionDto(
+    @SerialName("collection_id") val collectionId: String,
+    @SerialName("slug") val slug: String = "",
+    @SerialName("title") val title: String,
+    @SerialName("description") val description: String = "",
+    @SerialName("is_public") val isPublic: Boolean = true,
+    @SerialName("access_code") val accessCode: String? = null,
+    @SerialName("recipe_count") val recipeCount: Int = 0,
+    @SerialName("updated_at") val updatedAt: Long = 0,
+    @SerialName("author_slug") val authorSlug: String? = null,
+    @SerialName("rating_avg") val ratingAvg: Double = 0.0
+)
+
+@Serializable
+data class PublicCollectionItemDto(
+    @SerialName("collection_id") val collectionId: String,
+    @SerialName("slug") val slug: String = "",
+    @SerialName("title") val title: String,
+    @SerialName("description") val description: String = "",
+    @SerialName("author_slug") val authorSlug: String? = null,
+    @SerialName("recipe_count") val recipeCount: Int = 0,
+    @SerialName("rating_avg") val ratingAvg: Double = 0.0,
+    @SerialName("access_code") val accessCode: String? = null,
+    @SerialName("updated_at") val updatedAt: Long = 0
+)
+
+@Serializable
+data class PublicCollectionsResponse(
+    @SerialName("success") val success: Boolean = true,
+    @SerialName("page") val page: Int = 0,
+    @SerialName("has_more") val hasMore: Boolean = false,
+    @SerialName("collections") val collections: List<PublicCollectionItemDto> = emptyList()
+)
+
+typealias CollectionAccessResponse = CollectionDetailResponse
+
+@Serializable
+data class AuthorProfileResponse(
+    @SerialName("success") val success: Boolean = true,
+    @SerialName("author") val author: AuthorDto? = null,
+    @SerialName("recipes") val recipes: List<AuthorRecipeDto> = emptyList(),
+    @SerialName("collections") val collections: List<CollectionDto> = emptyList()
+)
+
+@Serializable
+data class CollectionDetailResponse(
+    @SerialName("success") val success: Boolean = true,
+    @SerialName("author") val author: AuthorDto? = null,
+    @SerialName("collection") val collection: CollectionDto? = null,
+    @SerialName("recipes") val recipes: List<AuthorRecipeDto> = emptyList()
+)
+
+@Serializable
+data class CollectionSaveRequest(
+    @SerialName("collection_id") val collectionId: String? = null,
+    @SerialName("title") val title: String? = null,
+    @SerialName("description") val description: String? = null,
+    @SerialName("slug") val slug: String? = null,
+    @SerialName("is_public") val isPublic: Boolean? = null,
+    @SerialName("recipes") val recipes: List<String>? = null
+)
+
+@Serializable
+data class CollectionSaveResponse(
+    @SerialName("success") val success: Boolean = true,
+    @SerialName("collection_id") val collectionId: String,
+    @SerialName("slug") val slug: String = "",
+    @SerialName("access_code") val accessCode: String? = null
+)
+
+@Serializable
+data class CollectionsListResponse(
+    @SerialName("success") val success: Boolean = true,
+    @SerialName("collections") val collections: List<CollectionDto> = emptyList()
+)
+
+@Serializable
+data class RateRecipeRequest(
+    @SerialName("score") val score: Int
+)
+
+@Serializable
+data class RateRecipeResponse(
+    @SerialName("success") val success: Boolean = true,
+    @SerialName("rating_avg") val ratingAvg: Double = 0.0,
+    @SerialName("rating_count") val ratingCount: Int = 0,
+    @SerialName("my_rating") val myRating: Int? = null
+)
+

@@ -7,9 +7,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
 import com.aetnox.cooking.ui.navigation.CookingNavHost
 import com.aetnox.cooking.ui.theme.CookingTheme
 import com.aetnox.cooking.ui.theme.ThemeManager
@@ -35,6 +37,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.aetnox.cooking.ui.theme.CookinAnimationSettings.refreshAsync(this)
         ThemeManager.init(this)
         ViewModeManager.init(this)
         LogoManager.init(this)
@@ -42,22 +45,37 @@ class MainActivity : ComponentActivity() {
         com.aetnox.cooking.ui.util.AppLocaleManager.init(this)
         ActiveCookingManager.init(this)
         enableEdgeToEdge()
+        window.isNavigationBarContrastEnforced = false
 
         checkNotificationPermission()
         handleDeepLinkIntent(intent)
 
         setContent {
             CookingTheme {
-                CookingNavHost(
-                    initialRecipeId = initialRecipeId,
-                    initialStepIndex = initialStepIndex,
-                    onNavigatedToDeepLink = {
-                        initialRecipeId = null
-                        initialStepIndex = null
-                    }
-                )
+                val backgroundColor = androidx.compose.material3.MaterialTheme.colorScheme.background
+                androidx.compose.runtime.LaunchedEffect(backgroundColor) {
+                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(backgroundColor.toArgb()))
+                }
+                androidx.compose.material3.Surface(
+                    color = backgroundColor,
+                    modifier = androidx.compose.ui.Modifier.fillMaxSize()
+                ) {
+                    CookingNavHost(
+                        initialRecipeId = initialRecipeId,
+                        initialStepIndex = initialStepIndex,
+                        onNavigatedToDeepLink = {
+                            initialRecipeId = null
+                            initialStepIndex = null
+                        }
+                    )
+                }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        com.aetnox.cooking.ui.theme.CookinAnimationSettings.refreshAsync(this)
     }
 
     override fun onNewIntent(intent: Intent) {

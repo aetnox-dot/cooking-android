@@ -279,74 +279,64 @@ class RecipeRepository(
         recipeId: Long,
         targetLang: String
     ): Result<Unit> {
-        val recipeWithDetails = recipeDao.getRecipeWithDetailsByIdSync(recipeId) ?: return Result.failure(IllegalStateException("Recipe not found"))
-        val fullText = buildString {
-            append(recipeWithDetails.recipe.title)
-            append(" ")
-            append(recipeWithDetails.steps.joinToString(" ") { it.instructionText })
-        }
-        val sourceLang = com.aetnox.cooking.domain.translation.RecipeTranslator.identifyLanguage(fullText)
-            ?: return Result.failure(IllegalStateException("Language could not be identified"))
-        if (sourceLang == targetLang) return Result.success(Unit)
+        val recipeWithDetails = recipeDao.getRecipeWithDetailsByIdSync(recipeId)
+            ?: return Result.failure(IllegalStateException("Recipe not found"))
 
-        val dlSource = com.aetnox.cooking.domain.translation.MlKitLanguageManager.downloadModel(sourceLang)
-        val dlTarget = com.aetnox.cooking.domain.translation.MlKitLanguageManager.downloadModel(targetLang)
-        if (dlSource.isFailure || dlTarget.isFailure) {
-            return Result.failure(IllegalStateException(com.aetnox.cooking.ui.util.AppLocaleManager.tr("Не удалось скачать языковой пакет ML Kit", "Failed to download ML Kit language pack")))
-        }
+        val engineMode = com.aetnox.cooking.domain.translation.HyTranslationModelManager.getEngineMode(context)
+        val useHyMt = engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT &&
+            com.aetnox.cooking.domain.translation.HyTranslationModelManager.isModelDownloaded(context)
 
-        val transTitle = com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.title, sourceLang, targetLang)
-        val transNotes = if (recipeWithDetails.recipe.notes.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.notes, sourceLang, targetLang) else recipeWithDetails.recipe.notes
+        if (!useHyMt) {
+            val fullText = buildString {
+                append(recipeWithDetails.recipe.title)
+                append(" ")
+                append(recipeWithDetails.steps.take(3).joinToString(" ") { it.instructionText })
+            }
+            val sourceLang = com.aetnox.cooking.domain.translation.RecipeTranslator.identifyLanguage(fullText)
+                ?: return Result.failure(IllegalStateException("Language could not be identified"))
+            if (sourceLang == targetLang) return Result.success(Unit)
 
-        val transPostCookNote = if (recipeWithDetails.recipe.postCookNote.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.postCookNote, sourceLang, targetLang) else recipeWithDetails.recipe.postCookNote
-        val transChefHeatingType = if (recipeWithDetails.recipe.chefHeatingType.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.chefHeatingType, sourceLang, targetLang) else recipeWithDetails.recipe.chefHeatingType
-        val transChefReadinessSign = if (recipeWithDetails.recipe.chefReadinessSign.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.chefReadinessSign, sourceLang, targetLang) else recipeWithDetails.recipe.chefReadinessSign
-        val transChefTiming = if (recipeWithDetails.recipe.chefTiming.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.chefTiming, sourceLang, targetLang) else recipeWithDetails.recipe.chefTiming
-        val transYieldUnit = if (recipeWithDetails.recipe.yieldUnit.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(recipeWithDetails.recipe.yieldUnit, sourceLang, targetLang) else recipeWithDetails.recipe.yieldUnit
-
-        val transIngredients = recipeWithDetails.ingredients.map { ing ->
-            val transName = com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(ing.name, sourceLang, targetLang)
-            val transGroup = if (ing.groupName.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(ing.groupName, sourceLang, targetLang) else ing.groupName
-            val transNote = if (ing.note.isNotBlank()) com.aetnox.cooking.domain.translation.RecipeTranslator.translateText(ing.note, sourceLang, targetLang) else ing.note
-            ing.copy(name = transName, groupName = transGroup, note = transNote)
-        }
-
-        val transSteps = recipeWithDetails.steps.map { step ->
-            val transText = com.aetnox.cooking.domain.translation.RecipeTranslator.translateStep(step.instructionText, sourceLang, targetLang)
-            step.copy(instructionText = transText)
+            val dlSource = com.aetnox.cooking.domain.translation.MlKitLanguageManager.downloadModel(sourceLang)
+            val dlTarget = com.aetnox.cooking.domain.translation.MlKitLanguageManager.downloadModel(targetLang)
+            if (dlSource.isFailure || dlTarget.isFailure) {
+                return Result.failure(
+                    IllegalStateException(
+                        com.aetnox.cooking.ui.util.AppLocaleManager.tr(
+                            "Не удалось скачать языковой пакет ML Kit",
+                            "Failed to download ML Kit language pack"
+                        )
+                    )
+                )
+            }
         }
 
+        val batch = com.aetnox.cooking.domain.translation.RecipeTranslator.translateRecipeBatch(
+            context = context,
+            recipe = recipeWithDetails.recipe,
+            ingredients = recipeWithDetails.ingredients,
+            steps = recipeWithDetails.steps,
+            tags = recipeWithDetails.tags.map { it.name },
+            targetLanguage = targetLang
+        )
+
+        val transIngredients = recipeWithDetails.ingredients.mapIndexed { idx, ing ->
+            ing.copy(name = batch.ingredientsEn.getOrNull(idx) ?: ing.name)
+        }
+        val transSteps = recipeWithDetails.steps.mapIndexed { idx, step ->
+            step.copy(instructionText = batch.stepsEn.getOrNull(idx) ?: step.instructionText)
+        }
         val updatedRecipe = recipeWithDetails.recipe.copy(
-            title = transTitle,
-            notes = transNotes,
-            postCookNote = transPostCookNote,
-            chefHeatingType = transChefHeatingType,
-            chefReadinessSign = transChefReadinessSign,
-            chefTiming = transChefTiming,
-            yieldUnit = transYieldUnit,
+            title = batch.titleEn.ifBlank { recipeWithDetails.recipe.title },
+            description = batch.descriptionEn.ifBlank { recipeWithDetails.recipe.description },
             updatedAt = System.currentTimeMillis()
         )
 
-        recipeDao.updateRecipe(updatedRecipe)
-        recipeDao.deleteIngredientsForRecipe(recipeId)
-        recipeDao.insertIngredients(transIngredients)
-        recipeDao.deleteStepsForRecipe(recipeId)
-        recipeDao.insertSteps(transSteps)
-
-        if (recipeWithDetails.tags.isNotEmpty()) {
-            recipeDao.deleteRecipeTagCrossRefs(recipeId)
-            val translatedTagNames = recipeWithDetails.tags.map { tag ->
-                com.aetnox.cooking.domain.translation.RecipeTranslator.translateTag(context, tag.name, sourceLang, targetLang)
-            }
-            for (tagName in translatedTagNames) {
-                var tagEntity = recipeDao.getTagByName(tagName)
-                if (tagEntity == null) {
-                    val tagId = recipeDao.insertTag(com.aetnox.cooking.data.entity.TagEntity(name = tagName))
-                    tagEntity = com.aetnox.cooking.data.entity.TagEntity(id = tagId, name = tagName)
-                }
-                recipeDao.insertRecipeTagCrossRef(com.aetnox.cooking.data.entity.RecipeTagCrossRef(recipeId = recipeId, tagId = tagEntity.id))
-            }
-        }
+        recipeDao.saveFullRecipe(
+            recipe = updatedRecipe,
+            ingredients = transIngredients,
+            steps = transSteps,
+            tags = batch.tagsEn.ifEmpty { recipeWithDetails.tags.map { it.name } }
+        )
 
         return Result.success(Unit)
     }

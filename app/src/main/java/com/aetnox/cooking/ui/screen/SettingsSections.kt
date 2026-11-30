@@ -1145,6 +1145,13 @@ fun SettingsSectionContent(
         }
 
         SettingsSection.LANGUAGE_TRANSLATION -> {
+            var engineMode by remember { mutableStateOf(com.aetnox.cooking.domain.translation.HyTranslationModelManager.getEngineMode(context)) }
+            var actualModelSizeBytes by remember { mutableStateOf(com.aetnox.cooking.domain.translation.HyTranslationModelManager.getActualModelSize(context)) }
+            var isDownloadingHyMt by remember { mutableStateOf(false) }
+            var downloadProgressHyMt by remember { mutableFloatStateOf(0f) }
+            val modelConfig = remember { com.aetnox.cooking.domain.translation.HyTranslationModelManager.getModelConfig(context) }
+            val hyScope = rememberCoroutineScope()
+
             AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1193,10 +1200,17 @@ fun SettingsSectionContent(
                     }
 
                     Text(
-                        text = AppLocaleManager.tr(
-                            "Рецепты переводятся локально на устройстве с помощью Google Translate (ML Kit) без отправки ваших данных в интернет.",
-                            "Recipes are translated locally on-device using Google Translate (ML Kit) without sending your recipe text over the internet."
-                        ),
+                        text = if (engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
+                            AppLocaleManager.tr(
+                                "Рецепты переводятся локально на устройстве с помощью нейросети HY-MT (GGUF) без отправки данных в интернет.",
+                                "Recipes are translated locally on-device using the HY-MT (GGUF) neural model without sending data over the internet."
+                            )
+                        } else {
+                            AppLocaleManager.tr(
+                                "Рецепты переводятся локально на устройстве с помощью Google Translate (ML Kit) без отправки ваших данных в интернет.",
+                                "Recipes are translated locally on-device using Google Translate (ML Kit) without sending your recipe text over the internet."
+                            )
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1229,7 +1243,24 @@ fun SettingsSectionContent(
                             )
                         }
 
-                        if (currentReadingLang.isNotBlank() && currentReadingLang != "system" && currentReadingLang != TranslateLanguage.ENGLISH) {
+                        if (engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
+                            val isHyReady = actualModelSizeBytes > 1024L
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isHyReady) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                }
+                                Text(
+                                    text = if (isHyReady) {
+                                        AppLocaleManager.tr("ИИ HY-MT готов", "HY-MT AI ready")
+                                    } else {
+                                        AppLocaleManager.tr("Скачайте модель ниже", "Download model below")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isHyReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else if (currentReadingLang.isNotBlank() && currentReadingLang != "system" && currentReadingLang != TranslateLanguage.ENGLISH) {
                             if (isDownloaded) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
@@ -1303,13 +1334,6 @@ fun SettingsSectionContent(
             }
 
             // Параметры перевода (ML Kit vs HY-MT GGUF)
-            var engineMode by remember { mutableStateOf(com.aetnox.cooking.domain.translation.HyTranslationModelManager.getEngineMode(context)) }
-            var actualModelSizeBytes by remember { mutableStateOf(com.aetnox.cooking.domain.translation.HyTranslationModelManager.getActualModelSize(context)) }
-            var isDownloadingHyMt by remember { mutableStateOf(false) }
-            var downloadProgressHyMt by remember { mutableFloatStateOf(0f) }
-            val modelConfig = remember { com.aetnox.cooking.domain.translation.HyTranslationModelManager.getModelConfig(context) }
-            val hyScope = rememberCoroutineScope()
-
             AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(

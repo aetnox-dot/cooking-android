@@ -33,7 +33,7 @@ object RecipeTranslator {
     private val hashRegex = Regex("""#\[(.*?)\]""")
     private val ingGroupRegex = Regex("""^(.*?)\s*\((.*?)\)$""")
     private val refTokenRegex = Regex("""@\[#(\d+)(?:\|([^\]]*))?\]""")
-    private val unitOrNumberRegex = Regex("""(?U)\b\d+(?:[.,]\d+)?\s*(?:кг|г|мг|л|мл|шт|ст\.?\s*л\.?|ч\.?\s*л\.?|°[CF]|min|sec|h|kg|g|ml|l|pcs|tbsp|tsp)?\b""", RegexOption.IGNORE_CASE)
+    private val unitOrNumberRegex = Regex("""(?<![\p{L}\p{N}_])\d+(?:[.,]\d+)?\s*(?:кг|г|мг|л|мл|шт|ст\.?\s*л\.?|ч\.?\s*л\.?|°[CF]|min|sec|h|kg|g|ml|l|pcs|tbsp|tsp)?(?![\p{L}\p{N}_])""", RegexOption.IGNORE_CASE)
     private val placeholderRegex = Regex("""(?:__|\[)\s*tok(?:en)?_?(\d+)\s*(?:__|\])""", RegexOption.IGNORE_CASE)
     private val orphanedPlaceholderRegex = Regex("""\s*__tok(?:en)?_\d+__\s*""", RegexOption.IGNORE_CASE)
     private val json = Json { ignoreUnknownKeys = true }

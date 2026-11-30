@@ -177,6 +177,11 @@ object ErrorLocalizationManager {
                     else "Некорректный формат запроса"
                 }
 
+                "ENGLISH_SEARCH_INDEX_REQUIRED" -> {
+                    return if (isEnglish) "Please translate recipe title, tags, and ingredients to English before uploading to the cloud."
+                    else "Чтобы выложить рецепт в облако, необходимо перевести название, теги и ингредиенты на английский язык."
+                }
+
                 ApiErrorCodes.ENDPOINT_NOT_FOUND -> {
                     return if (isEnglish) "Endpoint Not Found"
                     else "Запрашиваемый эндпоинт не найден"

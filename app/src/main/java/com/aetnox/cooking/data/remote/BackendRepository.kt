@@ -262,7 +262,30 @@ class BackendRepository(private val appContext: Context) {
                 steps = emptyList(),
                 tags = tagsList
             )
-        }.getOrNull()
+        }.getOrElse {
+            return Result.failure(
+                ApiException(
+                    400,
+                    "ENGLISH_SEARCH_INDEX_REQUIRED",
+                    "Не удалось перевести название, теги и ингредиенты на английский для облачного поиска. Проверьте языковой пакет или модель перевода."
+                )
+            )
+        }
+
+        val nonLatinRe = Regex("""[\p{InCyrillic}\p{InArabic}\p{IsHan}\p{IsHiragana}\p{IsKatakana}\p{IsHangul}]""")
+        val hasUntranslated = nonLatinRe.containsMatchIn(index.titleEn) ||
+            index.tagsEn.any { nonLatinRe.containsMatchIn(it) } ||
+            index.ingredientsEn.any { nonLatinRe.containsMatchIn(it) }
+
+        if (index.titleEn.isBlank() || hasUntranslated) {
+            return Result.failure(
+                ApiException(
+                    400,
+                    "ENGLISH_SEARCH_INDEX_REQUIRED",
+                    "Чтобы выложить рецепт в облако, необходимо перевести название, теги и ингредиенты на английский язык (проверьте языковой пакет или модель перевода)."
+                )
+            )
+        }
         return Result.success(index)
     }
 

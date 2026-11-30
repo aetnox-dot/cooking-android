@@ -182,10 +182,11 @@ class BackendRepository(private val appContext: Context) {
         searchIndex: RecipeSearchIndexDto? = null
     ): Result<RecipeUploadResponse> {
         maintenanceGuard("cloud_publish")?.let { return Result.failure(it) }
-        val check = com.aetnox.cooking.domain.translation.MlKitLanguageManager.checkUploadLanguageReady(payloadJson)
-        if (check is com.aetnox.cooking.domain.translation.UploadLangStatus.NeedsEnModel) {
-            return Result.failure(ApiException(400, "MLKIT_PACK_REQUIRED", "Чтобы выложить рецепт в облако, сначала скачайте языковой пакет (~30 МБ)."))
+
+        val resolvedSearchIndex = searchIndex ?: buildSearchIndexOrFail(payloadJson).getOrElse { err ->
+            return Result.failure(err)
         }
+
         return runCall {
             api.uploadRecipe(
                 RecipeUploadRequest(
@@ -193,10 +194,76 @@ class BackendRepository(private val appContext: Context) {
                     payloadJson = payloadJson,
                     isPublic = isPublic,
                     description = description?.takeIf { it.isNotBlank() }?.take(300),
-                    searchIndex = searchIndex
+                    searchIndex = resolvedSearchIndex
                 )
             )
         }
+    }
+
+    /**
+     * Строит англоязычный поисковый индекс (`title_en`, `tags_en`, `ingredients_en`, `description_en`)
+     * через активный движок перевода (HY-MT или ML Kit). При отсутствии нужного ML Kit-пакета
+     * возвращает `MLKIT_PACK_REQUIRED`.
+     */
+    private suspend fun buildSearchIndexOrFail(payloadJson: String): Result<RecipeSearchIndexDto?> {
+        val parsed = runCatching { org.json.JSONObject(payloadJson) }.getOrNull()
+            ?: return Result.success(null)
+
+        val title = parsed.optString("title", "").trim()
+        if (title.isBlank()) return Result.success(null)
+        val desc = parsed.optString("description", "").trim()
+
+        val ingEntities = mutableListOf<com.aetnox.cooking.data.entity.IngredientEntity>()
+        val ingArray = parsed.optJSONArray("ingredients")
+        if (ingArray != null) {
+            for (i in 0 until ingArray.length()) {
+                val obj = ingArray.optJSONObject(i) ?: continue
+                val name = obj.optString("name", "").trim()
+                if (name.isNotEmpty()) {
+                    ingEntities.add(com.aetnox.cooking.data.entity.IngredientEntity(recipeId = 0L, name = name))
+                }
+            }
+        }
+
+        val tagsList = mutableListOf<String>()
+        val tagsArray = parsed.optJSONArray("tags")
+        if (tagsArray != null) {
+            for (i in 0 until tagsArray.length()) {
+                val tag = tagsArray.optString(i, "").trim()
+                if (tag.isNotEmpty()) tagsList.add(tag)
+            }
+        }
+
+        val sampleText = buildString {
+            append(title)
+            if (desc.isNotEmpty()) append(" ").append(desc)
+            if (ingEntities.isNotEmpty()) {
+                append(" ").append(ingEntities.take(5).joinToString(" ") { it.name })
+            }
+        }
+
+        val useHyMt = com.aetnox.cooking.domain.translation.HyTranslationModelManager.getEngineMode(appContext) ==
+            com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT &&
+            com.aetnox.cooking.domain.translation.HyTranslationModelManager.isModelDownloaded(appContext)
+
+        if (!useHyMt) {
+            val check = com.aetnox.cooking.domain.translation.MlKitLanguageManager.checkUploadLanguageReady(sampleText)
+            if (check is com.aetnox.cooking.domain.translation.UploadLangStatus.NeedsEnModel) {
+                return Result.failure(ApiException(400, "MLKIT_PACK_REQUIRED", "Чтобы выложить рецепт в облако, сначала скачайте языковой пакет (~30 МБ)."))
+            }
+        }
+
+        val dummyRecipe = com.aetnox.cooking.data.entity.RecipeEntity(title = title, description = desc)
+        val index = runCatching {
+            com.aetnox.cooking.domain.translation.RecipeTranslator.buildSearchIndex(
+                context = appContext,
+                recipe = dummyRecipe,
+                ingredients = ingEntities,
+                steps = emptyList(),
+                tags = tagsList
+            )
+        }.getOrNull()
+        return Result.success(index)
     }
 
     suspend fun changeRecipeVisibility(

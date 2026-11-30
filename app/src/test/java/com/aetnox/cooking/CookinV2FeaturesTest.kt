@@ -77,4 +77,29 @@ class CookinV2FeaturesTest {
         assertEquals("Chocolate Brownie", "Chocolate Brownie".toSentenceCaseIfAllCaps())
         assertTrue("123".toSentenceCaseIfAllCaps() == "123")
     }
+
+    @Test
+    fun `unmaskProtectedTokens recovers lowercase and spaced placeholders from LLM`() {
+        val originalText = "Смешать @[#1|Бананы] и 100 г масла, запекать при 180°C"
+        val (masked, map) = com.aetnox.cooking.domain.translation.RecipeTranslator.maskProtectedTokens(originalText)
+        
+        // Модель может вернуть плейсхолдеры в нижнем регистре или с пробелами:
+        val llmOutput = "Mix __tok_0__ and __tok_1__ of butter, bake at __ tok_2 __"
+        val ingTranslations = mapOf(1 to "Bananas")
+        val restored = com.aetnox.cooking.domain.translation.RecipeTranslator.unmaskProtectedTokens(
+            text = llmOutput,
+            map = map,
+            ingredientTranslations = ingTranslations
+        )
+
+        assertEquals("Mix @[#1|Bananas] and 100 г of butter, bake at 180°C", restored)
+    }
+
+    @Test
+    fun `maskProtectedTokens cleans up orphaned placeholders from corrupted steps`() {
+        val corrupted = "Три банана __tok_0__ месили с маслом __tok_1__"
+        val (masked, _) = com.aetnox.cooking.domain.translation.RecipeTranslator.maskProtectedTokens(corrupted)
+        assertTrue(!masked.contains("__tok_0__"))
+        assertTrue(!masked.contains("__tok_1__"))
+    }
 }

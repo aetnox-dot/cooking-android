@@ -33,8 +33,28 @@ object RecipeTranslator {
     private val hashRegex = Regex("""#\[(.*?)\]""")
     private val ingGroupRegex = Regex("""^(.*?)\s*\((.*?)\)$""")
     private val refTokenRegex = Regex("""@\[#(\d+)(?:\|([^\]]*))?\]""")
-    private val unitOrNumberRegex = Regex("""\b\d+(?:[.,]\d+)?\s*(?:кг|г|мг|л|мл|шт|ст\.?\s*л\.?|ч\.?\s*л\.?|°[CF]|min|sec|h|kg|g|ml|l|pcs|tbsp|tsp)?\b""", RegexOption.IGNORE_CASE)
+    private val unitOrNumberRegex = Regex("""(?U)\b\d+(?:[.,]\d+)?\s*(?:кг|г|мг|л|мл|шт|ст\.?\s*л\.?|ч\.?\s*л\.?|°[CF]|min|sec|h|kg|g|ml|l|pcs|tbsp|tsp)?\b""", RegexOption.IGNORE_CASE)
+    private val placeholderRegex = Regex("""(?:__|\[)\s*tok(?:en)?_?(\d+)\s*(?:__|\])""", RegexOption.IGNORE_CASE)
+    private val orphanedPlaceholderRegex = Regex("""\s*__tok(?:en)?_\d+__\s*""", RegexOption.IGNORE_CASE)
     private val json = Json { ignoreUnknownKeys = true }
+
+    private fun getLanguageNameForPrompt(langCode: String): String {
+        return when (langCode.lowercase().trim()) {
+            "en" -> "English"
+            "ru" -> "Russian"
+            "de" -> "German"
+            "fr" -> "French"
+            "es" -> "Spanish"
+            "it" -> "Italian"
+            "zh" -> "Chinese"
+            "ja" -> "Japanese"
+            "ko" -> "Korean"
+            "pt" -> "Portuguese"
+            "tr" -> "Turkish"
+            "ar" -> "Arabic"
+            else -> java.util.Locale.forLanguageTag(langCode).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { langCode }
+        }
+    }
 
     internal fun String.toSentenceCaseIfAllCaps(): String {
         val letters = filter { it.isLetter() }
@@ -112,8 +132,14 @@ object RecipeTranslator {
                 client.translate(ing.name.toSentenceCaseIfAllCaps()).await()
             }
 
+            val ingRefMap = ingredients.mapIndexedNotNull { idx, ing ->
+                val refId = ing.refId.takeIf { it > 0 } ?: return@mapIndexedNotNull null
+                val transName = ingredientsTrans.getOrNull(idx) ?: ing.name
+                refId to transName
+            }.toMap()
+
             val stepsTrans = steps.map { step ->
-                translateStepWithClient(client, step.instructionText, sourceLanguage, targetLanguage)
+                translateStepWithClient(client, step.instructionText, sourceLanguage, targetLanguage, ingRefMap)
             }
 
             val tagsTrans = tags.map { tag ->
@@ -185,30 +211,45 @@ object RecipeTranslator {
         }
 
         val payload = lines.joinToString("\n")
-        val targetLangName = if (targetLanguage == TranslateLanguage.ENGLISH) "English" else targetLanguage
-        val prompt = "Translate the following recipe lines to $targetLangName. Keep all prefixes (T:, D:, I0:, S1:, G0:) and placeholders (__TOK_0__) unchanged:\n$payload\n\nTranslation:\n"
+        val targetLangName = getLanguageNameForPrompt(targetLanguage)
+        val prompt = "Translate the following recipe lines into $targetLangName. Keep all prefixes (T:, D:, I0:, S1:, G0:) exactly as is. Keep placeholders like __TOK_0__ unchanged and uppercase:\n$payload\n\nTranslation:\n"
         val maxNewTokens = (payload.length * 1.6 + 64).toInt().coerceIn(96, 1536)
 
         val output = HyMtNativeEngine.translate(modelPath, prompt, maxNewTokens) ?: return null
-        val outMap = mutableMapOf<String, String>()
+        var currentKey: String? = null
+        val outMap = mutableMapOf<String, StringBuilder>()
         output.lines().forEach { line ->
             val colonIdx = line.indexOf(':')
-            if (colonIdx > 0) {
-                val key = line.substring(0, colonIdx).trim()
+            val potentialKey = if (colonIdx in 1..4) line.substring(0, colonIdx).trim() else null
+            val isKnownPrefix = potentialKey != null && (
+                potentialKey == "T" || potentialKey == "D" ||
+                potentialKey.startsWith("I") || potentialKey.startsWith("S") || potentialKey.startsWith("G")
+            )
+            if (isKnownPrefix) {
+                currentKey = potentialKey
                 val valStr = line.substring(colonIdx + 1).trim()
-                if (valStr.isNotBlank()) outMap[key] = valStr
+                outMap[potentialKey!!] = StringBuilder(valStr)
+            } else if (currentKey != null && line.isNotBlank()) {
+                outMap[currentKey]?.append(" ")?.append(line.trim())
             }
         }
 
         if (!outMap.containsKey("T")) return null
-        val titleOut = outMap["T"] ?: recipe.title
-        val descOut = if (recipe.description.isNotBlank()) (outMap["D"] ?: recipe.description) else ""
-        val ingsOut = ingredients.mapIndexed { idx, ing -> outMap["I$idx"] ?: ing.name }
+        val titleOut = outMap["T"]?.toString() ?: recipe.title
+        val descOut = if (recipe.description.isNotBlank()) (outMap["D"]?.toString() ?: recipe.description) else ""
+        val ingsOut = ingredients.mapIndexed { idx, ing -> outMap["I$idx"]?.toString() ?: ing.name }
+
+        val ingRefMap = ingredients.mapIndexedNotNull { idx, ing ->
+            val refId = ing.refId.takeIf { it > 0 } ?: return@mapIndexedNotNull null
+            val transName = ingsOut.getOrNull(idx) ?: ing.name
+            refId to transName
+        }.toMap()
+
         val stepsOut = steps.mapIndexed { idx, step ->
-            val rawOut = outMap["S${idx + 1}"] ?: return@mapIndexed step.instructionText
-            unmaskProtectedTokens(rawOut, stepPlaceholders[idx])
+            val rawOut = outMap["S${idx + 1}"]?.toString() ?: return@mapIndexed step.instructionText
+            unmaskProtectedTokens(rawOut, stepPlaceholders[idx], ingRefMap)
         }
-        val tagsOut = tags.mapIndexed { idx, tag -> (outMap["G$idx"] ?: tag).lowercase().trim() }
+        val tagsOut = tags.mapIndexed { idx, tag -> (outMap["G$idx"]?.toString() ?: tag).lowercase().trim() }
 
         return TranslatedRecipeResult(
             titleEn = titleOut,
@@ -219,10 +260,17 @@ object RecipeTranslator {
         )
     }
 
-    private fun maskProtectedTokens(text: String): Pair<String, Map<String, String>> {
+    internal fun maskProtectedTokens(text: String): Pair<String, Map<String, String>> {
         val map = linkedMapOf<String, String>()
         var idx = 0
-        var result = refTokenRegex.replace(text) { m ->
+        // Предварительно удаляем осиротевшие плейсхолдеры из предыдущих некорректных переводов
+        val cleanedText = orphanedPlaceholderRegex.replace(text, " ")
+        var result = refTokenRegex.replace(cleanedText) { m ->
+            val key = "__TOK_${idx++}__"
+            map[key] = m.value
+            key
+        }
+        result = atRegex.replace(result) { m ->
             val key = "__TOK_${idx++}__"
             map[key] = m.value
             key
@@ -240,24 +288,48 @@ object RecipeTranslator {
         return result to map
     }
 
-    private fun unmaskProtectedTokens(text: String, map: Map<String, String>): String {
-        var result = text
+    internal fun unmaskProtectedTokens(
+        text: String,
+        map: Map<String, String>,
+        ingredientTranslations: Map<Int, String> = emptyMap()
+    ): String {
+        var result = placeholderRegex.replace(text) { m ->
+            val idx = m.groupValues[1]
+            val keyUpper = "__TOK_${idx}__"
+            val keyLower = "__tok_${idx}__"
+            val original = map[keyUpper] ?: map[keyLower] ?: m.value
+            updateRefTokenDisplayName(original, ingredientTranslations)
+        }
         map.forEach { (k, v) ->
-            result = result.replace(k, v)
+            val resolvedVal = updateRefTokenDisplayName(v, ingredientTranslations)
+            result = result.replace(k, resolvedVal, ignoreCase = true)
         }
         return result
+    }
+
+    private fun updateRefTokenDisplayName(token: String, ingredientTranslations: Map<Int, String>): String {
+        if (ingredientTranslations.isEmpty()) return token
+        val m = refTokenRegex.matchEntire(token) ?: return token
+        val refId = m.groupValues[1].toIntOrNull() ?: return token
+        val transName = ingredientTranslations[refId] ?: m.groupValues.getOrNull(2)?.ifBlank { null }
+        return if (transName != null) {
+            "@[#$refId|$transName]"
+        } else {
+            "@[#$refId]"
+        }
     }
 
     private suspend fun translateStepWithClient(
         client: Translator,
         stepText: String,
         sourceLang: String,
-        targetLang: String
+        targetLang: String,
+        ingredientTranslations: Map<Int, String> = emptyMap()
     ): String {
         if (stepText.isBlank() || sourceLang == targetLang) return stepText
         val (masked, map) = maskProtectedTokens(stepText)
         val translated = runCatching { client.translate(masked).await() }.getOrDefault(masked)
-        return unmaskProtectedTokens(translated, map)
+        return unmaskProtectedTokens(translated, map, ingredientTranslations)
     }
 
     private suspend fun translateTagWithClient(

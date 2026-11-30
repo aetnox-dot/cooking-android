@@ -24,7 +24,15 @@ data class TranslatedRecipeResult(
     val descriptionEn: String,
     val ingredientsEn: List<String>,
     val stepsEn: List<String>,
-    val tagsEn: List<String>
+    val tagsEn: List<String>,
+    val ingredientNotesEn: List<String> = emptyList(),
+    val ingredientGroupsEn: List<String> = emptyList(),
+    val chefHeatingTypeEn: String = "",
+    val chefTemperatureEn: String = "",
+    val chefTimingEn: String = "",
+    val chefReadinessSignEn: String = "",
+    val notesEn: String = "",
+    val postCookNoteEn: String = ""
 )
 
 object RecipeTranslator {
@@ -36,7 +44,8 @@ object RecipeTranslator {
     private val unitOrNumberRegex = Regex("""(?<![\p{L}\p{N}_])\d+(?:[.,]\d+)?\s*(?:кг|г|мг|л|мл|шт|ст\.?\s*л\.?|ч\.?\s*л\.?|°[CF]|min|sec|h|kg|g|ml|l|pcs|tbsp|tsp)?(?![\p{L}\p{N}_])""", RegexOption.IGNORE_CASE)
     private val placeholderRegex = Regex("""(?:_{1,2}|\[)\s*[tт][oо][kк](?:[eе][nн])?[_\s]?(\d+)\s*(?:_{1,2}|\])""", RegexOption.IGNORE_CASE)
     private val orphanedPlaceholderRegex = Regex("""\s*_{1,2}[tт][oо][kк](?:[eе][nн])?_\d+_{1,2}\s*""", RegexOption.IGNORE_CASE)
-    private val hyKeyIndexedRegex = Regex("""^[ISGM]\d+$""")
+    private val hyKeyIndexedRegex = Regex("""^[ISGMCN]\d+$""")
+    private val hySingleKeys = setOf("T", "D", "CH", "CT", "CM", "CR", "NT", "PN")
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun getLanguageNameForPrompt(langCode: String): String {
@@ -111,7 +120,15 @@ object RecipeTranslator {
                 descriptionEn = recipe.description,
                 ingredientsEn = ingredients.map { it.name },
                 stepsEn = steps.map { it.instructionText },
-                tagsEn = tags
+                tagsEn = tags,
+                ingredientNotesEn = ingredients.map { it.note },
+                ingredientGroupsEn = ingredients.map { it.groupName },
+                chefHeatingTypeEn = recipe.chefHeatingType,
+                chefTemperatureEn = recipe.chefTemperature,
+                chefTimingEn = recipe.chefTiming,
+                chefReadinessSignEn = recipe.chefReadinessSign,
+                notesEn = recipe.notes,
+                postCookNoteEn = recipe.postCookNote
             )
         }
 
@@ -124,17 +141,22 @@ object RecipeTranslator {
 
         try {
             client.downloadModelIfNeeded().await()
-            val titleTrans = runCatching {
-                client.translate(recipe.title.toSentenceCaseIfAllCaps()).await()
-            }.getOrDefault(recipe.title)
-            val descTrans = if (recipe.description.isNotBlank()) {
-                runCatching { client.translate(recipe.description.toSentenceCaseIfAllCaps()).await() }
-                    .getOrDefault(recipe.description)
-            } else ""
+            suspend fun trField(raw: String): String {
+                if (raw.isBlank()) return ""
+                return runCatching { client.translate(raw.toSentenceCaseIfAllCaps()).await() }
+                    .getOrDefault(raw)
+            }
 
-            val ingredientsTrans = ingredients.map { ing ->
-                runCatching { client.translate(ing.name.toSentenceCaseIfAllCaps()).await() }
-                    .getOrDefault(ing.name)
+            val titleTrans = trField(recipe.title).ifBlank { recipe.title }
+            val descTrans = trField(recipe.description)
+
+            val ingredientsTrans = ingredients.map { ing -> trField(ing.name).ifBlank { ing.name } }
+            val ingredientNotesTrans = ingredients.map { ing -> trField(ing.note) }
+            val uniqueGroups = ingredients.mapNotNull { it.groupName.trim().takeIf { g -> g.isNotEmpty() } }.distinct()
+            val groupMap = uniqueGroups.associateWith { trField(it) }
+            val ingredientGroupsTrans = ingredients.map { ing ->
+                val g = ing.groupName.trim()
+                if (g.isEmpty()) "" else (groupMap[g] ?: ing.groupName)
             }
 
             val ingRefMap = ingredients.mapIndexedNotNull { idx, ing ->
@@ -145,10 +167,7 @@ object RecipeTranslator {
             val legacyIngMap = buildLegacyIngredientMap(ingredients, ingredientsTrans)
 
             val timerLabels = extractTimerLabels(steps)
-            val timerLabelMap = timerLabels.associateWith { label ->
-                runCatching { client.translate(label.toSentenceCaseIfAllCaps()).await() }
-                    .getOrDefault(label)
-            }
+            val timerLabelMap = timerLabels.associateWith { label -> trField(label).ifBlank { label } }
 
             val stepsTrans = steps.map { step ->
                 translateStepWithClient(
@@ -171,7 +190,15 @@ object RecipeTranslator {
                 descriptionEn = descTrans,
                 ingredientsEn = ingredientsTrans,
                 stepsEn = stepsTrans,
-                tagsEn = tagsTrans
+                tagsEn = tagsTrans,
+                ingredientNotesEn = ingredientNotesTrans,
+                ingredientGroupsEn = ingredientGroupsTrans,
+                chefHeatingTypeEn = trField(recipe.chefHeatingType),
+                chefTemperatureEn = trField(recipe.chefTemperature),
+                chefTimingEn = trField(recipe.chefTiming),
+                chefReadinessSignEn = trField(recipe.chefReadinessSign),
+                notesEn = trField(recipe.notes),
+                postCookNoteEn = trField(recipe.postCookNote)
             )
         } finally {
             client.close()
@@ -219,6 +246,13 @@ object RecipeTranslator {
         }
         ingredients.forEachIndexed { idx, ing ->
             lines.add("I$idx: ${ing.name.toSentenceCaseIfAllCaps()}")
+            if (ing.note.isNotBlank()) {
+                lines.add("N$idx: ${ing.note.toSentenceCaseIfAllCaps()}")
+            }
+        }
+        val uniqueGroups = ingredients.mapNotNull { it.groupName.trim().takeIf { g -> g.isNotEmpty() } }.distinct()
+        uniqueGroups.forEachIndexed { idx, group ->
+            lines.add("C$idx: ${group.toSentenceCaseIfAllCaps()}")
         }
         val stepPlaceholders = mutableListOf<Map<String, String>>()
         steps.forEachIndexed { idx, step ->
@@ -233,10 +267,16 @@ object RecipeTranslator {
         tags.forEachIndexed { idx, tag ->
             lines.add("G$idx: ${tag.toSentenceCaseIfAllCaps()}")
         }
+        if (recipe.chefHeatingType.isNotBlank()) lines.add("CH: ${recipe.chefHeatingType.toSentenceCaseIfAllCaps()}")
+        if (recipe.chefTemperature.isNotBlank()) lines.add("CT: ${recipe.chefTemperature}")
+        if (recipe.chefTiming.isNotBlank()) lines.add("CM: ${recipe.chefTiming}")
+        if (recipe.chefReadinessSign.isNotBlank()) lines.add("CR: ${recipe.chefReadinessSign.toSentenceCaseIfAllCaps()}")
+        if (recipe.notes.isNotBlank()) lines.add("NT: ${recipe.notes}")
+        if (recipe.postCookNote.isNotBlank()) lines.add("PN: ${recipe.postCookNote}")
 
         val payload = lines.joinToString("\n")
         val targetLangName = getLanguageNameForPrompt(targetLanguage)
-        val prompt = "Translate the following recipe lines into $targetLangName. Keep all prefixes (T:, D:, I0:, S1:, M0:, G0:) exactly as is. Keep placeholders like __TOK_0__ unchanged and uppercase:\n$payload\n\nTranslation:\n"
+        val prompt = "Translate the following recipe lines into $targetLangName. Keep all prefixes (T:, D:, I0:, N0:, C0:, S1:, M0:, G0:, CH:, CT:, CM:, CR:, NT:, PN:) exactly as is. Keep placeholders like __TOK_0__ unchanged and uppercase:\n$payload\n\nTranslation:\n"
         val maxNewTokens = (payload.length * 1.6 + 64).toInt().coerceIn(96, 1536)
 
         val output = HyMtNativeEngine.translate(modelPath, prompt, maxNewTokens) ?: return null
@@ -251,6 +291,16 @@ object RecipeTranslator {
         val titleOut = outMap["T"] ?: recipe.title
         val descOut = if (recipe.description.isNotBlank()) (outMap["D"] ?: recipe.description) else ""
         val ingsOut = ingredients.mapIndexed { idx, ing -> outMap["I$idx"] ?: ing.name }
+        val ingNotesOut = ingredients.mapIndexed { idx, ing ->
+            if (ing.note.isBlank()) "" else (outMap["N$idx"] ?: ing.note)
+        }
+        val groupMap = uniqueGroups.mapIndexed { idx, group ->
+            group to (outMap["C$idx"] ?: group)
+        }.toMap()
+        val ingGroupsOut = ingredients.map { ing ->
+            val g = ing.groupName.trim()
+            if (g.isEmpty()) "" else (groupMap[g] ?: ing.groupName)
+        }
 
         val ingRefMap = ingredients.mapIndexedNotNull { idx, ing ->
             val refId = ing.refId.takeIf { it > 0 } ?: return@mapIndexedNotNull null
@@ -280,7 +330,15 @@ object RecipeTranslator {
             descriptionEn = descOut,
             ingredientsEn = ingsOut,
             stepsEn = stepsOut,
-            tagsEn = tagsOut
+            tagsEn = tagsOut,
+            ingredientNotesEn = ingNotesOut,
+            ingredientGroupsEn = ingGroupsOut,
+            chefHeatingTypeEn = if (recipe.chefHeatingType.isBlank()) "" else (outMap["CH"] ?: recipe.chefHeatingType),
+            chefTemperatureEn = if (recipe.chefTemperature.isBlank()) "" else (outMap["CT"] ?: recipe.chefTemperature),
+            chefTimingEn = if (recipe.chefTiming.isBlank()) "" else (outMap["CM"] ?: recipe.chefTiming),
+            chefReadinessSignEn = if (recipe.chefReadinessSign.isBlank()) "" else (outMap["CR"] ?: recipe.chefReadinessSign),
+            notesEn = if (recipe.notes.isBlank()) "" else (outMap["NT"] ?: recipe.notes),
+            postCookNoteEn = if (recipe.postCookNote.isBlank()) "" else (outMap["PN"] ?: recipe.postCookNote)
         )
     }
 
@@ -291,7 +349,7 @@ object RecipeTranslator {
             val colonIdx = line.indexOf(':')
             val potentialKey = if (colonIdx in 1..6) line.substring(0, colonIdx).trim() else null
             val isKnownPrefix = potentialKey != null && (
-                potentialKey == "T" || potentialKey == "D" || hyKeyIndexedRegex.matches(potentialKey)
+                potentialKey in hySingleKeys || hyKeyIndexedRegex.matches(potentialKey)
             )
             if (isKnownPrefix) {
                 currentKey = potentialKey

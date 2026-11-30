@@ -329,14 +329,25 @@ class RecipeRepository(
         )
 
         val transIngredients = recipeWithDetails.ingredients.mapIndexed { idx, ing ->
-            ing.copy(name = batch.ingredientsEn.getOrNull(idx) ?: ing.name)
+            ing.copy(
+                name = batch.ingredientsEn.getOrNull(idx) ?: ing.name,
+                note = batch.ingredientNotesEn.getOrNull(idx)?.ifBlank { ing.note } ?: ing.note,
+                groupName = batch.ingredientGroupsEn.getOrNull(idx)?.ifBlank { ing.groupName } ?: ing.groupName
+            )
         }
         val transSteps = recipeWithDetails.steps.mapIndexed { idx, step ->
             step.copy(instructionText = batch.stepsEn.getOrNull(idx) ?: step.instructionText)
         }
-        val updatedRecipe = recipeWithDetails.recipe.copy(
-            title = batch.titleEn.ifBlank { recipeWithDetails.recipe.title },
-            description = batch.descriptionEn.ifBlank { recipeWithDetails.recipe.description },
+        val orig = recipeWithDetails.recipe
+        val updatedRecipe = orig.copy(
+            title = batch.titleEn.ifBlank { orig.title },
+            description = batch.descriptionEn.ifBlank { orig.description },
+            chefHeatingType = batch.chefHeatingTypeEn.ifBlank { orig.chefHeatingType },
+            chefTemperature = batch.chefTemperatureEn.ifBlank { orig.chefTemperature },
+            chefTiming = batch.chefTimingEn.ifBlank { orig.chefTiming },
+            chefReadinessSign = batch.chefReadinessSignEn.ifBlank { orig.chefReadinessSign },
+            notes = batch.notesEn.ifBlank { orig.notes },
+            postCookNote = batch.postCookNoteEn.ifBlank { orig.postCookNote },
             updatedAt = System.currentTimeMillis()
         )
 

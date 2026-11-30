@@ -123,15 +123,31 @@ class CookinV2FeaturesTest {
         val raw = """
             T: Apple Pie
             I0: Apples
+            N0: peeled and sliced
+            C0: Filling
             S1: Peel apples.
             In: a bowl, mix sugar.
             So: bake it well.
             G0: dessert
+            CH: Convection
+            CT: 180°C
+            CM: 30 min
+            CR: Golden crust
+            NT: Serve warm
+            PN: Great with ice cream
         """.trimIndent()
         val parsed = com.aetnox.cooking.domain.translation.RecipeTranslator.parseHyMtOutput(raw)
         assertEquals("Apple Pie", parsed["T"])
         assertEquals("Apples", parsed["I0"])
+        assertEquals("peeled and sliced", parsed["N0"])
+        assertEquals("Filling", parsed["C0"])
         assertEquals("Peel apples. In: a bowl, mix sugar. So: bake it well.", parsed["S1"])
         assertEquals("dessert", parsed["G0"])
+        assertEquals("Convection", parsed["CH"])
+        assertEquals("180°C", parsed["CT"])
+        assertEquals("30 min", parsed["CM"])
+        assertEquals("Golden crust", parsed["CR"])
+        assertEquals("Serve warm", parsed["NT"])
+        assertEquals("Great with ice cream", parsed["PN"])
     }
 }

@@ -1,5 +1,7 @@
 package com.aetnox.cooking.domain.parser
 
+import com.aetnox.cooking.data.entity.IngredientEntity
+
 data class TimerPhase(
     val durationSeconds: Int,
     val label: String
@@ -9,7 +11,9 @@ sealed class StepSegment {
     data class TextSegment(val text: String) : StepSegment()
     data class IngredientTokenSegment(
         val ingredientName: String,
-        val rawToken: String
+        val rawToken: String,
+        val refId: Int? = null,
+        val resolvedIngredient: IngredientEntity? = null
     ) : StepSegment()
     data class TimerTokenSegment(
         val rawToken: String,
@@ -20,6 +24,7 @@ sealed class StepSegment {
 object StepTokenParser {
 
     private val COMBINED_REGEX = Regex("""@\[([^]]+)\]|@\{([^}]+)\}|#\[([^]]+)\]""")
+    private val REF_ID_INNER_REGEX = Regex("""^#(\d+)(?:\|(.*))?$""")
 
     /**
      * Inserts an ingredient token into the text at the given cursor position.
@@ -30,6 +35,69 @@ object StepTokenParser {
         val newText = StringBuilder(text).insert(safeIndex, tokenStr).toString()
         val newSelection = safeIndex + tokenStr.length
         return Pair(newText, newSelection)
+    }
+
+    /**
+     * Inserts a stable @[#refId] ingredient token into the text at the given cursor position.
+     */
+    fun insertRefToken(text: String, selectionStart: Int, refId: Int): Pair<String, Int> {
+        val safeIndex = selectionStart.coerceIn(0, text.length)
+        val tokenStr = "@[#$refId] "
+        val newText = StringBuilder(text).insert(safeIndex, tokenStr).toString()
+        val newSelection = safeIndex + tokenStr.length
+        return Pair(newText, newSelection)
+    }
+
+    /**
+     * Replaces all @[#refId] (and @[#refId|...]) tokens in stepText with plain text fallbackName.
+     */
+    fun replaceRefTokenWithName(stepText: String, refId: Int, fallbackName: String): String {
+        if (!stepText.contains("@[#$refId")) return stepText
+        val regex = Regex("""@\[#$refId(?:\|[^\]]*)?\]""")
+        return stepText.replace(regex, fallbackName)
+    }
+
+    /**
+     * Migrates legacy @[Name] / @[Name (Group)] / @{Name} tokens to @[#refId] using the provided ingredients list.
+     */
+    fun migrateStepTokensToRefIds(stepText: String, ingredients: List<IngredientEntity>): String {
+        if (stepText.isBlank() || ingredients.isEmpty()) return stepText
+        val sb = StringBuilder()
+        var lastIndex = 0
+        for (match in COMBINED_REGEX.findAll(stepText)) {
+            val start = match.range.first
+            val end = match.range.last + 1
+            if (start > lastIndex) sb.append(stepText.substring(lastIndex, start))
+
+            val ingContent = match.groupValues[1].ifEmpty { match.groupValues[2] }
+            if (ingContent.isNotEmpty() && !REF_ID_INNER_REGEX.matches(ingContent.trim())) {
+                val pipeParts = ingContent.split("|", limit = 2)
+                val rawNamePart = pipeParts[0].trim()
+                val cleanName = rawNamePart.substringBefore(" (").trim()
+                val groupHint = if (rawNamePart.contains("(") && rawNamePart.endsWith(")")) {
+                    rawNamePart.substringAfterLast("(").removeSuffix(")").trim()
+                } else null
+
+                val resolved = if (groupHint != null) {
+                    ingredients.find { it.name.equals(cleanName, ignoreCase = true) && it.groupName.equals(groupHint, ignoreCase = true) }
+                        ?: ingredients.find { it.name.equals(cleanName, ignoreCase = true) }
+                } else {
+                    ingredients.find { it.name.equals(cleanName, ignoreCase = true) }
+                }
+
+                if (resolved != null && resolved.refId > 0) {
+                    val modifier = if (pipeParts.size > 1 && pipeParts[1].isNotBlank()) "|${pipeParts[1].trim()}" else ""
+                    sb.append("@[#${resolved.refId}$modifier]")
+                } else {
+                    sb.append(match.value)
+                }
+            } else {
+                sb.append(match.value)
+            }
+            lastIndex = end
+        }
+        if (lastIndex < stepText.length) sb.append(stepText.substring(lastIndex))
+        return sb.toString()
     }
 
     /**
@@ -54,9 +122,30 @@ object StepTokenParser {
     }
 
     /**
-     * Parses step text into segments: Text, Ingredient Tokens, and Timer Tokens.
+     * Returns true if the step text contains at least one valid #[...] command timer.
      */
-    fun parseSegments(text: String): List<StepSegment> {
+    fun hasCommandTimer(text: String): Boolean {
+        if (!text.contains("#[")) return false
+        return parseSegments(text).any { it is StepSegment.TimerTokenSegment && it.phases.isNotEmpty() }
+    }
+
+    /**
+     * Extracts duration in seconds of the first phase of the first valid #[...] command timer in step text.
+     */
+    fun extractFirstCommandTimerSeconds(text: String): Int? {
+        if (!text.contains("#[")) return null
+        val segment = parseSegments(text)
+            .filterIsInstance<StepSegment.TimerTokenSegment>()
+            .firstOrNull { it.phases.isNotEmpty() }
+            ?: return null
+        return segment.phases.firstOrNull()?.durationSeconds
+    }
+
+    /**
+     * Parses step text into segments: Text, Ingredient Tokens, and Timer Tokens.
+     * Supports @[#refId] (resolved against [ingredients]) and legacy @[Name] / @{Name} formats.
+     */
+    fun parseSegments(text: String, ingredients: List<IngredientEntity> = emptyList()): List<StepSegment> {
         if (text.isEmpty()) return emptyList()
 
         val segments = mutableListOf<StepSegment>()
@@ -70,11 +159,41 @@ object StepTokenParser {
                 segments.add(StepSegment.TextSegment(text.substring(lastIndex, start)))
             }
 
-            val ingName = match.groupValues[1].ifEmpty { match.groupValues[2] }
+            val ingContent = match.groupValues[1].ifEmpty { match.groupValues[2] }
             val timerContent = match.groupValues[3]
 
-            if (ingName.isNotEmpty()) {
-                segments.add(StepSegment.IngredientTokenSegment(ingredientName = ingName, rawToken = match.value))
+            if (ingContent.isNotEmpty()) {
+                val refMatch = REF_ID_INNER_REGEX.matchEntire(ingContent.trim())
+                if (refMatch != null) {
+                    val refId = refMatch.groupValues[1].toIntOrNull()
+                    val modifier = refMatch.groupValues.getOrNull(2)?.takeIf { it.isNotBlank() }
+                    val resolved = if (refId != null) ingredients.find { it.refId == refId } else null
+                    val displayName = when {
+                        resolved != null && modifier != null -> "${resolved.name}|$modifier"
+                        resolved != null -> resolved.name
+                        refId != null -> "#$refId"
+                        else -> ingContent
+                    }
+                    segments.add(
+                        StepSegment.IngredientTokenSegment(
+                            ingredientName = displayName,
+                            rawToken = match.value,
+                            refId = refId,
+                            resolvedIngredient = resolved
+                        )
+                    )
+                } else {
+                    val cleanName = ingContent.split("|", limit = 2)[0].substringBefore(" (").trim()
+                    val resolved = ingredients.find { it.name.equals(cleanName, ignoreCase = true) }
+                    segments.add(
+                        StepSegment.IngredientTokenSegment(
+                            ingredientName = ingContent,
+                            rawToken = match.value,
+                            refId = resolved?.refId,
+                            resolvedIngredient = resolved
+                        )
+                    )
+                }
             } else if (timerContent.isNotEmpty()) {
                 val phases = parseTimerPhases(timerContent)
                 segments.add(StepSegment.TimerTokenSegment(rawToken = match.value, phases = phases))
@@ -156,8 +275,8 @@ object StepTokenParser {
     /**
      * Cleans text from parsing tokens and returns human-readable text.
      */
-    fun cleanText(text: String): String {
-        return parseSegments(text).joinToString("") { segment ->
+    fun cleanText(text: String, ingredients: List<IngredientEntity> = emptyList()): String {
+        return parseSegments(text, ingredients).joinToString("") { segment ->
             when (segment) {
                 is StepSegment.TextSegment -> segment.text
                 is StepSegment.IngredientTokenSegment -> {
@@ -172,5 +291,56 @@ object StepTokenParser {
                 }
             }
         }.replace(Regex("""\s+"""), " ").trim()
+    }
+
+    /**
+     * Форматирует текст шага для красивого человекочитаемого экспорта и печати:
+     * корректно разворачивает ингредиенты `@[...]`/`@{...}` и многофазные таймеры `#[...]`.
+     */
+    fun formatForPlainText(
+        text: String,
+        isEnglish: Boolean = false,
+        ingredients: List<IngredientEntity> = emptyList()
+    ): String {
+        if (text.isBlank()) return ""
+        return parseSegments(text, ingredients).joinToString("") { segment ->
+            when (segment) {
+                is StepSegment.TextSegment -> segment.text
+                is StepSegment.IngredientTokenSegment -> {
+                    val pipeParts = segment.ingredientName.split("|", limit = 2)
+                    val base = pipeParts[0].substringBefore("(").trim()
+                    if (pipeParts.size >= 2 && pipeParts[1].isNotBlank()) {
+                        "$base (${pipeParts[1].trim()})"
+                    } else {
+                        base
+                    }
+                }
+                is StepSegment.TimerTokenSegment -> {
+                    if (segment.phases.isEmpty()) {
+                        segment.rawToken
+                            .removePrefix("#[")
+                            .removeSuffix("]")
+                            .replace("|", " — ")
+                            .trim()
+                    } else {
+                        segment.phases.joinToString(" / ") { phase ->
+                            val dur = formatDurationHuman(phase.durationSeconds, isEnglish)
+                            if (phase.label.isNotEmpty()) "$dur (${phase.label})" else dur
+                        }
+                    }
+                }
+            }
+        }.replace(Regex("""[ \t]+"""), " ").trim()
+    }
+
+    private fun formatDurationHuman(seconds: Int, isEnglish: Boolean): String {
+        val h = seconds / 3600
+        val m = (seconds % 3600) / 60
+        val s = seconds % 60
+        val parts = mutableListOf<String>()
+        if (h > 0) parts.add(if (isEnglish) "${h}h" else "${h} ч")
+        if (m > 0) parts.add(if (isEnglish) "${m} min" else "${m} мин")
+        if (s > 0 || parts.isEmpty()) parts.add(if (isEnglish) "${s} sec" else "${s} сек")
+        return parts.joinToString(" ")
     }
 }

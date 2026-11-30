@@ -183,7 +183,7 @@ object GeminiApiService {
             val settings = GeminiSettingsManager.getSettings(context)
             val apiKey = settings.apiKey.trim()
 
-            if (apiKey.isBlank() || apiKey == GeminiSettingsManager.DEFAULT_API_KEY) {
+            if (apiKey.isBlank()) {
                 return@withContext Result.failure(IllegalArgumentException("Не указан ваш API-ключ! Введите ваш ключ от Google AI Studio (начинается с AIzaSy...)."))
             }
 

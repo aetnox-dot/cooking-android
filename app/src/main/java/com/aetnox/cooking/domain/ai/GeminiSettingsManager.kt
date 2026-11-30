@@ -2,6 +2,7 @@ package com.aetnox.cooking.domain.ai
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.aetnox.cooking.BuildConfig
 
 data class GeminiSettings(
     val apiKey: String,
@@ -16,7 +17,6 @@ object GeminiSettingsManager {
     private const val KEY_MODEL = "gemini_model"
     private const val KEY_CUSTOM_BASE_URL = "gemini_custom_base_url"
 
-    const val DEFAULT_API_KEY = ""
     const val DEFAULT_MODEL = "gemini-3.8-flash"
     const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
 
@@ -80,7 +80,7 @@ object GeminiSettingsManager {
         }
 
         return GeminiSettings(
-            apiKey = prefs.getString(KEY_API_KEY, null)?.ifBlank { null } ?: DEFAULT_API_KEY,
+            apiKey = prefs.getString(KEY_API_KEY, null)?.ifBlank { null } ?: BuildConfig.GEMINI_API_KEY,
             model = finalModel,
             customBaseUrl = prefs.getString(KEY_CUSTOM_BASE_URL, null)?.ifBlank { null } ?: DEFAULT_BASE_URL
         )

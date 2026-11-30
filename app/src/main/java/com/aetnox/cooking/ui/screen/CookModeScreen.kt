@@ -100,6 +100,7 @@ import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.Share
 import com.aetnox.cooking.ui.util.CookingVoiceAssistant
 import com.aetnox.cooking.ui.util.VoiceCommand
 import com.aetnox.cooking.ui.util.RecipePrintHelper
@@ -180,6 +181,7 @@ import com.aetnox.cooking.domain.parser.StepSegment
 import com.aetnox.cooking.domain.parser.StepTokenParser
 import com.aetnox.cooking.ui.component.CookAssistantSheet
 import com.aetnox.cooking.ui.component.NDTag
+import com.aetnox.cooking.ui.component.ShareAndExportRecipeDialog
 import com.aetnox.cooking.ui.component.StarRatingBar
 import com.aetnox.cooking.ui.component.StepTimerCard
 import com.aetnox.cooking.ui.util.AppLocaleManager
@@ -216,10 +218,22 @@ fun CookModeScreen(
     var selectedFullscreenMediaUri by rememberSaveable { mutableStateOf<String?>(null) }
     var showIngredientsSheetInStepMode by rememberSaveable { mutableStateOf(false) }
     var showAssistant by rememberSaveable { mutableStateOf(false) }
+    var showShareExportDialog by rememberSaveable { mutableStateOf(false) }
 
     // Экспериментальная функция: при выключенной настройке или отключённом ИИ UI ассистента не существует
-    val netSettings = remember(context) { ExperimentalSettingsManager.getSettings(context) }
+    var netSettings by remember(context) { mutableStateOf(ExperimentalSettingsManager.getSettings(context)) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                netSettings = ExperimentalSettingsManager.getSettings(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val cookAssistantEnabled = netSettings.cookAssistantEnabled && !netSettings.aiDisabled
+    val strictCommandTimersOnly = netSettings.strictCommandTimersEnabled
 
     // KEEP SCREEN AWAKE EFFECT
     DisposableEffect(uiState.keepScreenOn) {
@@ -344,7 +358,8 @@ fun CookModeScreen(
                         val activeStep = sortedSteps.getOrNull(uiState.activeStepIndex - 1)
                         if (activeStep != null) {
                             val timer = uiState.stepTimers[activeStep.stepNumber]
-                            val duration = timer?.totalSeconds ?: StepTimerParser.parseDurationInSeconds(activeStep.instructionText) ?: 300
+                            val strictOnly = ExperimentalSettingsManager.getSettings(context).strictCommandTimersEnabled
+                            val duration = timer?.totalSeconds ?: StepTimerParser.parseDurationInSeconds(activeStep.instructionText, strictOnly) ?: 300
                             viewModel.startOrPauseStepTimer(context, activeStep.stepNumber, duration)
                         }
                     }
@@ -530,6 +545,16 @@ fun CookModeScreen(
                                                 recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                             }
                                         }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(AppLocaleManager.tr("Поделиться / Экспорт / Облако", "Share / Export / Cloud")) },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.Share, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showTopMenu = false
+                                        showShareExportDialog = true
                                     }
                                 )
                                 DropdownMenuItem(
@@ -979,7 +1004,7 @@ fun CookModeScreen(
                                             // Active timer deck (current step timer or any running/finished timer)
                                             val curStepObj = if (currentDisplayStep in 1..totalSteps) sortedSteps[currentDisplayStep - 1] else null
                                             val curTimerState = curStepObj?.let { uiState.stepTimers[it.stepNumber] }
-                                            val curParsedSecs = curStepObj?.let { StepTimerParser.parseDurationInSeconds(it.instructionText) }
+                                            val curParsedSecs = curStepObj?.let { StepTimerParser.parseDurationInSeconds(it.instructionText, strictCommandTimersOnly) }
                                             val anyActiveTimer = uiState.stepTimers.values.firstOrNull { it.isRunning || it.isFinished }
 
                                             val timerTargetStep = when {
@@ -1108,6 +1133,7 @@ fun CookModeScreen(
                                                     contentPadding = PaddingValues(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
                                                     showTimerInsideCard = false,
                                                     centerVertically = !windowLayout.isCompactHeight,
+                                                    strictCommandTimersOnly = strictCommandTimersOnly,
                                                     onToggleStepIngredient = { viewModel.toggleStepIngredientChecked(step.stepNumber, it) },
                                                     onStartTimer = { secs -> viewModel.startOrPauseStepTimer(context, step.stepNumber, secs) },
                                                     onResetTimer = { viewModel.resetStepTimer(context, step.stepNumber) },
@@ -1139,7 +1165,7 @@ fun CookModeScreen(
                                         ) {
                                             val activeStep = if (currentDisplayStep in 1..totalSteps) sortedSteps[currentDisplayStep - 1] else null
                                             val timerState = activeStep?.let { uiState.stepTimers[it.stepNumber] }
-                                            val parsedSeconds = activeStep?.let { StepTimerParser.parseDurationInSeconds(it.instructionText) }
+                                            val parsedSeconds = activeStep?.let { StepTimerParser.parseDurationInSeconds(it.instructionText, strictCommandTimersOnly) }
                                             val durationToUse = timerState?.totalSeconds ?: parsedSeconds
 
                                             if (activeStep != null && durationToUse != null) {
@@ -1450,6 +1476,7 @@ fun CookModeScreen(
                                                 ),
                                                 showTimerInsideCard = true,
                                                 centerVertically = !windowLayout.isCompactHeight,
+                                                strictCommandTimersOnly = strictCommandTimersOnly,
                                                 onToggleStepIngredient = { ingId ->
                                                     viewModel.toggleStepIngredientChecked(currentStep.stepNumber, ingId)
                                                 },
@@ -1539,23 +1566,6 @@ fun CookModeScreen(
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }
-
-                                    OutlinedButton(
-                                        onClick = {
-                                            RecipePrintHelper.printRecipe(
-                                                context = context,
-                                                recipeWithDetails = recipeDetails,
-                                                servings = uiState.currentServings,
-                                                isEcoMode = true
-                                            )
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(AppLocaleManager.tr("Печать A4 (Zero-Ink, Ч/Б)", "Print A4 (Zero-Ink, B&W)"))
-                                    }
                                 }
                             }
                         }
@@ -1639,6 +1649,7 @@ fun CookModeScreen(
                                     checkedIngredients = uiState.checkedIngredients,
                                     timerState = timerState,
                                     isActiveStep = isActive,
+                                    strictCommandTimersOnly = strictCommandTimersOnly,
                                     onSelectStep = { viewModel.setActiveStepIndex(index + 1) },
                                     onStartOrPauseTimer = { duration -> viewModel.startOrPauseStepTimer(context, step.stepNumber, duration) },
                                     onResetTimer = { viewModel.resetStepTimer(context, step.stepNumber) },
@@ -2012,6 +2023,15 @@ fun CookModeScreen(
             }
         )
     }
+
+    if (showShareExportDialog) {
+        ShareAndExportRecipeDialog(
+            recipeWithDetails = recipeDetails,
+            repository = viewModel.repository,
+            initialServings = uiState.currentServings,
+            onDismiss = { showShareExportDialog = false }
+        )
+    }
         }
     }
     }
@@ -2030,7 +2050,7 @@ fun StepTextWithBadges(
     useCustomFont: Boolean = false,
     isLargeReadable: Boolean = false
 ) {
-    val segments = remember(instructionText) { StepTokenParser.parseSegments(instructionText) }
+    val segments = remember(instructionText, ingredients) { StepTokenParser.parseSegments(instructionText, ingredients) }
 
     val textStyle = when {
         isLargeReadable && (useCustomFont || isNothingTheme) ->
@@ -2058,18 +2078,20 @@ fun StepTextWithBadges(
                     )
                 }
                 is StepSegment.IngredientTokenSegment -> {
-                    val tokenClean = segment.ingredientName.trim()
-
-                    val exactGroupMatch = ingredients.find {
-                        "${it.name} (${it.groupName})".trim().equals(tokenClean, ignoreCase = true)
-                    }
-
-                    val matchedIngs = if (exactGroupMatch != null) {
-                        listOf(exactGroupMatch)
+                    val matchedIngs = if (segment.resolvedIngredient != null) {
+                        listOf(segment.resolvedIngredient)
                     } else {
-                        ingredients.filter {
-                            it.name.trim().equals(tokenClean, ignoreCase = true) ||
+                        val tokenClean = segment.ingredientName.trim()
+                        val exactGroupMatch = ingredients.find {
                             "${it.name} (${it.groupName})".trim().equals(tokenClean, ignoreCase = true)
+                        }
+                        if (exactGroupMatch != null) {
+                            listOf(exactGroupMatch)
+                        } else {
+                            ingredients.filter {
+                                it.name.trim().equals(tokenClean, ignoreCase = true) ||
+                                "${it.name} (${it.groupName})".trim().equals(tokenClean, ignoreCase = true)
+                            }
                         }
                     }
 
@@ -2119,13 +2141,33 @@ fun StepTextWithBadges(
                     }
                 }
                 is StepSegment.TimerTokenSegment -> {
+                    val hUnit = AppLocaleManager.tr("ч", "h")
+                    val minUnit = AppLocaleManager.tr("мин", "min")
+                    val secUnit = AppLocaleManager.tr("сек", "sec")
+                    val hShort = AppLocaleManager.tr("ч", "h")
+                    val minShort = AppLocaleManager.tr("м", "m")
+                    val secShort = AppLocaleManager.tr("с", "s")
                     val chipLabel = if (segment.phases.size == 1) {
                         val p = segment.phases.first()
-                        val formattedTime = if (p.durationSeconds >= 60) "${p.durationSeconds / 60} ${AppLocaleManager.tr("мин", "min")}" else "${p.durationSeconds} ${AppLocaleManager.tr("сек", "sec")}"
+                        val h = p.durationSeconds / 3600
+                        val m = (p.durationSeconds % 3600) / 60
+                        val s = p.durationSeconds % 60
+                        val formattedTime = buildList {
+                            if (h > 0) add("$h $hUnit")
+                            if (m > 0) add("$m $minUnit")
+                            if (s > 0 || isEmpty()) add("$s $secUnit")
+                        }.joinToString(" ")
                         if (p.label.isEmpty()) "⏱ $formattedTime" else "⏱ ${p.label} ($formattedTime)"
                     } else {
                         val phasesStr = segment.phases.joinToString(" → ") { p ->
-                            val t = if (p.durationSeconds >= 60) "${p.durationSeconds / 60}${AppLocaleManager.tr("м", "m")}" else "${p.durationSeconds}${AppLocaleManager.tr("с", "s")}"
+                            val h = p.durationSeconds / 3600
+                            val m = (p.durationSeconds % 3600) / 60
+                            val s = p.durationSeconds % 60
+                            val t = buildList {
+                                if (h > 0) add("$h$hShort")
+                                if (m > 0) add("$m$minShort")
+                                if (s > 0 || isEmpty()) add("$s$secShort")
+                            }.joinToString(" ")
                             if (p.label.isEmpty()) t else "${p.label} ($t)"
                         }
                         "⏱ $phasesStr"
@@ -2326,17 +2368,20 @@ fun StepCardWithBadges(
     onAddTimeToTimer: (Int) -> Unit = {},
     onToggleIngredientCheck: (Long) -> Unit = {},
     onSelectMedia: (String) -> Unit = {},
-    useCustomFont: Boolean = false
+    useCustomFont: Boolean = false,
+    strictCommandTimersOnly: Boolean = false
 ) {
     val context = LocalContext.current
-    val segments = remember(instructionText) { StepTokenParser.parseSegments(instructionText) }
+    val segments = remember(instructionText, ingredients) { StepTokenParser.parseSegments(instructionText, ingredients) }
     
     val textStyle = if (useCustomFont) {
         MaterialTheme.typography.bodyLarge
     } else {
         MaterialTheme.typography.bodyLarge
     }
-    val parsedSeconds = remember(instructionText) { StepTimerParser.parseDurationInSeconds(instructionText) }
+    val parsedSeconds = remember(instructionText, strictCommandTimersOnly) {
+        StepTimerParser.parseDurationInSeconds(instructionText, strictCommandTimersOnly)
+    }
     val stepImages = remember(imageUrisJson) {
         try {
             kotlinx.serialization.json.Json.decodeFromString<List<String>>(imageUrisJson)
@@ -2390,18 +2435,20 @@ fun StepCardWithBadges(
                             )
                         }
                         is StepSegment.IngredientTokenSegment -> {
-                            val tokenClean = segment.ingredientName.trim()
-
-                            val exactGroupMatch = ingredients.find {
-                                "${it.name} (${it.groupName})".trim().equals(tokenClean, ignoreCase = true)
-                            }
-
-                            val matchedIngs = if (exactGroupMatch != null) {
-                                listOf(exactGroupMatch)
+                            val matchedIngs = if (segment.resolvedIngredient != null) {
+                                listOf(segment.resolvedIngredient)
                             } else {
-                                ingredients.filter {
-                                    it.name.trim().equals(tokenClean, ignoreCase = true) ||
+                                val tokenClean = segment.ingredientName.trim()
+                                val exactGroupMatch = ingredients.find {
                                     "${it.name} (${it.groupName})".trim().equals(tokenClean, ignoreCase = true)
+                                }
+                                if (exactGroupMatch != null) {
+                                    listOf(exactGroupMatch)
+                                } else {
+                                    ingredients.filter {
+                                        it.name.trim().equals(tokenClean, ignoreCase = true) ||
+                                        "${it.name} (${it.groupName})".trim().equals(tokenClean, ignoreCase = true)
+                                    }
                                 }
                             }
 
@@ -2421,7 +2468,7 @@ fun StepCardWithBadges(
                                         ingredientName = firstIng.name,
                                         customGramsPerUnit = firstIng.gramsPerUnit
                                     )
-                                    val displayName = if (firstIng.groupName.isNotBlank() && exactGroupMatch != null) {
+                                    val displayName = if (firstIng.groupName.isNotBlank() && segment.resolvedIngredient == null) {
                                         "${firstIng.name} (${firstIng.groupName})"
                                     } else {
                                         firstIng.name
@@ -3056,6 +3103,7 @@ private fun CookActiveStepScrollArea(
     contentPadding: PaddingValues,
     showTimerInsideCard: Boolean,
     centerVertically: Boolean,
+    strictCommandTimersOnly: Boolean = false,
     onToggleStepIngredient: (Long) -> Unit,
     onStartTimer: (Int) -> Unit,
     onResetTimer: () -> Unit,
@@ -3065,8 +3113,8 @@ private fun CookActiveStepScrollArea(
 ) {
     val currentStepNum = step.stepNumber
     val timerState = uiState.stepTimers[currentStepNum]
-    val parsedSeconds = remember(step.instructionText) {
-        StepTimerParser.parseDurationInSeconds(step.instructionText)
+    val parsedSeconds = remember(step.instructionText, strictCommandTimersOnly) {
+        StepTimerParser.parseDurationInSeconds(step.instructionText, strictCommandTimersOnly)
     }
     val stepCheckedIngs = remember(uiState.stepCheckedTokens, recipeDetails.ingredients, currentStepNum) {
         recipeDetails.ingredients

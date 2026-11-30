@@ -1134,7 +1134,7 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
 
         viewModelScope.launch {
             try {
-                val (canUse, reason) = com.aetnox.cooking.data.remote.AppStartupManager.canUseNetworkAi(context, isSearch = true)
+                val (canUse, reason) = com.aetnox.cooking.data.remote.AppStartupManager.ensureNetworkAiReady(context, isSearch = true)
                 if (!canUse) {
                     _aiSearchError.value = reason
                     _isAiSearching.value = false

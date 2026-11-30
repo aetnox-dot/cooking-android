@@ -29,10 +29,14 @@ class MainActivity : ComponentActivity() {
         val code = prefs.getString("app_language", "ru") ?: "ru"
         val locale = java.util.Locale.forLanguageTag(code)
         java.util.Locale.setDefault(locale)
-        val config = newBase.resources.configuration
-        config.setLocale(locale)
-        val localizedContext = newBase.createConfigurationContext(config)
-        super.attachBaseContext(localizedContext)
+        // Сохраняем newBase как baseContext (у него outerContext == this Activity и isUiContext == true,
+        // иначе PrintManager.print падает с IllegalStateException("Can print only from an activity")),
+        // а локаль накладываем через applyOverrideConfiguration до создания ресурсов.
+        super.attachBaseContext(newBase)
+        val overrideConfig = android.content.res.Configuration().apply {
+            setLocale(locale)
+        }
+        applyOverrideConfiguration(overrideConfig)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

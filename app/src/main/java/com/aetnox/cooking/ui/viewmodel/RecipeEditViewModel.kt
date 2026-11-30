@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 
 data class IngredientUiItem(
     val id: Long = 0,
+    val refId: Int = 1,
     val name: String = "",
     val amountStr: String = "",
     val unit: String = AppLocaleManager.tr("г", "g"),
@@ -45,6 +46,7 @@ data class RecipeEditUiState(
     val recipeId: Long = 0,
     val isQuickDraft: Boolean = false,
     val title: String = "",
+    val description: String = "",
     val prepTimeMinutesStr: String = "",
     val cookTimeMinutesStr: String = "",
     val servingsEnabled: Boolean = true,
@@ -103,9 +105,10 @@ class RecipeEditViewModel(
             val item = repository.getRecipeByIdSync(id)
             if (item != null) {
                 val r = item.recipe
-                val ingUi = item.ingredients.map { ing ->
+                val ingUi = item.ingredients.mapIndexed { idx, ing ->
                     IngredientUiItem(
                         id = ing.id,
+                        refId = if (ing.refId > 0) ing.refId else (idx + 1),
                         name = ing.name,
                         amountStr = if (ing.amount > 0) UnitConverter.formatAmount(ing.amount, ing.unit) else "",
                         unit = ing.unit,
@@ -137,6 +140,7 @@ class RecipeEditViewModel(
                     recipeId = r.id,
                     isQuickDraft = r.rawNotes.isNotBlank() && r.title.isBlank(),
                     title = r.title,
+                    description = r.description,
                     prepTimeMinutesStr = if (r.prepTimeMinutes > 0) r.prepTimeMinutes.toString() else "",
                     cookTimeMinutesStr = if (r.cookTimeMinutes > 0) r.cookTimeMinutes.toString() else "",
                     servingsEnabled = r.servingsEnabled,
@@ -176,6 +180,10 @@ class RecipeEditViewModel(
 
     fun updateTitle(title: String) {
         _uiState.value = _uiState.value.copy(title = title)
+    }
+
+    fun updateDescription(description: String) {
+        _uiState.value = _uiState.value.copy(description = description)
     }
 
     fun updatePrepTime(timeStr: String) {
@@ -276,46 +284,58 @@ class RecipeEditViewModel(
     ) {
         viewModelScope.launch {
             try {
-                val (canUse, reason) = com.aetnox.cooking.data.remote.AppStartupManager.canUseNetworkAi(context)
+                val hasPersonalKey = com.aetnox.cooking.domain.ai.GeminiSettingsManager.getSettings(context).apiKey.isNotBlank()
+                val (canUse, reason) = com.aetnox.cooking.data.remote.AppStartupManager.ensureNetworkAiReady(
+                    context = context,
+                    allowPersonalGeminiFallback = hasPersonalKey
+                )
                 if (!canUse) {
                     onError(reason)
                     return@launch
                 }
 
                 onConnected()
-                val repo = BackendRepository(context.applicationContext)
-                val backendResult = if (!imageUriStr.isNullOrBlank()) {
-                    val imageData = GeminiApiService.readImageBase64(context, imageUriStr)
-                    if (imageData != null) {
-                        repo.parseRecipeFromImage(imageData.first, imageData.second)
+                var backendErr: Throwable? = null
+                if (com.aetnox.cooking.data.remote.AppStartupManager.isBackendAiAvailable()) {
+                    val repo = BackendRepository(context.applicationContext)
+                    val backendResult = if (!imageUriStr.isNullOrBlank()) {
+                        val imageData = GeminiApiService.readImageBase64(context, imageUriStr)
+                        if (imageData != null) {
+                            repo.parseRecipeFromImage(imageData.first, imageData.second)
+                        } else {
+                            repo.parseRecipeFromText(prompt)
+                        }
                     } else {
                         repo.parseRecipeFromText(prompt)
                     }
-                } else {
-                    repo.parseRecipeFromText(prompt)
+
+                    if (backendResult.isSuccess) {
+                        val parsed = backendResult.getOrThrow().recipe.toParsedRecipe()
+                        populateFromParsedRecipe(parsed)
+                        onSuccess()
+                        return@launch
+                    }
+
+                    backendErr = backendResult.exceptionOrNull()
+                    if (backendErr is ApiException) {
+                        if (backendErr.errorCode == ApiErrorCodes.PHOTO_QUOTA_EXCEEDED) {
+                            onError(AppLocaleManager.tr("Месячный лимит фото-сканирования исчерпан. Лимит обновится 1-го числа или перейдите на старший тариф.", "Monthly photo scan limit reached. Limit resets on the 1st or upgrade your plan."))
+                            return@launch
+                        }
+                        if (backendErr.errorCode == ApiErrorCodes.QUOTA_EXCEEDED ||
+                            backendErr.errorCode == ApiErrorCodes.PHOTO_RESTRICTED ||
+                            backendErr.errorCode == ApiErrorCodes.FREE_TIER_QUARANTINE ||
+                            backendErr.errorCode == ApiErrorCodes.ACCOUNT_BANNED
+                        ) {
+                            onError(backendErr.message ?: AppLocaleManager.tr("Ошибка лимитов бэкенда", "Backend quota error"))
+                            return@launch
+                        }
+                    }
                 }
 
-                if (backendResult.isSuccess) {
-                    val parsed = backendResult.getOrThrow().recipe.toParsedRecipe()
-                    populateFromParsedRecipe(parsed)
-                    onSuccess()
+                if (!hasPersonalKey && backendErr != null) {
+                    onError(com.aetnox.cooking.data.remote.NetworkDiagnostics.formatErrorMessage(context, backendErr))
                     return@launch
-                }
-
-                val backendErr = backendResult.exceptionOrNull()
-                if (backendErr is ApiException) {
-                    if (backendErr.errorCode == ApiErrorCodes.PHOTO_QUOTA_EXCEEDED) {
-                        onError(AppLocaleManager.tr("Месячный лимит фото-сканирования исчерпан. Лимит обновится 1-го числа или перейдите на старший тариф.", "Monthly photo scan limit reached. Limit resets on the 1st or upgrade your plan."))
-                        return@launch
-                    }
-                    if (backendErr.errorCode == ApiErrorCodes.QUOTA_EXCEEDED ||
-                        backendErr.errorCode == ApiErrorCodes.PHOTO_RESTRICTED ||
-                        backendErr.errorCode == ApiErrorCodes.FREE_TIER_QUARANTINE ||
-                        backendErr.errorCode == ApiErrorCodes.ACCOUNT_BANNED
-                    ) {
-                        onError(backendErr.message ?: AppLocaleManager.tr("Ошибка лимитов бэкенда", "Backend quota error"))
-                        return@launch
-                    }
                 }
 
                 // Fallback to direct Gemini API call
@@ -355,7 +375,10 @@ class RecipeEditViewModel(
     // Ingredient management
     fun addIngredient(groupName: String = "") {
         val current = _uiState.value.ingredients
-        _uiState.value = _uiState.value.copy(ingredients = current + IngredientUiItem(groupName = groupName))
+        val nextRefId = (current.maxOfOrNull { it.refId } ?: 0) + 1
+        _uiState.value = _uiState.value.copy(
+            ingredients = current + IngredientUiItem(refId = nextRefId, groupName = groupName)
+        )
     }
 
     fun updateGroupName(oldName: String, newName: String) {
@@ -366,11 +389,14 @@ class RecipeEditViewModel(
     }
 
     fun removeIngredientGroup(groupName: String) {
-        val current = _uiState.value.ingredients.filterNot { ing ->
+        val toRemove = _uiState.value.ingredients.filter { it.groupName.trim() == groupName.trim() }
+        val updatedSteps = stripRemovedIngredientsFromSteps(_uiState.value.steps, toRemove)
+        val remaining = _uiState.value.ingredients.filterNot { ing ->
             ing.groupName.trim() == groupName.trim()
         }
         _uiState.value = _uiState.value.copy(
-            ingredients = if (current.isEmpty()) listOf(IngredientUiItem()) else current
+            ingredients = if (remaining.isEmpty()) listOf(IngredientUiItem(refId = 1)) else remaining,
+            steps = updatedSteps
         )
     }
 
@@ -385,8 +411,24 @@ class RecipeEditViewModel(
     fun removeIngredient(index: Int) {
         val current = _uiState.value.ingredients.toMutableList()
         if (current.size > 1 && index in current.indices) {
-            current.removeAt(index)
-            _uiState.value = _uiState.value.copy(ingredients = current)
+            val removed = current.removeAt(index)
+            val updatedSteps = stripRemovedIngredientsFromSteps(_uiState.value.steps, listOf(removed))
+            _uiState.value = _uiState.value.copy(ingredients = current, steps = updatedSteps)
+        }
+    }
+
+    private fun stripRemovedIngredientsFromSteps(
+        steps: List<StepUiItem>,
+        removed: List<IngredientUiItem>
+    ): List<StepUiItem> {
+        if (removed.isEmpty()) return steps
+        return steps.map { step ->
+            var text = step.instructionText
+            removed.forEach { ing ->
+                val fallback = ing.name.ifBlank { "#${ing.refId}" }
+                text = StepTokenParser.replaceRefTokenWithName(text, ing.refId, fallback)
+            }
+            step.copy(instructionText = text)
         }
     }
 
@@ -464,17 +506,37 @@ class RecipeEditViewModel(
         }
     }
 
-    fun insertIngredientTokenIntoStep(stepIndex: Int, ingredientName: String) {
+    fun insertIngredientTokenIntoStep(stepIndex: Int, refId: Int) {
         val current = _uiState.value.steps.toMutableList()
         if (stepIndex in current.indices) {
             val step = current[stepIndex]
-            val (newText, newCursor) = StepTokenParser.insertToken(
+            val (newText, newCursor) = StepTokenParser.insertRefToken(
                 text = step.instructionText,
                 selectionStart = step.cursorIndex,
-                ingredientName = ingredientName
+                refId = refId
             )
             current[stepIndex] = step.copy(instructionText = newText, cursorIndex = newCursor)
             _uiState.value = _uiState.value.copy(steps = current)
+        }
+    }
+
+    fun replaceAtQueryWithRefToken(stepIndex: Int, refId: Int) {
+        val current = _uiState.value.steps.toMutableList()
+        if (stepIndex in current.indices) {
+            val step = current[stepIndex]
+            val text = step.instructionText
+            val cursor = step.cursorIndex.coerceIn(0, text.length)
+            val beforeCursor = text.substring(0, cursor)
+            val atIdx = beforeCursor.lastIndexOf('@')
+            if (atIdx >= 0) {
+                val tokenStr = "@[#$refId] "
+                val newText = text.substring(0, atIdx) + tokenStr + text.substring(cursor)
+                val newCursor = atIdx + tokenStr.length
+                current[stepIndex] = step.copy(instructionText = newText, cursorIndex = newCursor)
+                _uiState.value = _uiState.value.copy(steps = current)
+            } else {
+                insertIngredientTokenIntoStep(stepIndex, refId)
+            }
         }
     }
 
@@ -562,6 +624,7 @@ class RecipeEditViewModel(
             val recipe = RecipeEntity(
                 id = state.recipeId,
                 title = recipeTitle,
+                description = state.description.trim(),
                 prepTimeMinutes = prepMinutes,
                 cookTimeMinutes = cookMinutes,
                 servingsEnabled = state.servingsEnabled,
@@ -596,6 +659,7 @@ class RecipeEditViewModel(
                 IngredientEntity(
                     id = item.id,
                     recipeId = state.recipeId,
+                    refId = item.refId,
                     name = item.name.ifBlank { "${AppLocaleManager.tr("Ингредиент", "Ingredient")} ${idx + 1}" },
                     amount = ingAmount,
                     unit = item.unit.ifBlank { AppLocaleManager.tr("г", "g") },

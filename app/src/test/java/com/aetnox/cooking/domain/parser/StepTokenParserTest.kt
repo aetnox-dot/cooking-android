@@ -57,4 +57,33 @@ class StepTokenParserTest {
             )
         }
     }
+
+    @Test
+    fun testFormatForPlainTextCleanTokens() {
+        val raw = "Всыпьте @[Мука] в @{Миска} и выпекайте #[15 мин|До золотистости / 5 мин|Остудить]."
+        val ruFormatted = StepTokenParser.formatForPlainText(raw, isEnglish = false)
+        assertTrue(!ruFormatted.contains("@["))
+        assertTrue(!ruFormatted.contains("@{"))
+        assertTrue(!ruFormatted.contains("#["))
+        assertTrue(ruFormatted.contains("Мука"))
+        assertTrue(ruFormatted.contains("Миска"))
+        assertTrue(ruFormatted.contains("15 мин"))
+        assertTrue(ruFormatted.contains("5 мин"))
+
+        val singleTimer = "Варите #[90 сек|Соус] на слабом огне."
+        val enFormatted = StepTokenParser.formatForPlainText(singleTimer, isEnglish = true)
+        assertTrue(enFormatted.contains("1 min 30 sec"))
+        assertTrue(enFormatted.contains("Соус"))
+    }
+
+    @Test
+    fun testExtractCommandTimerSeconds() {
+        assertTrue(StepTokenParser.hasCommandTimer("Варите #[15min]"))
+        assertEquals(900, StepTokenParser.extractFirstCommandTimerSeconds("Варите #[15min]"))
+        assertEquals(5400, StepTokenParser.extractFirstCommandTimerSeconds("Запекайте #[1h30min|Духовка]"))
+        assertEquals(45, StepTokenParser.extractFirstCommandTimerSeconds("Взбейте #[45sec]"))
+        assertEquals(600, StepTokenParser.extractFirstCommandTimerSeconds("Шаги #[10 мин|Соус / 5 мин]"))
+        assertTrue(!StepTokenParser.hasCommandTimer("Варите 15 минут без токена"))
+        assertEquals(null, StepTokenParser.extractFirstCommandTimerSeconds("Варите 15 минут без токена"))
+    }
 }

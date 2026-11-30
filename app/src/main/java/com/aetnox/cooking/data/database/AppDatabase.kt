@@ -41,7 +41,7 @@ import com.aetnox.cooking.data.entity.SyncTombstoneEntity
         SyncTombstoneEntity::class,
         ServerNotificationEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -187,6 +187,33 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE recipes ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE ingredients ADD COLUMN refId INTEGER NOT NULL DEFAULT 0")
+
+                // Assign sequential refId (1..N) per recipe ordered by orderIndex, id
+                val updates = mutableListOf<Pair<Int, Long>>()
+                db.query("SELECT id, recipeId FROM ingredients ORDER BY recipeId ASC, orderIndex ASC, id ASC").use { cursor ->
+                    var currentRecipeId = -1L
+                    var counter = 0
+                    while (cursor.moveToNext()) {
+                        val ingId = cursor.getLong(0)
+                        val rcpId = cursor.getLong(1)
+                        if (rcpId != currentRecipeId) {
+                            currentRecipeId = rcpId
+                            counter = 0
+                        }
+                        counter++
+                        updates.add(counter to ingId)
+                    }
+                }
+                for ((refId, ingId) in updates) {
+                    db.execSQL("UPDATE ingredients SET refId = ? WHERE id = ?", arrayOf<Any>(refId, ingId))
+                }
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -194,7 +221,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "cooking_recipes.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                     .fallbackToDestructiveMigration()
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {

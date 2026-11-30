@@ -75,6 +75,16 @@ data class ServerAnnouncementDto(
 )
 
 @Serializable
+data class TranslationModelConfigDto(
+    @SerialName("id") val id: String = "hy-mt-1.8b-2bit",
+    @SerialName("version") val version: String = "1.5",
+    @SerialName("download_url") val downloadUrl: String = "",
+    @SerialName("size_bytes") val sizeBytes: Long = 0L,
+    @SerialName("sha256") val sha256: String = "",
+    @SerialName("enabled") val enabled: Boolean = true
+)
+
+@Serializable
 data class AppConfigResponse(
     @SerialName("min_version_code") val minVersionCode: Int,
     @SerialName("latest_version_code") val latestVersionCode: Int,
@@ -84,7 +94,8 @@ data class AppConfigResponse(
     @SerialName("features") val features: ConfigFeaturesDto? = null,
     @SerialName("ai_costs") val aiCosts: AiCostsDto? = null,
     @SerialName("maintenance") val maintenance: MaintenanceModulesDto? = null,
-    @SerialName("announcement") val announcement: ServerAnnouncementDto? = null
+    @SerialName("announcement") val announcement: ServerAnnouncementDto? = null,
+    @SerialName("translation_model") val translationModel: TranslationModelConfigDto? = null
 )
 
 // --- Авторизация ---
@@ -104,25 +115,6 @@ data class AuthResponse(
 data class AuthGoogleRequest(
     @SerialName("id_token") val idToken: String,
     @SerialName("evict_oldest") val evictOldest: Boolean? = null
-)
-
-@Serializable
-data class TransferCreateResponse(
-    @SerialName("success") val success: Boolean,
-    @SerialName("transfer_code") val transferCode: String,
-    @SerialName("expires_in_seconds") val expiresInSeconds: Int
-)
-
-@Serializable
-data class TransferClaimRequest(
-    @SerialName("code") val code: String
-)
-
-@Serializable
-data class TransferClaimResponse(
-    @SerialName("success") val success: Boolean,
-    @SerialName("plan_level") val planLevel: Int,
-    @SerialName("subscription_until") val subscriptionUntil: Long
 )
 
 // --- Статус и квоты ---
@@ -368,10 +360,20 @@ data class CloudBackupGetResponse(
 // --- Облачные рецепты ---
 
 @Serializable
+data class RecipeSearchIndexDto(
+    @SerialName("title_en") val titleEn: String = "",
+    @SerialName("tags_en") val tagsEn: List<String> = emptyList(),
+    @SerialName("ingredients_en") val ingredientsEn: List<String> = emptyList(),
+    @SerialName("description_en") val descriptionEn: String = ""
+)
+
+@Serializable
 data class RecipeUploadRequest(
     @SerialName("recipe_id") val recipeId: String,
     @SerialName("payload_json") val payloadJson: String,
-    @SerialName("is_public") val isPublic: Boolean
+    @SerialName("is_public") val isPublic: Boolean,
+    @SerialName("description") val description: String? = null,
+    @SerialName("search_index") val searchIndex: RecipeSearchIndexDto? = null
 )
 
 @Serializable
@@ -679,15 +681,6 @@ object ApiErrorCodes {
     const val KEY_REQUIRED = "KEY_REQUIRED"
     const val INVALID_KEY = "INVALID_KEY"
     const val KEY_ALREADY_ACTIVATED = "KEY_ALREADY_ACTIVATED"
-
-    // Перенос подписки между устройствами
-    const val TRANSFER_NO_SUBSCRIPTION = "TRANSFER_NO_SUBSCRIPTION"
-    const val INVALID_TRANSFER_CODE = "INVALID_TRANSFER_CODE"
-    const val TRANSFER_SOURCE_NOT_FOUND = "TRANSFER_SOURCE_NOT_FOUND"
-    const val TRANSFER_SAME_DEVICE = "TRANSFER_SAME_DEVICE"
-    const val TRANSFER_SOURCE_EXPIRED = "TRANSFER_SOURCE_EXPIRED"
-    const val TRANSFER_COOLDOWN = "TRANSFER_COOLDOWN"
-    const val TRANSFER_LIMIT_REACHED = "TRANSFER_LIMIT_REACHED"
 
     // Облачные рецепты
     const val RECIPE_TOO_LARGE = "RECIPE_TOO_LARGE"

@@ -15,10 +15,14 @@ object RecipeContentHasher {
         ingredients: List<IngredientEntity>,
         steps: List<StepEntity>,
         notes: String = "",
-        chefNotes: String = ""
+        chefNotes: String = "",
+        description: String = ""
     ): String {
         val sb = StringBuilder()
         sb.append("title:").append(title.trim().lowercase()).append("\n")
+        if (description.isNotBlank()) {
+            sb.append("description:").append(description.trim()).append("\n")
+        }
         sb.append("servings:").append(baseServings).append("|").append(yieldUnit.trim().lowercase()).append("\n")
 
         sb.append("ingredients:\n")

@@ -21,16 +21,6 @@ interface CookingApiService {
         @Body request: AuthGoogleRequest
     ): Response<AuthResponse>
 
-    @POST("auth/transfer/create")
-    suspend fun createTransferCode(
-        @Body body: Map<String, String> = emptyMap()
-    ): Response<TransferCreateResponse>
-
-    @POST("auth/transfer/claim")
-    suspend fun claimTransferCode(
-        @Body body: TransferClaimRequest
-    ): Response<TransferClaimResponse>
-
     @GET("user/status")
     suspend fun getUserStatus(): Response<UserStatusResponse>
 

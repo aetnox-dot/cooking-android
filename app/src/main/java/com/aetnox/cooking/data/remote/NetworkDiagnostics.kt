@@ -80,8 +80,8 @@ object NetworkDiagnostics {
                         )
                     throwable.errorCode == "FREE_TIER_QUARANTINE" ->
                         AppLocaleManager.tr(
-                            "🛡️ Аккаунт находится в карантине после переноса подписки. Активируйте ключ доступа для разблокировки.",
-                            "🛡️ Account is in quarantine following subscription transfer. Activate an access key to unlock."
+                            "🛡️ Аккаунт находится в карантине. Активируйте ключ доступа для разблокировки.",
+                            "🛡️ Account is in quarantine. Activate an access key to unlock."
                         )
                     throwable.httpCode in 500..599 ->
                         AppLocaleManager.tr(

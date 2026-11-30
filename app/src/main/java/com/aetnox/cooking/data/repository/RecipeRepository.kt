@@ -42,26 +42,154 @@ class RecipeRepository(
         return recipeDao.getRecipeWithDetailsByGlobalIdSync(recipeId)
     }
 
-    suspend fun runLegacyTimerMigration(context: android.content.Context) =
+    data class LegacyTimerMigratedStep(
+        val stepNumber: Int,
+        val addedToken: String,
+        val stepPreview: String
+    )
+
+    data class LegacyTimerMigrationEntry(
+        val recipeId: Long,
+        val recipeTitle: String,
+        val steps: List<LegacyTimerMigratedStep>
+    )
+
+    data class LegacyTimerMigrationReport(
+        val scannedRecipesCount: Int,
+        val scannedStepsCount: Int,
+        val updatedRecipesCount: Int,
+        val updatedStepsCount: Int,
+        val entries: List<LegacyTimerMigrationEntry>
+    )
+
+    suspend fun migrateAllLegacyTimersWithReport(context: android.content.Context): LegacyTimerMigrationReport =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val allRecipes = recipeDao.getAllRecipesWithDetailsSync()
+            var scannedSteps = 0
+            var updatedSteps = 0
+            val entries = mutableListOf<LegacyTimerMigrationEntry>()
+            val now = System.currentTimeMillis()
+
+            for (details in allRecipes) {
+                val recipe = details.recipe
+                val sortedSteps = details.steps.sortedBy { it.stepNumber }
+                scannedSteps += sortedSteps.size
+
+                val migratedSteps = mutableListOf<LegacyTimerMigratedStep>()
+                val newStepsForHash = mutableListOf<StepEntity>()
+
+                for (step in sortedSteps) {
+                    val detected = com.aetnox.cooking.domain.timer.TimerParser.detectLegacyTimer(step.instructionText)
+                    if (detected != null) {
+                        val trimmed = step.instructionText.trimEnd()
+                        val updatedText = if (trimmed.isEmpty()) detected.token else "$trimmed ${detected.token}"
+                        val updatedStep = step.copy(instructionText = updatedText)
+                        recipeDao.updateStep(updatedStep)
+                        newStepsForHash.add(updatedStep)
+                        updatedSteps++
+                        migratedSteps.add(
+                            LegacyTimerMigratedStep(
+                                stepNumber = step.stepNumber,
+                                addedToken = detected.token,
+                                stepPreview = updatedText.take(120)
+                            )
+                        )
+                    } else {
+                        newStepsForHash.add(step)
+                    }
+                }
+
+                if (migratedSteps.isNotEmpty()) {
+                    val computedHash = com.aetnox.cooking.data.entity.RecipeContentHasher.computeHash(
+                        title = recipe.title,
+                        baseServings = recipe.baseServings,
+                        yieldUnit = recipe.yieldUnit,
+                        ingredients = details.ingredients,
+                        steps = newStepsForHash,
+                        notes = recipe.notes,
+                        chefNotes = "${recipe.chefHeatingType} ${recipe.chefTemperature} ${recipe.chefTiming} ${recipe.chefReadinessSign} ${recipe.postCookNote}"
+                    )
+                    recipeDao.updateRecipeTimestampAndHash(recipe.id, now, computedHash)
+                    entries.add(
+                        LegacyTimerMigrationEntry(
+                            recipeId = recipe.id,
+                            recipeTitle = recipe.title,
+                            steps = migratedSteps
+                        )
+                    )
+                }
+            }
+
+            val prefs = context.applicationContext.getSharedPreferences("legacy_migration_prefs", android.content.Context.MODE_PRIVATE)
+            prefs.edit().putBoolean("legacy_timers_migrated", true).apply()
+            AppLogger.d("MIGRATION", "Batch legacy timer scan finished: scannedRecipes=${allRecipes.size}, updatedRecipes=${entries.size}, updatedSteps=$updatedSteps")
+
+            LegacyTimerMigrationReport(
+                scannedRecipesCount = allRecipes.size,
+                scannedStepsCount = scannedSteps,
+                updatedRecipesCount = entries.size,
+                updatedStepsCount = updatedSteps,
+                entries = entries
+            )
+        }
+
+        suspend fun runLegacyTimerMigration(context: android.content.Context) =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val prefs = context.applicationContext.getSharedPreferences("legacy_migration_prefs", android.content.Context.MODE_PRIVATE)
             if (prefs.getBoolean("legacy_timers_migrated", false)) return@withContext
 
             try {
-                val allSteps = recipeDao.getAllSteps()
-                allSteps.forEach { step ->
-                    if (!step.instructionText.contains("#[")) {
-                        val migratedText = com.aetnox.cooking.domain.timer.TimerParser.migrateOldTextTimer(step.instructionText)
-                        if (migratedText != step.instructionText) {
-                            recipeDao.updateStep(step.copy(instructionText = migratedText))
-                        }
-                    }
-                }
-                prefs.edit().putBoolean("legacy_timers_migrated", true).apply()
+                migrateAllLegacyTimersWithReport(context)
                 AppLogger.d("MIGRATION", "Legacy text timers migrated to #[...] format successfully.")
             } catch (e: Exception) {
                 AppLogger.e("MIGRATION", "Failed to migrate legacy timers: ${e.message}")
             }
+        }
+
+    /**
+     * Одноразовая миграция ссылок ингредиентов: присваивает refId (1..N) тем, у кого refId <= 0,
+     * и переводит токены @[Название] / @{Название} в шагах к виду @[#refId].
+     */
+    suspend fun migrateLegacyIngredientReferences(): Int =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val allRecipes = recipeDao.getAllRecipesWithDetailsSync()
+            var updatedCount = 0
+            for (item in allRecipes) {
+                var ingChanged = false
+                var nextRef = (item.ingredients.maxOfOrNull { it.refId } ?: 0).coerceAtLeast(0)
+                val updatedIngredients = item.ingredients.sortedBy { it.orderIndex }.map { ing ->
+                    if (ing.refId > 0) {
+                        ing
+                    } else {
+                        ingChanged = true
+                        ing.copy(refId = ++nextRef)
+                    }
+                }
+                var stepsChanged = false
+                val updatedSteps = item.steps.sortedBy { it.stepNumber }.map { step ->
+                    val migratedText = com.aetnox.cooking.domain.parser.StepTokenParser.migrateStepTokensToRefIds(
+                        step.instructionText,
+                        updatedIngredients
+                    )
+                    if (migratedText != step.instructionText) {
+                        stepsChanged = true
+                        step.copy(instructionText = migratedText)
+                    } else {
+                        step
+                    }
+                }
+                if (ingChanged || stepsChanged) {
+                    recipeDao.saveFullRecipe(
+                        recipe = item.recipe,
+                        ingredients = updatedIngredients,
+                        steps = updatedSteps,
+                        tags = item.tags.map { it.name },
+                        preserveUpdatedAt = true
+                    )
+                    updatedCount++
+                }
+            }
+            updatedCount
         }
 
     suspend fun getRecipeByAnyId(recipeId: String): RecipeWithDetails? {
@@ -363,6 +491,26 @@ class RecipeRepository(
             steps = imported.steps,
             tags = imported.tags.map { it.name }
         )
+    }
+
+    /**
+     * Импортирует один рецепт (.json) или пакет рецептов (FullDatabaseExport) с добавлением
+     * в существующую базу без удаления текущих рецептов.
+     */
+    suspend fun importRecipesJsonMerge(jsonStr: String): List<Long> {
+        val bundle = runCatching { RecipeExporter.importDatabaseFromJson(jsonStr) }.getOrNull()
+        if (bundle != null && bundle.recipes.isNotEmpty()) {
+            return bundle.recipes.map { exp ->
+                val details = RecipeExporter.exportableToRecipeWithDetails(exp)
+                recipeDao.saveFullRecipe(
+                    recipe = details.recipe,
+                    ingredients = details.ingredients,
+                    steps = details.steps,
+                    tags = details.tags.map { it.name }
+                )
+            }
+        }
+        return listOf(importSingleRecipeJson(jsonStr))
     }
 
     suspend fun uploadCloudBackup(context: android.content.Context): Result<com.aetnox.cooking.data.remote.model.CloudBackupUploadResponse> {

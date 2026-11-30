@@ -33,7 +33,8 @@ data class ExperimentalNetworkSettings(
     val cookAssistantEnabled: Boolean = true,
     val assistantThinkingMode: AssistantThinkingMode = AssistantThinkingMode.OFF,
     val aiDisabled: Boolean = false,
-    val densityHintsEnabled: Boolean = false
+    val densityHintsEnabled: Boolean = false,
+    val strictCommandTimersEnabled: Boolean = false
 )
 
 object ExperimentalSettingsManager {
@@ -44,6 +45,7 @@ object ExperimentalSettingsManager {
     private const val KEY_ASSISTANT_THINKING = "experimental_assistant_thinking"
     private const val KEY_AI_DISABLED = "experimental_ai_disabled"
     private const val KEY_DENSITY_HINTS = "experimental_density_hints"
+    private const val KEY_STRICT_COMMAND_TIMERS = "experimental_strict_command_timers"
 
     // Важно: URL с IP-литералом вместо домена — иначе для разрешения
     // адреса DoH-сервера нужен сам DNS, который мы как раз чиним (bootstrap-петля).
@@ -70,8 +72,15 @@ object ExperimentalSettingsManager {
                 ?.let { runCatching { AssistantThinkingMode.valueOf(it) }.getOrNull() }
                 ?: AssistantThinkingMode.OFF,
             aiDisabled = prefs.getBoolean(KEY_AI_DISABLED, false),
-            densityHintsEnabled = prefs.getBoolean(KEY_DENSITY_HINTS, false)
+            densityHintsEnabled = prefs.getBoolean(KEY_DENSITY_HINTS, false),
+            strictCommandTimersEnabled = prefs.getBoolean(KEY_STRICT_COMMAND_TIMERS, false)
         )
+    }
+
+    fun saveStrictCommandTimersEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit()
+            .putBoolean(KEY_STRICT_COMMAND_TIMERS, enabled)
+            .apply()
     }
 
     fun saveDensityHintsEnabled(context: Context, enabled: Boolean) {

@@ -66,4 +66,65 @@ class RecipeExporterTest {
         assertTrue(text.contains("Мука"))
         assertTrue(text.contains("250"))
     }
+
+    @Test
+    fun testFormattedTextStylesScalingAndBatchJson() {
+        val recipe = RecipeEntity(
+            id = 2,
+            title = "Сырники",
+            prepTimeMinutes = 10,
+            cookTimeMinutes = 15,
+            baseServings = 2.0,
+            yieldUnit = "порции",
+            calories = 320.0,
+            protein = 18.0,
+            fat = 14.0,
+            carbs = 28.0,
+            chefHeatingType = "Средний огонь",
+            notes = "Подавать со сметаной"
+        )
+        val ingredients = listOf(
+            IngredientEntity(id = 1, recipeId = 2, name = "Творог", amount = 200.0, unit = "г", groupName = "Основа"),
+            IngredientEntity(id = 2, recipeId = 2, name = "Сахар", amount = 1.0, unit = "ст.л", groupName = "Основа", note = "по вкусу")
+        )
+        val steps = listOf(
+            StepEntity(id = 1, recipeId = 2, stepNumber = 1, instructionText = "Смешайте @[Творог] и обжарьте #[4 мин:С каждой стороны].")
+        )
+        val tags = listOf(TagEntity(id = 1, name = "Завтрак"))
+        val details = RecipeWithDetails(recipe, ingredients, steps, tags)
+
+        val md = RecipeExporter.formatHumanReadableText(
+            recipeWithDetails = details,
+            currentServings = 4.0,
+            options = RecipeTextFormatOptions(
+                style = RecipeTextStyle.MARKDOWN,
+                useCheckboxes = true,
+                includeNutrition = true,
+                includeChefSheet = true,
+                includeNotes = true,
+                includeTags = true
+            )
+        )
+        assertTrue(md.contains("# Сырники"))
+        assertTrue(md.contains("400")) // scaled 2 -> 4 servings
+        assertTrue(md.contains("- [ ] "))
+        assertTrue(md.contains("320"))
+        assertTrue(md.contains("Средний огонь"))
+        assertTrue(!md.contains("#["))
+        assertTrue(!md.contains("@["))
+
+        val batchText = RecipeExporter.formatMultipleRecipesText(
+            items = listOf(details to 2.0, details to 4.0),
+            options = RecipeTextFormatOptions(style = RecipeTextStyle.COMPACT)
+        )
+        assertTrue(batchText.contains("Сырники"))
+        assertTrue(batchText.contains("200"))
+        assertTrue(batchText.contains("400"))
+        assertTrue(batchText.contains("════════════════════"))
+
+        val batchJson = RecipeExporter.exportMultipleRecipesToJson(listOf(details, details), prettyPrint = true)
+        val imported = RecipeExporter.importDatabaseFromJson(batchJson)
+        assertEquals(2, imported.recipes.size)
+        assertEquals("Сырники", imported.recipes[0].title)
+    }
 }

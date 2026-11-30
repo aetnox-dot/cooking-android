@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -110,6 +111,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -117,7 +119,10 @@ import com.aetnox.cooking.ui.theme.CookinCenteredScreenBox
 import com.aetnox.cooking.ui.theme.LocalCookinWindowLayout
 import com.aetnox.cooking.ui.theme.NdTokens
 import com.aetnox.cooking.ui.theme.isNothingTheme
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -236,6 +241,72 @@ fun RecipeEditScreen(
                     )
                 )
                 com.aetnox.cooking.ui.component.AdaptiveDivider()
+            }
+        },
+        bottomBar = {
+            if (!uiState.isQuickDraft && uiState.isLoaded) {
+                val validIngsForBar = remember(uiState.ingredients) {
+                    uiState.ingredients.filter { it.name.isNotBlank() }
+                }
+                var showIngPickerMenu by remember { mutableStateOf(false) }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .imePadding()
+                        .navigationBarsPadding()
+                ) {
+                    Column {
+                        com.aetnox.cooking.ui.component.AdaptiveDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box {
+                                OutlinedButton(
+                                    onClick = { showIngPickerMenu = true },
+                                    enabled = validIngsForBar.isNotEmpty()
+                                ) {
+                                    Text(AppLocaleManager.tr("@ Ингредиент", "@ Ingredient"))
+                                }
+                                DropdownMenu(
+                                    expanded = showIngPickerMenu,
+                                    onDismissRequest = { showIngPickerMenu = false }
+                                ) {
+                                    validIngsForBar.forEach { ing ->
+                                        val label = if (ing.groupName.isNotBlank()) "${ing.name} (${ing.groupName})" else ing.name
+                                        DropdownMenuItem(
+                                            text = { Text("@$label") },
+                                            onClick = {
+                                                showIngPickerMenu = false
+                                                viewModel.insertIngredientTokenIntoStep(
+                                                    stepIndex = focusedStepIndex,
+                                                    refId = ing.refId
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    editingTimerStepIndex = focusedStepIndex
+                                    val stepText = uiState.steps.getOrNull(focusedStepIndex)?.instructionText.orEmpty()
+                                    editingTimer = com.aetnox.cooking.domain.timer.TimerParser.parseTimers(stepText).firstOrNull()
+                                    showTimerEditorDialog = true
+                                }
+                            ) {
+                                Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(AppLocaleManager.tr("Таймер", "Timer"))
+                            }
+                        }
+                    }
+                }
             }
         }
     ) { innerPadding ->
@@ -432,13 +503,22 @@ fun RecipeEditScreen(
                             }
                         }
                     }
-                    // Title & Time
+                    // Title & Description & Time
                     com.aetnox.cooking.ui.component.AdaptiveTextField(
                         value = uiState.title,
                         onValueChange = { viewModel.updateTitle(it) },
                         label = { Text(AppLocaleManager.tr("Название блюда *", "Recipe title *")) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
+                    )
+
+                    com.aetnox.cooking.ui.component.AdaptiveTextField(
+                        value = uiState.description,
+                        onValueChange = { viewModel.updateDescription(it) },
+                        label = { Text(AppLocaleManager.tr("Краткое описание", "Short description")) },
+                        placeholder = { Text(AppLocaleManager.tr("Пара слов о блюде (опционально)", "A few words about the dish (optional)")) },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 3
                     )
 
                     Row(
@@ -817,13 +897,13 @@ fun RecipeEditScreen(
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        items(validIngredients, key = { it.name + "_" + it.groupName }) { ing ->
+                                        items(validIngredients, key = { it.refId }) { ing ->
                                             val displayName = if (ing.groupName.isNotBlank()) "${ing.name} (${ing.groupName})" else ing.name
                                             AssistChip(
                                                 onClick = {
                                                     viewModel.insertIngredientTokenIntoStep(
                                                         stepIndex = focusedStepIndex,
-                                                        ingredientName = displayName
+                                                        refId = ing.refId
                                                     )
                                                 },
                                                 label = { Text("+$displayName") }
@@ -949,6 +1029,25 @@ fun RecipeEditScreen(
                                         )
                                     }
 
+                                    val visualTransformation = remember(uiState.ingredients) {
+                                        IngredientRefVisualTransformation(uiState.ingredients)
+                                    }
+                                    val cursorPos = stepTextFieldValue.selection.start.coerceIn(0, stepTextFieldValue.text.length)
+                                    val textBeforeCursor = stepTextFieldValue.text.substring(0, cursorPos)
+                                    val atMatch = remember(textBeforeCursor) {
+                                        Regex("""@([^\s@\[\]]*)$""").find(textBeforeCursor)
+                                    }
+                                    val autocompleteCandidates = remember(atMatch, uiState.ingredients) {
+                                        if (atMatch == null) {
+                                            emptyList()
+                                        } else {
+                                            val query = atMatch.groupValues[1].trim()
+                                            uiState.ingredients
+                                                .filter { it.name.isNotBlank() }
+                                                .filter { query.isEmpty() || it.name.contains(query, ignoreCase = true) }
+                                        }
+                                    }
+
                                     com.aetnox.cooking.ui.component.AdaptiveTextField(
                                         value = stepTextFieldValue,
                                         onValueChange = { newValue: TextFieldValue ->
@@ -958,8 +1057,33 @@ fun RecipeEditScreen(
                                         },
                                         placeholder = { Text(AppLocaleManager.tr("Опишите действия...", "Describe instructions...")) },
                                         modifier = Modifier.fillMaxWidth(),
-                                        maxLines = 5
+                                        maxLines = 5,
+                                        visualTransformation = visualTransformation
                                     )
+
+                                    if (autocompleteCandidates.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            LazyRow(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                items(autocompleteCandidates, key = { it.refId }) { ing ->
+                                                    val label = if (ing.groupName.isNotBlank()) "${ing.name} (${ing.groupName})" else ing.name
+                                                    AssistChip(
+                                                        onClick = {
+                                                            viewModel.replaceAtQueryWithRefToken(index, ing.refId)
+                                                        },
+                                                        label = { Text("@$label") }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
 
                                     // STEP ATTACHED ILLUSTRATION THUMBNAILS
                                     if (stepItem.imageUris.isNotEmpty()) {
@@ -1901,5 +2025,84 @@ fun AiFillHighlightCard(
             )
     ) {
         content()
+    }
+}
+
+class IngredientRefVisualTransformation(
+    private val ingredients: List<IngredientUiItem>
+) : VisualTransformation {
+
+    private val refRegex = Regex("""@\[#(\d+)(?:\|([^\]\r\n]*))?\]""")
+
+    override fun filter(text: AnnotatedString): TransformedText {
+        val rawText = text.text
+        val matches = refRegex.findAll(rawText).toList()
+        if (matches.isEmpty()) {
+            return TransformedText(text, OffsetMapping.Identity)
+        }
+
+        val builder = AnnotatedString.Builder()
+        val rawToTransformed = IntArray(rawText.length + 1)
+        val transformedToRawList = mutableListOf<Int>()
+
+        var rawPos = 0
+        for (match in matches) {
+            val start = match.range.first
+            val end = match.range.last + 1
+
+            while (rawPos < start) {
+                rawToTransformed[rawPos] = builder.length
+                transformedToRawList.add(rawPos)
+                builder.append(rawText[rawPos])
+                rawPos++
+            }
+
+            val refId = match.groupValues[1].toIntOrNull()
+            val modifier = match.groupValues.getOrNull(2)?.takeIf { it.isNotBlank() }
+            val ing = ingredients.find { it.refId == refId }
+            val displayString = when {
+                ing != null && ing.name.isNotBlank() && modifier != null -> "@${ing.name} ($modifier)"
+                ing != null && ing.name.isNotBlank() -> "@${ing.name}"
+                else -> "@[#$refId]"
+            }
+
+            val transformedStart = builder.length
+            builder.append(displayString)
+            val transformedEnd = builder.length
+            builder.addStyle(
+                SpanStyle(color = Color(0xFF2563EB), fontWeight = FontWeight.Bold),
+                transformedStart,
+                transformedEnd
+            )
+
+            for (r in start until end) {
+                rawToTransformed[r] = transformedStart
+            }
+            for (t in transformedStart until transformedEnd) {
+                transformedToRawList.add(start)
+            }
+            rawPos = end
+        }
+
+        while (rawPos < rawText.length) {
+            rawToTransformed[rawPos] = builder.length
+            transformedToRawList.add(rawPos)
+            builder.append(rawText[rawPos])
+            rawPos++
+        }
+        rawToTransformed[rawText.length] = builder.length
+        transformedToRawList.add(rawText.length)
+
+        val transformedText = builder.toAnnotatedString()
+        val offsetMapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int {
+                return rawToTransformed[offset.coerceIn(0, rawText.length)]
+            }
+
+            override fun transformedToOriginal(offset: Int): Int {
+                return transformedToRawList[offset.coerceIn(0, transformedToRawList.lastIndex)]
+            }
+        }
+        return TransformedText(transformedText, offsetMapping)
     }
 }

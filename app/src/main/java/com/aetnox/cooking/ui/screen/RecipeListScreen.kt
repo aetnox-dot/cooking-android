@@ -4,11 +4,14 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 
 import com.aetnox.cooking.ui.viewmodel.BackupViewModel
+import com.aetnox.cooking.ui.component.BatchActionMode
 import com.aetnox.cooking.ui.component.CloudSectionDialog
 import com.aetnox.cooking.ui.component.CulinaryConverterSheet
+import com.aetnox.cooking.ui.component.MultiRecipeBatchDialog
 import com.aetnox.cooking.ui.component.NotificationBellButton
 import com.aetnox.cooking.ui.component.NotificationHistorySheet
 import com.aetnox.cooking.ui.component.ServerStatusBanner
+import com.aetnox.cooking.ui.component.ShareAndExportRecipeDialog
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Calculate
@@ -95,6 +98,7 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
@@ -329,6 +333,9 @@ fun RecipeListScreen(
     var recipeToDelete by remember { mutableStateOf<RecipeItemUiModel?>(null) }
     var showShareDialogFor by remember { mutableStateOf<RecipeWithDetails?>(null) }
     var recipeForCollection by remember { mutableStateOf<RecipeWithDetails?>(null) }
+    var batchDialogMode by rememberSaveable { mutableStateOf<BatchActionMode?>(null) }
+    var showTopMoreMenu by remember { mutableStateOf(false) }
+    val allBookRecipes by repository.allRecipes.collectAsState(initial = uiState.recipes)
 
     val backupViewModel: BackupViewModel = viewModel(
         factory = BackupViewModel.Factory(repository)
@@ -400,10 +407,22 @@ fun RecipeListScreen(
     }
 
     if (showShareDialogFor != null) {
-        ShareRecipeDialog(
-            viewModel = viewModel,
+        ShareAndExportRecipeDialog(
             recipeWithDetails = showShareDialogFor!!,
+            repository = repository,
+            initialServings = CartManager.recipeServings[showShareDialogFor!!.recipe.id] ?: showShareDialogFor!!.recipe.baseServings,
+            onCloudUpdated = { viewModel.loadMyCloudRecipes(context) },
             onDismiss = { showShareDialogFor = null }
+        )
+    }
+
+    if (batchDialogMode != null) {
+        MultiRecipeBatchDialog(
+            recipes = allBookRecipes,
+            repository = repository,
+            initialMode = batchDialogMode!!,
+            onCloudUpdated = { viewModel.loadMyCloudRecipes(context) },
+            onDismiss = { batchDialogMode = null }
         )
     }
 
@@ -612,6 +631,52 @@ fun RecipeListScreen(
                                     size = 38.dp,
                                     cornerRadius = 19.dp
                                 )
+                                Box {
+                                    com.aetnox.cooking.ui.component.NDSquareIcon(
+                                        icon = Icons.Default.MoreVert,
+                                        contentDescription = AppLocaleManager.tr("Действия с рецептами", "Recipe actions"),
+                                        onClick = { showTopMoreMenu = true },
+                                        size = 38.dp,
+                                        cornerRadius = 19.dp
+                                    )
+                                    DropdownMenu(
+                                        expanded = showTopMoreMenu,
+                                        onDismissRequest = { showTopMoreMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(AppLocaleManager.tr("Печать рецептов (A4)", "Print recipes (A4)")) },
+                                            leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
+                                            onClick = {
+                                                showTopMoreMenu = false
+                                                batchDialogMode = BatchActionMode.PRINT
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(AppLocaleManager.tr("Собрать текст рецептов", "Format recipes text")) },
+                                            leadingIcon = { Icon(Icons.Default.Chat, contentDescription = null) },
+                                            onClick = {
+                                                showTopMoreMenu = false
+                                                batchDialogMode = BatchActionMode.TEXT
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(AppLocaleManager.tr("Экспорт в JSON", "Export JSON")) },
+                                            leadingIcon = { Icon(Icons.Default.DataObject, contentDescription = null) },
+                                            onClick = {
+                                                showTopMoreMenu = false
+                                                batchDialogMode = BatchActionMode.JSON
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(AppLocaleManager.tr("Выгрузить в облако", "Upload to Cloud")) },
+                                            leadingIcon = { Icon(Icons.Default.CloudUpload, contentDescription = null) },
+                                            onClick = {
+                                                showTopMoreMenu = false
+                                                batchDialogMode = BatchActionMode.CLOUD
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -2999,7 +3064,12 @@ fun RecipeCardItem(
                                 leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
                                 onClick = {
                                     showMenu = false
-                                    RecipePrintHelper.printRecipe(context, itemUiModel.recipeWithDetails, recipe.baseServings, isEcoMode = true)
+                                    RecipePrintHelper.printRecipe(
+                                        context,
+                                        itemUiModel.recipeWithDetails,
+                                        CartManager.recipeServings[recipe.id] ?: recipe.baseServings,
+                                        isEcoMode = true
+                                    )
                                 }
                             )
                             DropdownMenuItem(
@@ -3220,7 +3290,12 @@ fun RecipeGridCardItem(
                                 leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
                                 onClick = {
                                     showMenu = false
-                                    RecipePrintHelper.printRecipe(context, recipeWithDetails, recipe.baseServings, isEcoMode = true)
+                                    RecipePrintHelper.printRecipe(
+                                        context,
+                                        recipeWithDetails,
+                                        CartManager.recipeServings[recipe.id] ?: recipe.baseServings,
+                                        isEcoMode = true
+                                    )
                                 }
                             )
                             DropdownMenuItem(
@@ -3405,373 +3480,6 @@ fun RecipeGridCardItem(
             }
         }
     }
-}
-
-@Composable
-fun ShareRecipeDialog(
-    recipeWithDetails: RecipeWithDetails,
-    viewModel: RecipeListViewModel,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
-    var isUploading by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(AppLocaleManager.tr("Поделиться рецептом", "Share recipe"), fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "«${recipeWithDetails.recipe.title}»",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = AppLocaleManager.tr("Выберите удобный способ отправки:", "Choose transfer method:"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                com.aetnox.cooking.ui.component.AdaptiveCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val text = RecipeExporter.formatHumanReadableText(recipeWithDetails)
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, recipeWithDetails.recipe.title)
-                                putExtra(Intent.EXTRA_TEXT, text)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, AppLocaleManager.tr("Отправить рецепт текстом", "Share recipe text")))
-                            onDismiss()
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Chat, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(AppLocaleManager.tr("Текстом (для сообщений и заметок)", "As Text (for messages & notes)"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                            Text(AppLocaleManager.tr("Красивый читаемый текст с ингредиентами и шагами", "Formatted readable text with ingredients & steps"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-
-                com.aetnox.cooking.ui.component.AdaptiveCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val fileUri = RecipeExporter.createRecipeShareFileUri(context, recipeWithDetails)
-                            if (fileUri != null) {
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_STREAM, fileUri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, AppLocaleManager.tr("Отправить файл рецепта", "Share recipe file")))
-                            } else {
-                                Toast.makeText(context, AppLocaleManager.tr("Не удалось создать файл рецепта", "Failed to create recipe file"), Toast.LENGTH_SHORT).show()
-                            }
-                            onDismiss()
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.FolderZip, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(AppLocaleManager.tr("Файлом рецепта .json (100% точность)", "As .json File (100% precision)"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                            Text(AppLocaleManager.tr("Передать файл другому пользователю приложения Cooking с сохранением всех деталей", "Send file to another Cooking app user with all details preserved"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-
-                // Cloud Operations (Part 5)
-                val currentCloudId = recipeWithDetails.recipe.cloudId
-                val currentAccessCode = recipeWithDetails.recipe.cloudAccessCode
-                var isPrivateUpload by remember { mutableStateOf(false) }
-                var showDeleteCloudConfirm by remember { mutableStateOf(false) }
-                var isCurrentlyPublic by remember { mutableStateOf(true) }
-                var isCheckingStatus by remember { mutableStateOf(false) }
-
-                LaunchedEffect(currentCloudId) {
-                    if (!currentCloudId.isNullOrBlank()) {
-                        isCheckingStatus = true
-                        val myRecipes = viewModel.repository.listMyRecipes().getOrNull()?.recipes
-                        val match = myRecipes?.find { it.recipeId == currentCloudId }
-                        if (match != null) {
-                            isCurrentlyPublic = match.isPublic
-                        }
-                        isCheckingStatus = false
-                    }
-                }
-
-                if (currentCloudId.isNullOrBlank()) {
-                    // Recipe is not in cloud yet
-                    com.aetnox.cooking.ui.component.AdaptiveCard(
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .expressivePress(pressedScale = 0.97f, enabled = !isUploading)
-                                    .clickable(enabled = !isUploading) {
-                                        isUploading = true
-                                        viewModel.uploadRecipeToCloud(
-                                            context = context,
-                                            recipeId = recipeWithDetails.recipe.id,
-                                            isPublic = !isPrivateUpload,
-                                            onSuccess = { cloudId, accessCode ->
-                                                isUploading = false
-                                                val copyText = accessCode ?: cloudId
-                                                clipboardManager.setText(AnnotatedString(copyText))
-                                                val msg = if (accessCode != null) {
-                                                    AppLocaleManager.tr("Приватный рецепт загружен! Код доступа скопирован: $accessCode", "Private recipe uploaded! Access code copied: $accessCode")
-                                                } else {
-                                                    AppLocaleManager.tr("Публичный рецепт загружен! ID скопирован: $cloudId", "Public recipe uploaded! ID copied: $cloudId")
-                                                }
-                                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                                onDismiss()
-                                            },
-                                            onError = { err ->
-                                                isUploading = false
-                                                Toast.makeText(context, "${AppLocaleManager.tr("Ошибка загрузки:", "Upload error:")} $err", Toast.LENGTH_LONG).show()
-                                            }
-                                        )
-                                    },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (isUploading) {
-                                    com.aetnox.cooking.ui.theme.CookinLoadingIndicator(modifier = Modifier.size(24.dp))
-                                } else {
-                                    Icon(Icons.Default.Upload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (isPrivateUpload) AppLocaleManager.tr("Выложить по коду (Скрытый)", "Upload via code (Unlisted)") else AppLocaleManager.tr("Выложить в облако (Публичный)", "Upload to Cloud (Public)"),
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                    Text(
-                                        text = if (isPrivateUpload) AppLocaleManager.tr("Доступ будет только у обладателей 10-значного кода", "Accessible only with 10-digit access code") else AppLocaleManager.tr("Рецепт появится в общем каталоге сообщества", "Recipe will appear in public community catalog"),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = AppLocaleManager.tr("Сделать доступным только по коду", "Make private via access code"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                                Switch(
-                                    checked = isPrivateUpload,
-                                    onCheckedChange = { isPrivateUpload = it }
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    // Recipe already published in cloud
-                    com.aetnox.cooking.ui.component.AdaptiveCard(
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = AppLocaleManager.tr("Статус в облаке:", "Cloud Status:"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isCurrentlyPublic) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
-                                ) {
-                                    Text(
-                                        text = if (isCurrentlyPublic) AppLocaleManager.tr("ПУБЛИЧНЫЙ", "PUBLIC") else AppLocaleManager.tr("ПО КОДУ", "UNLISTED"),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isCurrentlyPublic) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-
-                            if (!currentAccessCode.isNullOrBlank()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${AppLocaleManager.tr("Код:", "Code:")} $currentAccessCode",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                                    )
-                                    TextButton(
-                                        onClick = {
-                                            clipboardManager.setText(AnnotatedString(currentAccessCode))
-                                            Toast.makeText(context, AppLocaleManager.tr("Код доступа скопирован: $currentAccessCode", "Access code copied: $currentAccessCode"), Toast.LENGTH_SHORT).show()
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(AppLocaleManager.tr("Копировать код / ссылку", "Copy code / link"), style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = AppLocaleManager.tr("Публичный доступ", "Public access"),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                                Switch(
-                                    checked = isCurrentlyPublic,
-                                    enabled = !isCheckingStatus,
-                                    onCheckedChange = { newPublic ->
-                                        viewModel.changeRecipeCloudVisibility(
-                                            recipeId = recipeWithDetails.recipe.id,
-                                            cloudId = currentCloudId,
-                                            isPublic = newPublic,
-                                            onSuccess = {
-                                                isCurrentlyPublic = newPublic
-                                                Toast.makeText(context, AppLocaleManager.tr("Видимость изменена", "Visibility changed"), Toast.LENGTH_SHORT).show()
-                                            },
-                                            onError = { err ->
-                                                Toast.makeText(context, err, Toast.LENGTH_LONG).show()
-                                            }
-                                        )
-                                    }
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        isUploading = true
-                                        viewModel.uploadRecipeToCloud(
-                                            context = context,
-                                            recipeId = recipeWithDetails.recipe.id,
-                                            isPublic = isCurrentlyPublic,
-                                            onSuccess = { _, _ ->
-                                                isUploading = false
-                                                Toast.makeText(context, AppLocaleManager.tr("Версия в облаке обновлена!", "Cloud version updated!"), Toast.LENGTH_SHORT).show()
-                                                onDismiss()
-                                            },
-                                            onError = { err ->
-                                                isUploading = false
-                                                Toast.makeText(context, "${AppLocaleManager.tr("Ошибка обновления:", "Update error:")} $err", Toast.LENGTH_LONG).show()
-                                            }
-                                        )
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    enabled = !isUploading
-                                ) {
-                                    if (isUploading) {
-                                        com.aetnox.cooking.ui.theme.CookinLoadingIndicator(modifier = Modifier.size(16.dp))
-                                    } else {
-                                        Text(AppLocaleManager.tr("Обновить в облаке", "Update in cloud"), style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-
-                                OutlinedButton(
-                                    onClick = { showDeleteCloudConfirm = true },
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
-                                ) {
-                                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(AppLocaleManager.tr("Удалить с сервера", "Delete from server"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (showDeleteCloudConfirm) {
-                    AlertDialog(
-                        onDismissRequest = { showDeleteCloudConfirm = false },
-                        title = { Text(AppLocaleManager.tr("Удалить из облака?", "Delete from cloud?"), fontWeight = FontWeight.Bold) },
-                        text = {
-                            Text(
-                                AppLocaleManager.tr(
-                                    "Удалить рецепт из облака? Локальная копия на телефоне останется в вашей библиотеке.",
-                                    "Delete recipe from cloud? Local copy on phone remains intact in your library."
-                                )
-                            )
-                        },
-                        confirmButton = {
-                            Button(
-                                onClick = {
-                                    showDeleteCloudConfirm = false
-                                    currentCloudId?.let { cId ->
-                                        viewModel.deleteRecipeFromCloud(
-                                            recipeId = recipeWithDetails.recipe.id,
-                                            cloudId = cId,
-                                            onSuccess = {
-                                                Toast.makeText(context, AppLocaleManager.tr("Рецепт удалён из облака", "Recipe deleted from cloud"), Toast.LENGTH_SHORT).show()
-                                                onDismiss()
-                                            },
-                                            onError = { err ->
-                                                Toast.makeText(context, err, Toast.LENGTH_LONG).show()
-                                            }
-                                        )
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                            ) {
-                                Text(AppLocaleManager.tr("Удалить с сервера", "Delete from server"))
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { showDeleteCloudConfirm = false }) {
-                                Text(AppLocaleManager.tr("Отмена", "Cancel"))
-                            }
-                        }
-                    )
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(AppLocaleManager.tr("Закрыть", "Close"))
-            }
-        }
-    )
 }
 
 @Composable

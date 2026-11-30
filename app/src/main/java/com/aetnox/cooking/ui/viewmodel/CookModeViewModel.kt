@@ -31,18 +31,25 @@ data class StepTimerState(
 )
 
 object StepTimerParser {
-    fun parseDurationInSeconds(text: String): Int? {
-        val regex = Regex("""(\d+(?:[.,]\d+)?)\s*(мин|минут|минуты|сек|секунд|секунды|ч|час|часа|часов)""", RegexOption.IGNORE_CASE)
-        val match = regex.find(text) ?: return null
-        val numberStr = match.groupValues[1].replace(',', '.')
-        val number = numberStr.toDoubleOrNull() ?: return null
-        val unit = match.groupValues[2].lowercase()
-
-        return when {
-            unit.contains("сек") -> number.toInt().coerceAtLeast(1)
-            unit.contains("ч") || unit.contains("час") -> (number * 3600).toInt().coerceAtLeast(1)
-            else -> (number * 60).toInt().coerceAtLeast(1)
+    /**
+     * Extracts timer duration in seconds from step text.
+     * Priority 1: Explicit command token `#[...]`.
+     * Priority 2 (legacy fallback, scheduled for removal in upcoming releases):
+     *   free-text word parsing when [strictCommandOnly] is false.
+     */
+    fun parseDurationInSeconds(text: String, strictCommandOnly: Boolean = false): Int? {
+        com.aetnox.cooking.domain.parser.StepTokenParser.extractFirstCommandTimerSeconds(text)?.let {
+            return it
         }
+        if (strictCommandOnly) return null
+
+        @Suppress("DEPRECATION")
+        return parseLegacyFreeTextDurationInSeconds(text)
+    }
+
+    @Deprecated("Legacy free-text word timer parsing; use explicit #[...] command tokens.")
+    fun parseLegacyFreeTextDurationInSeconds(text: String): Int? {
+        return com.aetnox.cooking.domain.timer.TimerParser.parseLegacyFreeTextDurationInSeconds(text)
     }
 
     fun formatTime(seconds: Int): String {
@@ -332,7 +339,10 @@ class CookModeViewModel(
     fun addTimeToStepTimer(context: Context, stepNumber: Int, secondsToAdd: Int) {
         if (ActiveCookingManager.getSessionForRecipe(recipeId)?.activeTimers?.get(stepNumber) == null) {
             val step = _uiState.value.recipeWithDetails?.steps?.firstOrNull { it.stepNumber == stepNumber }
-            val duration = step?.let { StepTimerParser.parseDurationInSeconds(it.instructionText) } ?: 300
+            val strictCommandOnly = com.aetnox.cooking.domain.net.ExperimentalSettingsManager
+                .getSettings(context)
+                .strictCommandTimersEnabled
+            val duration = step?.let { StepTimerParser.parseDurationInSeconds(it.instructionText, strictCommandOnly) } ?: 300
             val state = _uiState.value
             val recipe = state.recipeWithDetails?.recipe ?: return
             ActiveCookingManager.saveProgress(context, recipeId, recipe.title, state.activeStepIndex,
@@ -405,7 +415,12 @@ class CookModeViewModel(
 
         viewModelScope.launch {
             try {
-                val (canUse, reason) = com.aetnox.cooking.data.remote.AppStartupManager.canUseNetworkAi(context, isAssistant = true)
+                val hasPersonalKey = com.aetnox.cooking.domain.ai.GeminiSettingsManager.getSettings(context).apiKey.isNotBlank()
+                val (canUse, reason) = com.aetnox.cooking.data.remote.AppStartupManager.ensureNetworkAiReady(
+                    context = context,
+                    isAssistant = true,
+                    allowPersonalGeminiFallback = hasPersonalKey
+                )
                 if (!canUse) {
                     _uiState.value = _uiState.value.copy(
                         assistantMessages = trimAssistantMessages(_uiState.value.assistantMessages + AssistantMessage(false, reason)),
@@ -423,58 +438,62 @@ class CookModeViewModel(
                     .takeLast(12)
 
                 // 1. Попытка запроса к бэкенду (POST /assistant/step) с поддержкой многошагового агентного цикла
-                val repo = BackendRepository(context.applicationContext)
-                val recipeContextStr = "${AppLocaleManager.tr("Название:", "Title:")} ${details.recipe.title}. ${AppLocaleManager.tr("Текущий шаг $stepIndex из ${details.steps.size}.", "Current step $stepIndex of ${details.steps.size}.")}"
-                val currentChatDtos = (history.map {
-                    ChatMessageDto(
-                        role = if (it.isUser) "user" else "assistant",
-                        content = it.text
-                    )
-                } + ChatMessageDto("user", trimmed)).toMutableList()
-
-                var backendIterations = 0
+                var backendSuccess = false
                 var backendFinalAnswer: String? = null
                 var backendNavigateTo: Int? = null
                 var backendPendingTimer: TimerSuggestion? = null
                 var backendProposedUpdate: com.aetnox.cooking.data.remote.model.ProposedUpdateDto? = null
-                var backendSuccess = false
+                var lastBackendError: Throwable? = null
 
-                while (backendIterations < CookAssistantTools.MAX_TOOL_ITERATIONS) {
-                    val backendRes = repo.assistantStep(recipeContextStr, currentChatDtos, allowRecipeUpdates = true)
-                    if (backendRes.isFailure) {
-                        break
-                    }
-                    backendSuccess = true
-                    val stepResp = backendRes.getOrThrow()
-                    if (stepResp.proposedUpdate != null) {
-                        backendProposedUpdate = stepResp.proposedUpdate
-                    }
+                if (com.aetnox.cooking.data.remote.AppStartupManager.isBackendAiAvailable(isAssistant = true)) {
+                    val repo = BackendRepository(context.applicationContext)
+                    val recipeContextStr = "${AppLocaleManager.tr("Название:", "Title:")} ${details.recipe.title}. ${AppLocaleManager.tr("Текущий шаг $stepIndex из ${details.steps.size}.", "Current step $stepIndex of ${details.steps.size}.")}"
+                    val currentChatDtos = (history.map {
+                        ChatMessageDto(
+                            role = if (it.isUser) "user" else "assistant",
+                            content = it.text
+                        )
+                    } + ChatMessageDto("user", trimmed)).toMutableList()
 
-                    val call = CookAssistantTools.parseToolCall(stepResp.content)
-                    if (call != null || stepResp.replyType == "tool_call") {
-                        if (call != null) {
-                            backendIterations++
-                            val toolResult = CookAssistantTools.execute(call, details, servings, stepIndex)
-                            toolResult.newStepIndex?.let { backendNavigateTo = it }
-                            toolResult.timerSuggestionSeconds?.let { sec ->
-                                backendPendingTimer = TimerSuggestion(sec, toolResult.timerSuggestionLabel ?: AppLocaleManager.tr("Таймер", "Timer"))
-                            }
+                    var backendIterations = 0
+                    while (backendIterations < CookAssistantTools.MAX_TOOL_ITERATIONS) {
+                        val backendRes = repo.assistantStep(recipeContextStr, currentChatDtos, allowRecipeUpdates = true)
+                        if (backendRes.isFailure) {
+                            lastBackendError = backendRes.exceptionOrNull()
+                            break
+                        }
+                        backendSuccess = true
+                        val stepResp = backendRes.getOrThrow()
+                        if (stepResp.proposedUpdate != null) {
+                            backendProposedUpdate = stepResp.proposedUpdate
+                        }
 
-                            _uiState.value = _uiState.value.copy(
-                                assistantMessages = trimAssistantMessages(
-                                    _uiState.value.assistantMessages + AssistantMessage(false, "🔧 ${call.name}${if (call.arg.isNotBlank()) " (${call.arg})" else ""}")
+                        val call = CookAssistantTools.parseToolCall(stepResp.content)
+                        if (call != null || stepResp.replyType == "tool_call") {
+                            if (call != null) {
+                                backendIterations++
+                                val toolResult = CookAssistantTools.execute(call, details, servings, stepIndex)
+                                toolResult.newStepIndex?.let { backendNavigateTo = it }
+                                toolResult.timerSuggestionSeconds?.let { sec ->
+                                    backendPendingTimer = TimerSuggestion(sec, toolResult.timerSuggestionLabel ?: AppLocaleManager.tr("Таймер", "Timer"))
+                                }
+
+                                _uiState.value = _uiState.value.copy(
+                                    assistantMessages = trimAssistantMessages(
+                                        _uiState.value.assistantMessages + AssistantMessage(false, "🔧 ${call.name}${if (call.arg.isNotBlank()) " (${call.arg})" else ""}")
+                                    )
                                 )
-                            )
 
-                            currentChatDtos.add(ChatMessageDto("assistant", stepResp.content))
-                            currentChatDtos.add(ChatMessageDto("user", "${AppLocaleManager.tr("Результат инструмента", "Tool result")} «${call.name}»:\n${toolResult.text}\n${AppLocaleManager.tr("Дай итоговый ответ повару.", "Give final answer to chef.")}"))
+                                currentChatDtos.add(ChatMessageDto("assistant", stepResp.content))
+                                currentChatDtos.add(ChatMessageDto("user", "${AppLocaleManager.tr("Результат инструмента", "Tool result")} «${call.name}»:\n${toolResult.text}\n${AppLocaleManager.tr("Дай итоговый ответ повару.", "Give final answer to chef.")}"))
+                            } else {
+                                backendFinalAnswer = stepResp.content.ifBlank { stepResp.proposedUpdate?.summary ?: "" }
+                                break
+                            }
                         } else {
                             backendFinalAnswer = stepResp.content.ifBlank { stepResp.proposedUpdate?.summary ?: "" }
                             break
                         }
-                    } else {
-                        backendFinalAnswer = stepResp.content.ifBlank { stepResp.proposedUpdate?.summary ?: "" }
-                        break
                     }
                 }
 
@@ -490,6 +509,14 @@ class CookModeViewModel(
                             )
                         ),
                         isAssistantLoading = false
+                    )
+                    return@launch
+                }
+
+                if (!hasPersonalKey && lastBackendError != null) {
+                    _uiState.value = _uiState.value.copy(
+                        isAssistantLoading = false,
+                        assistantError = com.aetnox.cooking.data.remote.NetworkDiagnostics.formatErrorMessage(context, lastBackendError)
                     )
                     return@launch
                 }

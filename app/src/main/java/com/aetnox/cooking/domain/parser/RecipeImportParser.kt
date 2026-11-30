@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 private data class JsonImportModel(
     val title: String? = null,
     val name: String? = null,
+    val description: String? = null,
     val prepTimeMinutes: Int? = null,
     val cookTimeMinutes: Int? = null,
     val prepTime: Int? = null,
@@ -34,6 +35,8 @@ private data class JsonImportModel(
 
 @Serializable
 private data class JsonIngredientModel(
+    val refId: Int? = null,
+    @kotlinx.serialization.SerialName("ref_id") val refIdSnakeCase: Int? = null,
     val name: String? = null,
     val amount: kotlinx.serialization.json.JsonElement? = null,
     val quantity: kotlinx.serialization.json.JsonElement? = null,
@@ -93,6 +96,7 @@ object RecipeImportParser {
 
         val recipe = RecipeEntity(
             title = title,
+            description = model.description ?: "",
             prepTimeMinutes = prepTime,
             cookTimeMinutes = cookTime,
             baseServings = baseServings,
@@ -110,7 +114,10 @@ object RecipeImportParser {
             status = RecipeEntity.STATUS_PLANNED
         )
 
-        val ingredients = (model.ingredients ?: emptyList()).mapIndexed { index, ing ->
+        val rawIngredients = model.ingredients ?: emptyList()
+        val hasMissingRefIds = rawIngredients.any { (it.refId ?: it.refIdSnakeCase) == null }
+        var nextRef = 0
+        val ingredients = rawIngredients.mapIndexed { index, ing ->
             val rawAmountStr = extractJsonString(ing.amount).ifBlank { extractJsonString(ing.quantity) }
             val (parsedNum, noteStr) = parseSafeAmount(rawAmountStr)
             val finalNote = listOfNotNull(
@@ -118,9 +125,12 @@ object RecipeImportParser {
                 noteStr?.ifBlank { null }
             ).joinToString("; ")
             val group = ing.groupName ?: ing.groupNameSnakeCase ?: ing.group ?: ing.section ?: ing.category ?: ""
+            val assignedRefId = (ing.refId ?: ing.refIdSnakeCase)?.takeIf { it > 0 } ?: (++nextRef)
+            if (assignedRefId > nextRef) nextRef = assignedRefId
 
             IngredientEntity(
                 recipeId = 0,
+                refId = assignedRefId,
                 name = ing.name ?: "Ингредиент",
                 amount = parsedNum,
                 unit = ing.unit ?: "г",
@@ -133,10 +143,15 @@ object RecipeImportParser {
 
         val rawSteps = model.steps ?: model.instructions ?: emptyList()
         val steps = rawSteps.mapIndexed { index, stepText ->
+            val migratedText = if (hasMissingRefIds) {
+                StepTokenParser.migrateStepTokensToRefIds(stepText, ingredients)
+            } else {
+                stepText
+            }
             StepEntity(
                 recipeId = 0,
                 stepNumber = index + 1,
-                instructionText = stepText
+                instructionText = migratedText
             )
         }
 

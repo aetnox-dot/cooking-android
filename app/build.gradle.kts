@@ -1,9 +1,17 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
+
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+val localGeminiApiKey = localProperties.getProperty("GEMINI_API_KEY", "").replace("\"", "\\\"")
 
 android {
     namespace = "com.aetnox.cooking"
@@ -17,18 +25,36 @@ android {
         versionName = "v1.9.0-rc"
 
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"602114875689-81b051g5uv7b7srmsms5j6p54al1uccj.apps.googleusercontent.com\"")
+        buildConfigField("String", "GEMINI_API_KEY", "\"$localGeminiApiKey\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        externalNativeBuild {
+            cmake {
+                arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+            }
+        }
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
     }
 
     buildTypes {
         debug {
             buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"602114875689-81b051g5uv7b7srmsms5j6p54al1uccj.apps.googleusercontent.com\"")
+        buildConfigField("String", "GEMINI_API_KEY", "\"$localGeminiApiKey\"")
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"602114875689-81b051g5uv7b7srmsms5j6p54al1uccj.apps.googleusercontent.com\"")
+        buildConfigField("String", "GEMINI_API_KEY", "\"$localGeminiApiKey\"")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt")
             )

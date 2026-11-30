@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Key
@@ -88,9 +89,11 @@ import com.aetnox.cooking.data.remote.model.CollectionDto
 import com.aetnox.cooking.data.remote.model.PublicCollectionItemDto
 import com.aetnox.cooking.data.remote.model.RecipeMeta
 import com.aetnox.cooking.data.repository.RecipeRepository
+import com.aetnox.cooking.ui.component.BatchActionMode
 import com.aetnox.cooking.ui.component.CloudRatingCard
 import com.aetnox.cooking.ui.component.CloudRecipePreviewDialog
 import com.aetnox.cooking.ui.component.DotRatingBar
+import com.aetnox.cooking.ui.component.MultiRecipeBatchDialog
 import com.aetnox.cooking.ui.component.NotificationBellButton
 import com.aetnox.cooking.ui.component.NotificationHistorySheet
 import com.aetnox.cooking.ui.component.ServerStatusBanner
@@ -1304,6 +1307,8 @@ internal fun MyPublicationsTab(
 
     var recipeToDelete by remember { mutableStateOf<RecipeMeta?>(null) }
     var collectionToDelete by remember { mutableStateOf<CollectionDto?>(null) }
+    var showBatchCloudUpload by remember { mutableStateOf(false) }
+    val localBookRecipes by repository.allRecipes.collectAsState(initial = emptyList())
 
     val renderMyRecipeCard: @Composable (RecipeMeta, Modifier) -> Unit = { item, itemModifier ->
         Box(modifier = itemModifier) {
@@ -1541,8 +1546,23 @@ internal fun MyPublicationsTab(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
-                    if (uiState.isLoadingMyCloudRecipes) {
-                        com.aetnox.cooking.ui.theme.CookinLoadingIndicator(modifier = Modifier.size(16.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (uiState.isLoadingMyCloudRecipes) {
+                            com.aetnox.cooking.ui.theme.CookinLoadingIndicator(modifier = Modifier.size(16.dp))
+                        }
+                        if (localBookRecipes.isNotEmpty()) {
+                            TextButton(
+                                onClick = { showBatchCloudUpload = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(AppLocaleManager.tr("Выгрузить из книги", "Upload from book"), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     }
                 }
             }
@@ -1614,8 +1634,23 @@ internal fun MyPublicationsTab(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
-                if (uiState.isLoadingMyCloudRecipes) {
-                    com.aetnox.cooking.ui.theme.CookinLoadingIndicator(modifier = Modifier.size(16.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (uiState.isLoadingMyCloudRecipes) {
+                        com.aetnox.cooking.ui.theme.CookinLoadingIndicator(modifier = Modifier.size(16.dp))
+                    }
+                    if (localBookRecipes.isNotEmpty()) {
+                        TextButton(
+                            onClick = { showBatchCloudUpload = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(AppLocaleManager.tr("Выгрузить из книги", "Upload from book"), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
         }
@@ -1669,6 +1704,16 @@ internal fun MyPublicationsTab(
             }
         }
     }
+    }
+
+    if (showBatchCloudUpload) {
+        MultiRecipeBatchDialog(
+            recipes = localBookRecipes,
+            repository = repository,
+            initialMode = BatchActionMode.CLOUD,
+            onCloudUpdated = { backupViewModel.loadMyCloudRecipes(context) },
+            onDismiss = { showBatchCloudUpload = false }
+        )
     }
 
     // Delete Recipe Dialog Confirmation

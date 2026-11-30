@@ -131,7 +131,7 @@ class ErrorLocalizationManagerTest {
     }
 
     @Test
-    fun testValidationAndTransferCodes() {
+    fun testValidationAndCloudErrorCodes() {
         val emptyRequest = ErrorLocalizationManager.getLocalizedErrorMessage(
             httpCode = 400,
             errorCode = ApiErrorCodes.EMPTY_REQUEST,
@@ -147,14 +147,6 @@ class ErrorLocalizationManagerTest {
             isEnglish = false
         )
         assertEquals("Неверный или уже использованный ключ", invalidKey)
-
-        val cooldown = ErrorLocalizationManager.getLocalizedErrorMessage(
-            httpCode = 429,
-            errorCode = ApiErrorCodes.TRANSFER_COOLDOWN,
-            serverErrorText = null,
-            isEnglish = false
-        )
-        assertEquals("Перенос временно заблокирован (кулдаун 7 дней)", cooldown)
 
         val notFound = ErrorLocalizationManager.getLocalizedErrorMessage(
             httpCode = 404,

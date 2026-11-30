@@ -116,22 +116,6 @@ class BackendRepository(private val appContext: Context) {
         }
     }
 
-    // --- Перенос подписки ---
-
-    suspend fun createTransferCode(): Result<TransferCreateResponse> {
-        maintenanceGuard("auth")?.let { return Result.failure(it) }
-        return runCall {
-            api.createTransferCode()
-        }
-    }
-
-    suspend fun claimTransferCode(code: String): Result<TransferClaimResponse> {
-        maintenanceGuard("auth")?.let { return Result.failure(it) }
-        return runCall { api.claimTransferCode(TransferClaimRequest(code)) }.onSuccess {
-            SessionManager.updatePlan(appContext, it.planLevel, it.subscriptionUntil)
-        }
-    }
-
     // --- ИИ-функции ---
 
     /** Оцифровка рецепта из сырого текста (максимум 4000 символов по документации). */
@@ -193,7 +177,9 @@ class BackendRepository(private val appContext: Context) {
     suspend fun uploadRecipe(
         recipeId: String,
         payloadJson: String,
-        isPublic: Boolean
+        isPublic: Boolean,
+        description: String? = null,
+        searchIndex: RecipeSearchIndexDto? = null
     ): Result<RecipeUploadResponse> {
         maintenanceGuard("cloud_publish")?.let { return Result.failure(it) }
         val check = com.aetnox.cooking.domain.translation.MlKitLanguageManager.checkUploadLanguageReady(payloadJson)
@@ -201,7 +187,15 @@ class BackendRepository(private val appContext: Context) {
             return Result.failure(ApiException(400, "MLKIT_PACK_REQUIRED", "Чтобы выложить рецепт в облако, сначала скачайте языковой пакет (~30 МБ)."))
         }
         return runCall {
-            api.uploadRecipe(RecipeUploadRequest(recipeId = recipeId, payloadJson = payloadJson, isPublic = isPublic))
+            api.uploadRecipe(
+                RecipeUploadRequest(
+                    recipeId = recipeId,
+                    payloadJson = payloadJson,
+                    isPublic = isPublic,
+                    description = description?.takeIf { it.isNotBlank() }?.take(300),
+                    searchIndex = searchIndex
+                )
+            )
         }
     }
 
@@ -478,7 +472,13 @@ class BackendRepository(private val appContext: Context) {
         val errCode = parsed?.errorCode
         val module = parsed?.module
 
-        if (response.code() == 503 || errCode == ApiErrorCodes.MAINTENANCE) {
+        val isExplicitMaintenance = errCode == ApiErrorCodes.MAINTENANCE ||
+            (response.code() == 503 && errCode.isNullOrBlank() && (
+                errText?.contains("maintenance", ignoreCase = true) == true ||
+                    errText?.contains("технические", ignoreCase = true) == true
+                ))
+
+        if (isExplicitMaintenance) {
             if (!module.isNullOrBlank()) {
                 com.aetnox.cooking.data.remote.AppStartupManager.reportModuleMaintenance(
                     moduleName = module,

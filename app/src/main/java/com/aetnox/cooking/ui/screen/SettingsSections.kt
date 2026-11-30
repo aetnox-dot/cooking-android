@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
@@ -67,6 +69,7 @@ import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -75,10 +78,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,8 +121,10 @@ import com.aetnox.cooking.ui.component.NDProgressBar
 import com.aetnox.cooking.ui.component.NDTag
 import com.aetnox.cooking.ui.component.NotificationHistorySheet
 import com.aetnox.cooking.ui.component.ViewMode
+import com.aetnox.cooking.ui.theme.AlertDialog
 import com.aetnox.cooking.ui.theme.AppTheme
 import com.aetnox.cooking.ui.theme.Button
+import com.aetnox.cooking.ui.theme.TextButton
 import com.aetnox.cooking.ui.theme.CookinLoadingIndicator
 import com.aetnox.cooking.ui.theme.CustomThemeManager
 import com.aetnox.cooking.ui.theme.FilterChip
@@ -203,6 +211,7 @@ fun settingsSectionSummary(
     uiState: BackupUiState,
     densityHintsEnabled: Boolean,
     cookAssistantEnabled: Boolean,
+    strictCommandTimersEnabled: Boolean = false,
     aiDisabled: Boolean,
     dnsMode: DnsMode,
     thinkingMode: AssistantThinkingMode
@@ -326,8 +335,6 @@ fun SettingsSectionContent(
     nestedInAccordion: Boolean,
     keyInputText: String,
     onKeyInputChange: (String) -> Unit,
-    claimTransferCodeText: String,
-    onClaimTransferCodeChange: (String) -> Unit,
     cloudRecipeIdInputText: String,
     onCloudRecipeIdChange: (String) -> Unit,
     accessCodeInputText: String,
@@ -339,6 +346,8 @@ fun SettingsSectionContent(
     onDensityHintsChange: (Boolean) -> Unit,
     cookAssistantEnabled: Boolean,
     onCookAssistantChange: (Boolean) -> Unit,
+    strictCommandTimersEnabled: Boolean = false,
+    onStrictCommandTimersChange: (Boolean) -> Unit = {},
     aiDisabled: Boolean,
     onAiDisabledChange: (Boolean) -> Unit,
     thinkingMode: AssistantThinkingMode,
@@ -778,116 +787,6 @@ fun SettingsSectionContent(
                     }
 
                     uiState.keyActivationMessage?.let { msg ->
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (msg.startsWith("❌")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-
-            AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.SwapHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = AppLocaleManager.tr("Перенос подписки", "Subscription Transfer"),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    Text(
-                        text = AppLocaleManager.tr(
-                            "Создайте временный код на текущем устройстве или введите код, полученный с другого устройства.",
-                            "Generate a temporary code on this device or enter a code from another device."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    OutlinedButton(
-                        onClick = { viewModel.createTransferCode(context) },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !uiState.isCreatingTransfer,
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        if (uiState.isCreatingTransfer) {
-                            CookinLoadingIndicator(modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(AppLocaleManager.tr("Генерация кода...", "Generating code..."))
-                        } else {
-                            Text(AppLocaleManager.tr("Создать код переноса", "Generate transfer code"))
-                        }
-                    }
-
-                    uiState.transferCode?.let { code ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column {
-                                    Text(
-                                        text = code,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = AppLocaleManager.tr(
-                                            "Действует ${uiState.transferExpiresIn / 60} мин.",
-                                            "Valid for ${uiState.transferExpiresIn / 60} min"
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                                IconButton(onClick = {
-                                    clipboardManager.setText(AnnotatedString(code))
-                                    Toast.makeText(context, AppLocaleManager.tr("Код скопирован", "Code copied"), Toast.LENGTH_SHORT).show()
-                                }) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = AppLocaleManager.tr("Копировать", "Copy"))
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-
-                    AdaptiveTextField(
-                        value = claimTransferCodeText,
-                        onValueChange = onClaimTransferCodeChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(AppLocaleManager.tr("Код переноса с другого устройства", "Transfer code from another device")) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    Button(
-                        onClick = { viewModel.claimTransferCode(context, claimTransferCodeText) },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !uiState.isClaimingTransfer && claimTransferCodeText.isNotBlank(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        if (uiState.isClaimingTransfer) {
-                            CookinLoadingIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(AppLocaleManager.tr("Перенос...", "Transferring..."))
-                        } else {
-                            Text(AppLocaleManager.tr("Активировать код переноса", "Claim transfer code"))
-                        }
-                    }
-
-                    uiState.transferMessage?.let { msg ->
                         Text(
                             text = msg,
                             style = MaterialTheme.typography.bodySmall,
@@ -1402,6 +1301,144 @@ fun SettingsSectionContent(
                     }
                 }
             }
+
+            // Параметры перевода (ML Kit vs HY-MT GGUF)
+            var engineMode by remember { mutableStateOf(com.aetnox.cooking.domain.translation.HyTranslationModelManager.getEngineMode(context)) }
+            var actualModelSizeBytes by remember { mutableStateOf(com.aetnox.cooking.domain.translation.HyTranslationModelManager.getActualModelSize(context)) }
+            var isDownloadingHyMt by remember { mutableStateOf(false) }
+            var downloadProgressHyMt by remember { mutableFloatStateOf(0f) }
+            val modelConfig = remember { com.aetnox.cooking.domain.translation.HyTranslationModelManager.getModelConfig(context) }
+            val hyScope = rememberCoroutineScope()
+
+            AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = AppLocaleManager.tr("Параметры перевода", "Translation Parameters"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.FAST_ML_KIT,
+                            onClick = {
+                                engineMode = com.aetnox.cooking.domain.translation.TranslationEngineMode.FAST_ML_KIT
+                                com.aetnox.cooking.domain.translation.HyTranslationModelManager.setEngineMode(context, engineMode)
+                            },
+                            label = { Text(AppLocaleManager.tr("Быстрый (ML Kit)", "Fast (ML Kit)")) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT,
+                            onClick = {
+                                engineMode = com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT
+                                com.aetnox.cooking.domain.translation.HyTranslationModelManager.setEngineMode(context, engineMode)
+                            },
+                            label = { Text(AppLocaleManager.tr("Качественный ИИ", "Quality AI (HY-MT)")) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Text(
+                        text = if (engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.FAST_ML_KIT) {
+                            AppLocaleManager.tr(
+                                "Лёгкие языковые пакеты ML Kit (~30 МБ на язык). Быстрый перевод без нагрузки на память.",
+                                "Lightweight ML Kit language packs (~30 MB per language). Fast translation with low memory usage."
+                            )
+                        } else {
+                            AppLocaleManager.tr(
+                                "Локальная нейросеть HY-MT 1.5 (1.8B, 2-bit GGUF) через llama.cpp. Сохраняет кулинарный стиль и ссылки ингредиентов.",
+                                "Local HY-MT 1.5 neural model (1.8B, 2-bit GGUF) via llama.cpp. Preserves culinary tone and ingredient references."
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
+                        val expectedMb = ((modelConfig.sizeBytes.takeIf { it > 0L } ?: 601_882_624L) / (1024.0 * 1024.0)).toInt()
+                        val actualMb = (actualModelSizeBytes / (1024.0 * 1024.0)).toInt()
+
+                        if (actualModelSizeBytes > 1024L) {
+                            Text(
+                                text = AppLocaleManager.tr(
+                                    "Модель загружена: $actualMb МБ (.gguf)",
+                                    "Model downloaded: $actualMb MB (.gguf)"
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    com.aetnox.cooking.domain.translation.HyTranslationModelManager.deleteModel(context)
+                                    actualModelSizeBytes = com.aetnox.cooking.domain.translation.HyTranslationModelManager.getActualModelSize(context)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(AppLocaleManager.tr("Удалить модель", "Delete Model"))
+                            }
+                        } else {
+                            Text(
+                                text = AppLocaleManager.tr(
+                                    "Размер модели: ~$expectedMb МБ",
+                                    "Model size: ~$expectedMb MB"
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (isDownloadingHyMt) {
+                                LinearProgressIndicator(
+                                    progress = { downloadProgressHyMt },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    text = "${(downloadProgressHyMt * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Button(
+                                    onClick = {
+                                        isDownloadingHyMt = true
+                                        downloadProgressHyMt = 0f
+                                        hyScope.launch {
+                                            val ok = com.aetnox.cooking.domain.translation.HyTranslationModelManager.downloadModel(
+                                                context = context,
+                                                configUrl = modelConfig.downloadUrl,
+                                                expectedSha256 = modelConfig.sha256,
+                                                expectedSizeBytes = modelConfig.sizeBytes,
+                                                onProgress = { p -> downloadProgressHyMt = p }
+                                            )
+                                            isDownloadingHyMt = false
+                                            actualModelSizeBytes = com.aetnox.cooking.domain.translation.HyTranslationModelManager.getActualModelSize(context)
+                                            if (!ok) {
+                                                Toast.makeText(
+                                                    context,
+                                                    AppLocaleManager.tr("Ошибка загрузки или проверки SHA-256 модели", "Failed to download or verify model SHA-256"),
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(AppLocaleManager.tr("Скачать модель (~$expectedMb МБ)", "Download Model (~$expectedMb MB)"))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         SettingsSection.COOKING_HINTS -> {
@@ -1503,6 +1540,41 @@ fun SettingsSectionContent(
                                 ExperimentalSettingsManager.saveDensityHintsEnabled(context, checked)
                             }
                         )
+                    }
+                }
+            }
+
+            AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = AppLocaleManager.tr("Ссылки ингредиентов", "Ingredient References"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = AppLocaleManager.tr(
+                            "Приведёт старые ссылки вида @[Название] в шагах к стабильному формату @[#refId].",
+                            "Converts legacy @[Name] step references to stable @[#refId] tokens."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.migrateLegacyIngredientReferences() },
+                        enabled = !uiState.isMigratingIngredientRefs,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        if (uiState.isMigratingIngredientRefs) {
+                            CookinLoadingIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(AppLocaleManager.tr("Обновление ссылок...", "Migrating references..."))
+                        } else {
+                            Text(AppLocaleManager.tr("Обновить ссылки ингредиентов", "Migrate Ingredient References"))
+                        }
                     }
                 }
             }
@@ -1725,6 +1797,71 @@ fun SettingsSectionContent(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(AppLocaleManager.tr("Импорт рецепта", "Import recipe"), style = MaterialTheme.typography.labelSmall)
                         }
+                    }
+
+                    var showPasteJsonDialog by remember { mutableStateOf(false) }
+                    var pastedJsonText by remember { mutableStateOf("") }
+                    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+
+                    OutlinedButton(
+                        onClick = {
+                            pastedJsonText = clipboardManager.getText()?.text?.trim().orEmpty()
+                            showPasteJsonDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(AppLocaleManager.tr("Вставить JSON", "Paste JSON"))
+                    }
+
+                    if (showPasteJsonDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showPasteJsonDialog = false },
+                            title = { Text(AppLocaleManager.tr("Импорт рецепта из JSON", "Import Recipe from JSON")) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = AppLocaleManager.tr(
+                                            "Вставьте JSON-текст рецепта:",
+                                            "Paste recipe JSON text:"
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedTextField(
+                                        value = pastedJsonText,
+                                        onValueChange = { pastedJsonText = it },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 140.dp, max = 260.dp),
+                                        placeholder = { Text("{ \"title\": \"...\", ... }") },
+                                        maxLines = 12,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        val payload = pastedJsonText.trim()
+                                        if (payload.isNotBlank()) {
+                                            showPasteJsonDialog = false
+                                            viewModel.importSingleRecipe(payload) {}
+                                        }
+                                    },
+                                    enabled = pastedJsonText.isNotBlank()
+                                ) {
+                                    Text(AppLocaleManager.tr("Импортировать", "Import"))
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showPasteJsonDialog = false }) {
+                                    Text(AppLocaleManager.tr("Отмена", "Cancel"))
+                                }
+                            }
+                        )
                     }
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))

@@ -1101,7 +1101,8 @@ fun AdaptiveTextField(
     singleLine: Boolean = false,
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     minLines: Int = 1,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(12.dp)
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(12.dp),
+    visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None
 ) {
     val isNothingOS = ThemeManager.currentTheme.value == AppTheme.NOTHING
     val actualShape = if (isNothingOS) RoundedCornerShape(16.dp) else shape
@@ -1125,6 +1126,7 @@ fun AdaptiveTextField(
         minLines = minLines,
         shape = actualShape,
         textStyle = textStyle,
+        visualTransformation = visualTransformation,
         colors = if (isNothingOS) {
             OutlinedTextFieldDefaults.colors(
                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,

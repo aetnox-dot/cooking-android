@@ -18,6 +18,8 @@ data class RecipeEntity(
     @ColumnInfo(name = "recipe_id", defaultValue = "")
     val recipeId: String = generateRecipeId(),
     val title: String,
+    @ColumnInfo(defaultValue = "")
+    val description: String = "",
     val prepTimeMinutes: Int = 0,
     val cookTimeMinutes: Int = 0,
     val servingsEnabled: Boolean = true,

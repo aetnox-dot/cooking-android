@@ -1,5 +1,6 @@
 package com.aetnox.cooking.data.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -21,6 +22,8 @@ data class IngredientEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
     val recipeId: Long,
+    @ColumnInfo(defaultValue = "0")
+    val refId: Int = 0,
     val name: String,
     val amount: Double = 0.0,
     val unit: String = "г",

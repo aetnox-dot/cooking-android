@@ -1,6 +1,7 @@
 package com.aetnox.cooking.domain.timer
 
-import java.util.regex.Pattern
+import com.aetnox.cooking.domain.parser.StepTokenParser
+import kotlin.math.roundToInt
 
 data class TimerPhase(
     val timeMinutes: Int,
@@ -13,9 +14,25 @@ data class RecipeTimer(
     val totalTimeMinutes: Int get() = phases.sumOf { it.timeMinutes }
 }
 
+data class LegacyTimerMatch(
+    val token: String,
+    val phasesCount: Int,
+    val totalSeconds: Int
+)
+
 object TimerParser {
     // Matches #[time|name/time|name]
     private val timerRegex = Regex("""#\[(.*?)\]""")
+    private val ingredientTokenMaskRegex = Regex("""@\[[^\]]+\]|@\{[^}]+\}""")
+    private val legacyDurationMentionRegex = Regex(
+        """(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)(?:\s*[-–—]\s*(\d+(?:[.,]\d+)?))?\s*(час(?:а|ов)?|ч\.?(?![\s.]*(?:л(?![\p{L}])|ложк))|hours?|hrs?|hr|h|мин(?:ут[ауы]?|уты)?|minutes?|mins?|min|m|сек(?:унд[ауы]?|унды)?|seconds?|secs?|sec)(?![\p{L}])""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private const val UNIT_RANK_HOUR = 0
+    private const val UNIT_RANK_MINUTE = 1
+    private const val UNIT_RANK_SECOND = 2
+    private const val MAX_PHASES = 5
 
     fun parseTimers(stepText: String): List<RecipeTimer> {
         val matches = timerRegex.findAll(stepText)
@@ -39,23 +56,9 @@ object TimerParser {
     }
 
     private fun parseTimeStr(timeStr: String): Int? {
-        var totalMinutes = 0
-
-        val hMatch = Regex("""(\d+)\s*h""").find(timeStr)
-        if (hMatch != null) {
-            totalMinutes += (hMatch.groupValues[1].toIntOrNull() ?: 0) * 60
-        }
-
-        val mMatch = Regex("""(\d+)\s*min""").find(timeStr)
-        if (mMatch != null) {
-            totalMinutes += mMatch.groupValues[1].toIntOrNull() ?: 0
-        }
-
-        if (totalMinutes > 0) return totalMinutes
-
-        // simple number fallback
-        val numMatch = Regex("""^(\d+)$""").find(timeStr)
-        return numMatch?.groupValues?.get(1)?.toIntOrNull()
+        val seconds = StepTokenParser.parseDurationSeconds(timeStr)
+        if (seconds <= 0) return null
+        return ((seconds + 59) / 60).coerceAtLeast(1)
     }
 
     fun formatTimer(timer: RecipeTimer): String {
@@ -71,25 +74,109 @@ object TimerParser {
         return "#[$phasesStr]"
     }
 
-    /** Migrates old free-text timers to the new #[...] format. (Best effort) */
+    fun formatDurationToken(durationSeconds: Int): String {
+        val clamped = durationSeconds.coerceAtLeast(1)
+        val h = clamped / 3600
+        val m = (clamped % 3600) / 60
+        val s = clamped % 60
+        return buildString {
+            if (h > 0) append("${h}h")
+            if (m > 0) append("${m}min")
+            if (s > 0 || (h == 0 && m == 0)) append("${s}sec")
+        }
+    }
+
+    /**
+     * Detects free-text duration mentions in legacy step prose and builds an explicit `#[...]` command timer.
+     * Returns null if the step already has a `#[...]` command timer or no valid time expression was found.
+     */
+    fun detectLegacyTimer(text: String): LegacyTimerMatch? {
+        if (text.isBlank()) return null
+        if (StepTokenParser.hasCommandTimer(text) || text.contains("#[")) return null
+
+        val masked = ingredientTokenMaskRegex.replace(text) { m -> " ".repeat(m.value.length) }
+        val phases = mutableListOf<Int>()
+        var lastEnd = -1
+        var lastUnitRank = -1
+
+        for (match in legacyDurationMentionRegex.findAll(masked)) {
+            val firstNum = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: continue
+            val secondNum = match.groupValues[2].takeIf { it.isNotBlank() }?.replace(',', '.')?.toDoubleOrNull()
+            val value = if (secondNum != null) maxOf(firstNum, secondNum) else firstNum
+            if (!value.isFinite() || value <= 0.0) continue
+
+            val unitRaw = match.groupValues[3].lowercase()
+            val unitRank: Int
+            val seconds: Int
+            when {
+                unitRaw.startsWith("ч") || unitRaw.startsWith("h") -> {
+                    unitRank = UNIT_RANK_HOUR
+                    seconds = (value * 3600.0).roundToInt()
+                }
+                unitRaw.startsWith("сек") || unitRaw.startsWith("s") -> {
+                    unitRank = UNIT_RANK_SECOND
+                    seconds = value.roundToInt()
+                }
+                else -> {
+                    unitRank = UNIT_RANK_MINUTE
+                    seconds = (value * 60.0).roundToInt()
+                }
+            }
+            if (seconds <= 0) continue
+
+            val canMergeWithPrev = if (phases.isNotEmpty() && lastEnd in 0..match.range.first) {
+                val gap = masked.substring(lastEnd, match.range.first).trim().lowercase()
+                (gap.isEmpty() || gap == "и" || gap == "and" || gap == "+") && unitRank > lastUnitRank
+            } else {
+                false
+            }
+
+            if (canMergeWithPrev) {
+                phases[phases.lastIndex] = phases.last() + seconds
+            } else {
+                if (phases.size >= MAX_PHASES) break
+                phases.add(seconds)
+            }
+
+            lastEnd = match.range.last + 1
+            lastUnitRank = unitRank
+        }
+
+        if (phases.isEmpty()) return null
+        val tokenBody = phases.joinToString("/") { formatDurationToken(it) }
+        return LegacyTimerMatch(
+            token = "#[$tokenBody]",
+            phasesCount = phases.size,
+            totalSeconds = phases.sum()
+        )
+    }
+
+    /**
+     * Appends detected `#[...]` command timer to the end of step text while keeping original prose intact.
+     */
     fun migrateOldTextTimer(text: String): String {
-        if (text.contains("#[")) return text // already migrated or new
+        val detected = detectLegacyTimer(text) ?: return text
+        val trimmed = text.trimEnd()
+        return if (trimmed.isEmpty()) detected.token else "$trimmed ${detected.token}"
+    }
 
-        // Try to match "через 15 минут", "15 минут", "2 часа", etc.
-        val oldRegex = Regex("""(\d+)\s*(минут[ауы]?|мин|часа?|ч)\b""", RegexOption.IGNORE_CASE)
-        val match = oldRegex.find(text)
+    /**
+     * Legacy fallback duration parser (in seconds) for unmigrated free-text steps and AI timer tool arguments.
+     */
+    fun parseLegacyFreeTextDurationInSeconds(text: String): Int? {
+        val regex = Regex(
+            """(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*(мин(?:ут[ауы]?|уты)?|сек(?:унд[ауы]?|унды)?|час(?:а|ов)?|ч\.?(?![\s.]*(?:л(?![\p{L}])|ложк))|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec)(?![\p{L}])""",
+            RegexOption.IGNORE_CASE
+        )
+        val match = regex.find(text) ?: return null
+        val numberStr = match.groupValues[1].replace(',', '.')
+        val number = numberStr.toDoubleOrNull() ?: return null
+        val unit = match.groupValues[2].lowercase()
 
-        return if (match != null) {
-            val num = match.groupValues[1].toIntOrNull() ?: return text
-            val unit = match.groupValues[2].lowercase()
-            val isHour = unit.startsWith("ч")
-            val minutes = if (isHour) num * 60 else num
-
-            // Just append at the end if we found a timer, or replace.
-            // For safety, let's just append #[Xmin] to the end of the step if it doesn't have a timer.
-            "$text #[${minutes}min]"
-        } else {
-            text
+        return when {
+            unit.startsWith("сек") || unit.startsWith("sec") -> number.toInt().coerceAtLeast(1)
+            unit.startsWith("ч") || unit.startsWith("h") -> (number * 3600).toInt().coerceAtLeast(1)
+            else -> (number * 60).toInt().coerceAtLeast(1)
         }
     }
 }

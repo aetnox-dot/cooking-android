@@ -191,7 +191,6 @@ fun BackupScreen(
     var expandedCompactSection by rememberSaveable { mutableStateOf<Int?>(null) }
 
     var keyInputText by rememberSaveable { mutableStateOf("") }
-    var claimTransferCodeText by rememberSaveable { mutableStateOf("") }
     var cloudRecipeIdInputText by rememberSaveable { mutableStateOf("") }
     var accessCodeInputText by rememberSaveable { mutableStateOf("") }
     var feedbackInputText by rememberSaveable { mutableStateOf("") }
@@ -199,6 +198,7 @@ fun BackupScreen(
     val currentNetSettings = remember { ExperimentalSettingsManager.getSettings(context) }
     var densityHintsEnabled by rememberSaveable { mutableStateOf(currentNetSettings.densityHintsEnabled) }
     var cookAssistantEnabled by rememberSaveable { mutableStateOf(currentNetSettings.cookAssistantEnabled) }
+    var strictCommandTimersEnabled by rememberSaveable { mutableStateOf(currentNetSettings.strictCommandTimersEnabled) }
     var aiDisabled by rememberSaveable { mutableStateOf(currentNetSettings.aiDisabled) }
     var thinkingMode by rememberSaveable { mutableStateOf(currentNetSettings.assistantThinkingMode) }
     var dnsMode by rememberSaveable { mutableStateOf(currentNetSettings.dnsMode) }
@@ -249,8 +249,6 @@ fun BackupScreen(
             nestedInAccordion = nestedInAccordion,
             keyInputText = keyInputText,
             onKeyInputChange = { keyInputText = it },
-            claimTransferCodeText = claimTransferCodeText,
-            onClaimTransferCodeChange = { claimTransferCodeText = it },
             cloudRecipeIdInputText = cloudRecipeIdInputText,
             onCloudRecipeIdChange = { cloudRecipeIdInputText = it },
             accessCodeInputText = accessCodeInputText,
@@ -262,6 +260,8 @@ fun BackupScreen(
             onDensityHintsChange = { densityHintsEnabled = it },
             cookAssistantEnabled = cookAssistantEnabled,
             onCookAssistantChange = { cookAssistantEnabled = it },
+            strictCommandTimersEnabled = strictCommandTimersEnabled,
+            onStrictCommandTimersChange = { strictCommandTimersEnabled = it },
             aiDisabled = aiDisabled,
             onAiDisabledChange = { aiDisabled = it },
             thinkingMode = thinkingMode,
@@ -307,8 +307,8 @@ fun BackupScreen(
                 ) {
                     Text(
                         text = AppLocaleManager.tr(
-                            "Офлайн-режим: облачный поиск, активация ключей и перенос подписки временно недоступны.",
-                            "Offline mode: cloud search, key activation and subscription transfer are temporarily unavailable."
+                            "Офлайн-режим: облачный поиск, облачные данные и активация ключей временно недоступны.",
+                            "Offline mode: cloud search, cloud data and key activation are temporarily unavailable."
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -404,6 +404,7 @@ fun BackupScreen(
                                 uiState = uiState,
                                 densityHintsEnabled = densityHintsEnabled,
                                 cookAssistantEnabled = cookAssistantEnabled,
+                                strictCommandTimersEnabled = strictCommandTimersEnabled,
                                 aiDisabled = aiDisabled,
                                 dnsMode = dnsMode,
                                 thinkingMode = thinkingMode
@@ -581,6 +582,7 @@ fun BackupScreen(
                             uiState = uiState,
                             densityHintsEnabled = densityHintsEnabled,
                             cookAssistantEnabled = cookAssistantEnabled,
+                            strictCommandTimersEnabled = strictCommandTimersEnabled,
                             aiDisabled = aiDisabled,
                             dnsMode = dnsMode,
                             thinkingMode = thinkingMode
@@ -1032,6 +1034,103 @@ fun BackupScreen(
             dismissButton = {
                 TextButton(onClick = { modelToDelete = null }) {
                     Text(AppLocaleManager.tr("Отмена", "Cancel"))
+                }
+            }
+        )
+    }
+
+    uiState.legacyTimerMigrationReport?.let { report ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissLegacyTimerMigrationReport() },
+            title = {
+                Text(
+                    text = AppLocaleManager.tr("Миграция таймеров завершена", "Timer Migration Complete"),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val scannedText = AppLocaleManager.tr(
+                        "Проверено рецептов: ${report.scannedRecipesCount} (шагов: ${report.scannedStepsCount}).",
+                        "Scanned recipes: ${report.scannedRecipesCount} (steps: ${report.scannedStepsCount})."
+                    )
+                    Text(
+                        text = scannedText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (report.entries.isEmpty()) {
+                        Text(
+                            text = AppLocaleManager.tr(
+                                "Текстовых таймеров без #[...] не обнаружено — все рецепты уже приведены к командному виду или не содержат времени.",
+                                "No free-text timers without #[...] were found — all recipes already use command timers or have no durations."
+                            ),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    } else {
+                        val updatedSummary = AppLocaleManager.tr(
+                            "Добавлен командный таймер #[...] в конец шага: рецептов — ${report.updatedRecipesCount}, шагов — ${report.updatedStepsCount}.",
+                            "Appended command timer #[...] to the end of step: recipes — ${report.updatedRecipesCount}, steps — ${report.updatedStepsCount}."
+                        )
+                        Text(
+                            text = updatedSummary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(report.entries, key = { it.recipeId }) { entry ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = entry.recipeTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        entry.steps.forEach { stepInfo ->
+                                            val stepLine = AppLocaleManager.tr(
+                                                "Шаг ${stepInfo.stepNumber} → ${stepInfo.addedToken}",
+                                                "Step ${stepInfo.stepNumber} → ${stepInfo.addedToken}"
+                                            )
+                                            Text(
+                                                text = stepLine,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = stepInfo.stepPreview,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { viewModel.dismissLegacyTimerMigrationReport() }) {
+                    Text(AppLocaleManager.tr("Готово", "Done"))
                 }
             }
         )

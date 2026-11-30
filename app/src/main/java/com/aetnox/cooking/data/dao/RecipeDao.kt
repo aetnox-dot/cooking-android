@@ -124,6 +124,9 @@ interface RecipeDao {
     @Query("SELECT * FROM steps")
     suspend fun getAllSteps(): List<StepEntity>
 
+    @Query("UPDATE recipes SET updatedAt = :updatedAt, content_hash = :contentHash WHERE id = :id")
+    suspend fun updateRecipeTimestampAndHash(id: Long, updatedAt: Long, contentHash: String)
+
     @Query("DELETE FROM steps WHERE recipeId = :recipeId")
     suspend fun deleteStepsForRecipe(recipeId: Long)
 
@@ -162,7 +165,8 @@ interface RecipeDao {
             ingredients = ingredients,
             steps = steps,
             notes = recipe.notes,
-            chefNotes = "${recipe.chefHeatingType} ${recipe.chefTemperature} ${recipe.chefTiming} ${recipe.chefReadinessSign} ${recipe.postCookNote}"
+            chefNotes = "${recipe.chefHeatingType} ${recipe.chefTemperature} ${recipe.chefTiming} ${recipe.chefReadinessSign} ${recipe.postCookNote}",
+            description = recipe.description
         )
 
         val finalUpdatedAt = if (preserveUpdatedAt && recipe.updatedAt > 0L) recipe.updatedAt else now
@@ -180,10 +184,12 @@ interface RecipeDao {
             recipeToSave.id
         }
 
-        // Update ingredients
+        // Update ingredients (preserve existing positive refIds, assign sequential refIds to new/unset ones)
         deleteIngredientsForRecipe(localId)
+        var nextRefId = (ingredients.maxOfOrNull { it.refId } ?: 0).coerceAtLeast(0)
         val prepIngredients = ingredients.mapIndexed { index, ing ->
-            ing.copy(recipeId = localId, orderIndex = index)
+            val assignedRefId = if (ing.refId > 0) ing.refId else ++nextRefId
+            ing.copy(recipeId = localId, refId = assignedRefId, orderIndex = index)
         }
         insertIngredients(prepIngredients)
 

@@ -41,13 +41,6 @@ data class BackupUiState(
     val showDeviceLimitDialog: Boolean = false,
     val pendingGoogleAccount: com.aetnox.cooking.data.remote.GoogleSignInAccount? = null,
 
-    // Transfer Subscription
-    val isCreatingTransfer: Boolean = false,
-    val transferCode: String? = null,
-    val transferExpiresIn: Int = 0,
-    val isClaimingTransfer: Boolean = false,
-    val transferMessage: String? = null,
-
     // Cloud Recipe Download & Lists
     val isDownloadingCloud: Boolean = false,
     val cloudDownloadMessage: String? = null,
@@ -94,7 +87,10 @@ data class BackupUiState(
         themeStyle = com.aetnox.cooking.data.local.AppSettingsManager.getDefaultThemeStyle()
     ),
     val isSyncing: Boolean = false,
-    val syncResultMessage: String? = null
+    val syncResultMessage: String? = null,
+    val isMigratingLegacyTimers: Boolean = false,
+    val legacyTimerMigrationReport: RecipeRepository.LegacyTimerMigrationReport? = null,
+    val isMigratingIngredientRefs: Boolean = false
 )
 
 class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
@@ -165,65 +161,6 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                 _uiState.value = _uiState.value.copy(
                     isActivatingKey = false,
                     keyActivationMessage = msg
-                )
-            }
-        }
-    }
-
-    fun createTransferCode(context: Context) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isCreatingTransfer = true, transferMessage = null)
-            val repo = BackendRepository(context.applicationContext)
-            val result = repo.createTransferCode()
-            result.onSuccess { res ->
-                _uiState.value = _uiState.value.copy(
-                    isCreatingTransfer = false,
-                    transferCode = res.transferCode,
-                    transferExpiresIn = res.expiresInSeconds,
-                    transferMessage = "✅ ${AppLocaleManager.tr("Код переноса сгенерирован!", "Transfer code generated!")}"
-                )
-            }.onFailure { err ->
-                val msg = if (err is ApiException) {
-                    when (err.httpCode) {
-                        403 -> "❌ ${AppLocaleManager.tr("Перенос недоступен на бесплатном тарифе (нужен Pro/Ultra) или исчерпан лимит переносов (макс 2).", "Transfer unavailable on Free plan (Pro/Ultra required) or limit reached (max 2).")}"
-                        429 -> "❌ ${AppLocaleManager.tr("Заблокировано кулдауном. Попробуйте на следующей неделе.", "Cooldown active. Try next week.")}"
-                        else -> "❌ ${AppLocaleManager.tr("Ошибка:", "Error:")} ${err.message}"
-                    }
-                } else "❌ ${AppLocaleManager.tr("Ошибка сети:", "Network error:")} ${err.localizedMessage}"
-
-                _uiState.value = _uiState.value.copy(
-                    isCreatingTransfer = false,
-                    transferMessage = msg
-                )
-            }
-        }
-    }
-
-    fun claimTransferCode(context: Context, code: String) {
-        if (code.isBlank()) return
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isClaimingTransfer = true, transferMessage = null)
-            val repo = BackendRepository(context.applicationContext)
-            val result = repo.claimTransferCode(code.trim())
-            result.onSuccess { res ->
-                repo.getUserStatus(forceRefresh = true)
-                _uiState.value = _uiState.value.copy(
-                    isClaimingTransfer = false,
-                    transferMessage = "🎉 ${AppLocaleManager.tr("Подписка успешно перенесена на это устройство!", "Subscription successfully transferred to this device!")}"
-                )
-            }.onFailure { err ->
-                val msg = if (err is ApiException) {
-                    when (err.httpCode) {
-                        400 -> "❌ ${AppLocaleManager.tr("Неверный или просроченный код переноса", "Invalid or expired transfer code")}"
-                        403 -> "❌ ${AppLocaleManager.tr("Исчерпан лимит переносов подписки (максимум 2 раза)", "Subscription transfer limit reached (max 2 times)")}"
-                        429 -> "❌ ${AppLocaleManager.tr("Перенос заблокирован кулдауном (1 неделя)", "Transfer blocked by cooldown (1 week)")}"
-                        else -> "❌ ${AppLocaleManager.tr("Ошибка:", "Error:")} ${err.message}"
-                    }
-                } else "❌ ${AppLocaleManager.tr("Ошибка сети:", "Network error:")} ${err.localizedMessage}"
-
-                _uiState.value = _uiState.value.copy(
-                    isClaimingTransfer = false,
-                    transferMessage = msg
                 )
             }
         }
@@ -707,12 +644,17 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isImporting = true, message = null, error = null)
             try {
-                val recipeId = repository.importSingleRecipeJson(jsonStr)
+                val importedIds = repository.importRecipesJsonMerge(jsonStr)
+                val count = importedIds.size
                 _uiState.value = _uiState.value.copy(
                     isImporting = false,
-                    message = AppLocaleManager.tr("Рецепт успешно импортирован!", "Recipe successfully imported!")
+                    message = if (count > 1) {
+                        AppLocaleManager.tr("Импортировано рецептов: $count!", "Imported $count recipes!")
+                    } else {
+                        AppLocaleManager.tr("Рецепт успешно импортирован!", "Recipe successfully imported!")
+                    }
                 )
-                onSuccess(recipeId)
+                onSuccess(importedIds.firstOrNull() ?: 0L)
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isImporting = false,
@@ -1210,6 +1152,55 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                 _uiState.value = _uiState.value.copy(
                     isTestingDns = false,
                     dnsTestMessage = "❌ ${AppLocaleManager.tr("Ошибка DNS:", "DNS error:")} ${err.localizedMessage}"
+                )
+            }
+        }
+    }
+
+    fun runBatchLegacyTimerMigration(context: Context) {
+        if (_uiState.value.isMigratingLegacyTimers) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isMigratingLegacyTimers = true,
+                error = null
+            )
+            try {
+                val report = repository.migrateAllLegacyTimersWithReport(context.applicationContext)
+                _uiState.value = _uiState.value.copy(
+                    isMigratingLegacyTimers = false,
+                    legacyTimerMigrationReport = report
+                )
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isMigratingLegacyTimers = false,
+                    error = "${AppLocaleManager.tr("Ошибка миграции таймеров:", "Timer migration error:")} ${e.localizedMessage}"
+                )
+            }
+        }
+    }
+
+    fun dismissLegacyTimerMigrationReport() {
+        _uiState.value = _uiState.value.copy(legacyTimerMigrationReport = null)
+    }
+
+    fun migrateLegacyIngredientReferences() {
+        if (_uiState.value.isMigratingIngredientRefs) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isMigratingIngredientRefs = true, error = null)
+            try {
+                val updatedCount = repository.migrateLegacyIngredientReferences()
+                _uiState.value = _uiState.value.copy(
+                    isMigratingIngredientRefs = false,
+                    message = if (updatedCount > 0) {
+                        AppLocaleManager.tr("Обновлены ссылки ингредиентов в рецептах: $updatedCount", "Updated ingredient references in $updatedCount recipes")
+                    } else {
+                        AppLocaleManager.tr("Все ссылки ингредиентов уже актуальны", "All ingredient references are already up to date")
+                    }
+                )
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isMigratingIngredientRefs = false,
+                    error = "${AppLocaleManager.tr("Ошибка миграции ссылок:", "Reference migration error:")} ${e.localizedMessage}"
                 )
             }
         }

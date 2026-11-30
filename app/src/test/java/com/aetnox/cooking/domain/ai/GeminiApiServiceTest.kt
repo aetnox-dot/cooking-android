@@ -1,5 +1,6 @@
 package com.aetnox.cooking.domain.ai
 
+import com.aetnox.cooking.BuildConfig
 import com.aetnox.cooking.domain.parser.RecipeImportParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -10,7 +11,7 @@ class GeminiApiServiceTest {
 
     @Test
     fun testDefaultSettings() {
-        assertEquals("", GeminiSettingsManager.DEFAULT_API_KEY)
+        assertNotNull(BuildConfig.GEMINI_API_KEY)
         assertEquals("gemini-3.8-flash", GeminiSettingsManager.DEFAULT_MODEL)
         assertEquals("https://generativelanguage.googleapis.com", GeminiSettingsManager.DEFAULT_BASE_URL)
 

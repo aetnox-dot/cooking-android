@@ -227,41 +227,6 @@ object ErrorLocalizationManager {
                     else "Ключ уже был активирован"
                 }
 
-                ApiErrorCodes.TRANSFER_NO_SUBSCRIPTION -> {
-                    return if (isEnglish) "No active paid subscription on this device"
-                    else "На устройстве нет активной платной подписки"
-                }
-
-                ApiErrorCodes.INVALID_TRANSFER_CODE -> {
-                    return if (isEnglish) "Invalid, expired, or already used transfer code"
-                    else "Некорректный, истекший или уже использованный код переноса"
-                }
-
-                ApiErrorCodes.TRANSFER_SOURCE_NOT_FOUND -> {
-                    return if (isEnglish) "Source account not found"
-                    else "Исходный аккаунт не найден"
-                }
-
-                ApiErrorCodes.TRANSFER_SAME_DEVICE -> {
-                    return if (isEnglish) "Cannot transfer the subscription to the same device"
-                    else "Нельзя перенести подписку на то же устройство"
-                }
-
-                ApiErrorCodes.TRANSFER_SOURCE_EXPIRED -> {
-                    return if (isEnglish) "The subscription on the source device is no longer active"
-                    else "Подписка на исходном устройстве уже неактивна"
-                }
-
-                ApiErrorCodes.TRANSFER_COOLDOWN -> {
-                    return if (isEnglish) "Transfer is temporarily blocked by a 7-day cooldown"
-                    else "Перенос временно заблокирован (кулдаун 7 дней)"
-                }
-
-                ApiErrorCodes.TRANSFER_LIMIT_REACHED -> {
-                    return if (isEnglish) "Transfer limit reached (max 2)"
-                    else "Исчерпан лимит переносов подписки (максимум 2)"
-                }
-
                 ApiErrorCodes.RECIPE_TOO_LARGE -> {
                     return if (isEnglish) "Recipe is too large"
                     else "Рецепт слишком большой"
@@ -347,11 +312,6 @@ object ErrorLocalizationManager {
         if (httpCode == 404 && text.contains("Endpoint Not Found", ignoreCase = true)) {
             return if (isEnglish) "Endpoint Not Found"
             else "Запрашиваемый эндпоинт не найден"
-        }
-
-        if (text.contains("Transfer code", ignoreCase = true) || text.contains("transfer", ignoreCase = true)) {
-            return if (isEnglish) "Invalid, expired, or already used transfer code"
-            else "Некорректный, истекший или уже использованный код переноса"
         }
 
         if (text.contains("key", ignoreCase = true) || text.contains("Key", ignoreCase = true)) {

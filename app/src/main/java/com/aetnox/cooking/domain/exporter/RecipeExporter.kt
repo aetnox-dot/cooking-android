@@ -79,6 +79,23 @@ data class FullDatabaseExport(
     val authors: List<ExportableAuthor> = emptyList()
 )
 
+enum class RecipeTextStyle {
+    MESSENGER,
+    MARKDOWN,
+    COMPACT
+}
+
+data class RecipeTextFormatOptions(
+    val style: RecipeTextStyle = RecipeTextStyle.MESSENGER,
+    val includeMeta: Boolean = true,
+    val includeChefSheet: Boolean = true,
+    val includeNutrition: Boolean = true,
+    val includeNotes: Boolean = true,
+    val includeTags: Boolean = true,
+    val includeSource: Boolean = true,
+    val useCheckboxes: Boolean = false
+)
+
 object RecipeExporter {
 
     private val json = Json {
@@ -96,97 +113,248 @@ object RecipeExporter {
     fun formatHumanReadableText(
         recipeWithDetails: RecipeWithDetails,
         currentServings: Double = recipeWithDetails.recipe.baseServings,
-        isEnglish: Boolean = com.aetnox.cooking.ui.util.AppLocaleManager.isEnglish
+        isEnglish: Boolean = com.aetnox.cooking.ui.util.AppLocaleManager.isEnglish,
+        options: RecipeTextFormatOptions = RecipeTextFormatOptions()
     ): String {
         val recipe = recipeWithDetails.recipe
         val sb = StringBuilder()
+        val isMd = options.style == RecipeTextStyle.MARKDOWN
+        val isCompact = options.style == RecipeTextStyle.COMPACT
 
-        sb.append("📖 ").append(recipe.title).append("\n\n")
+        if (isMd) {
+            sb.append("# ").append(recipe.title).append("\n\n")
+        } else {
+            sb.append("📖 ").append(recipe.title).append("\n")
+            if (!isCompact) {
+                sb.append("━━━━━━━━━━━━━━━━━━━━\n")
+            }
+            sb.append("\n")
+        }
 
-        if ((recipe.prepTimeMinutes > 0) || (recipe.cookTimeMinutes > 0)) {
-            if (isEnglish) {
-                sb.append("⏱ Prep: ").append(recipe.prepTimeMinutes).append(" min | Cook: ").append(recipe.cookTimeMinutes).append(" min\n")
-            } else {
-                sb.append("⏱ Подготовка: ").append(recipe.prepTimeMinutes).append(" мин | Приготовление: ").append(recipe.cookTimeMinutes).append(" мин\n")
+        if (options.includeMeta) {
+            val totalMin = recipe.prepTimeMinutes + recipe.cookTimeMinutes
+            if (recipe.prepTimeMinutes > 0 || recipe.cookTimeMinutes > 0) {
+                val timeLine = if (isEnglish) {
+                    buildList {
+                        if (recipe.prepTimeMinutes > 0) add("Prep: ${recipe.prepTimeMinutes} min")
+                        if (recipe.cookTimeMinutes > 0) add("Cook: ${recipe.cookTimeMinutes} min")
+                        if (recipe.prepTimeMinutes > 0 && recipe.cookTimeMinutes > 0) add("Total: $totalMin min")
+                    }.joinToString(" • ")
+                } else {
+                    buildList {
+                        if (recipe.prepTimeMinutes > 0) add("Подготовка: ${recipe.prepTimeMinutes} мин")
+                        if (recipe.cookTimeMinutes > 0) add("Готовка: ${recipe.cookTimeMinutes} мин")
+                        if (recipe.prepTimeMinutes > 0 && recipe.cookTimeMinutes > 0) add("Всего: $totalMin мин")
+                    }.joinToString(" • ")
+                }
+                sb.append(if (isMd) "- **$timeLine**\n" else "⏱ $timeLine\n")
+            }
+
+            if (recipe.servingsEnabled) {
+                val pcs = UnitConverter.formatAmount(currentServings, "шт")
+                val yieldUnit = if (isEnglish && recipe.yieldUnit == "порций") "servings" else recipe.yieldUnit
+                if (isEnglish) {
+                    sb.append(if (isMd) "- **Servings:** $pcs $yieldUnit\n" else "🍽 Servings: $pcs $yieldUnit\n")
+                } else {
+                    sb.append(if (isMd) "- **Порций:** $pcs $yieldUnit\n" else "🍽 Порций: $pcs $yieldUnit\n")
+                }
             }
         }
 
-        if (recipe.servingsEnabled) {
-            val pcs = UnitConverter.formatAmount(currentServings, "шт")
-            val yieldUnit = if (isEnglish && recipe.yieldUnit == "порций") "servings" else recipe.yieldUnit
-            if (isEnglish) {
-                sb.append("🍽 Servings: ").append(pcs).append(" ").append(yieldUnit).append("\n")
-            } else {
-                sb.append("🍽 Порций: ").append(pcs).append(" ").append(yieldUnit).append("\n")
+        if (!isCompact && options.includeNutrition) {
+            val kbzh = buildList {
+                recipe.calories?.let { add("${UnitConverter.formatAmount(it, "г")} ${if (isEnglish) "kcal" else "ккал"}") }
+                recipe.protein?.let { add("${if (isEnglish) "P" else "Б"}: ${UnitConverter.formatAmount(it, "г")}") }
+                recipe.fat?.let { add("${if (isEnglish) "F" else "Ж"}: ${UnitConverter.formatAmount(it, "г")}") }
+                recipe.carbs?.let { add("${if (isEnglish) "C" else "У"}: ${UnitConverter.formatAmount(it, "г")}") }
+            }
+            if (kbzh.isNotEmpty()) {
+                val line = kbzh.joinToString(" • ")
+                if (isMd) {
+                    sb.append(if (isEnglish) "- **Nutrition:** $line\n" else "- **КБЖУ:** $line\n")
+                } else {
+                    sb.append(if (isEnglish) "📊 Nutrition: $line\n" else "📊 КБЖУ: $line\n")
+                }
             }
         }
 
-        val ingTitle = if (isEnglish) "\n🛒 Ingredients:\n" else "\n🛒 Ингредиенты:\n"
-        sb.append(ingTitle)
-
-        val grouped = recipeWithDetails.ingredients.groupBy { it.groupName.trim() }
-        grouped.forEach { (groupName, list) ->
-            if (groupName.isNotEmpty()) {
-                sb.append("\n📌 ").append(groupName).append(":\n")
+        if (recipeWithDetails.ingredients.isNotEmpty()) {
+            val ingHeader = when {
+                isMd && isEnglish -> "\n## Ingredients\n\n"
+                isMd -> "\n## Ингредиенты\n\n"
+                isEnglish -> "\n🛒 Ingredients:\n"
+                else -> "\n🛒 Ингредиенты:\n"
             }
-            for (ing in list) {
-                val formattedAmt = UnitConverter.scaleAndFormatAmount(
-                    amount = ing.amount,
-                    fromUnit = ing.unit,
-                    toUnit = ing.selectedUnit,
-                    baseServings = recipe.baseServings,
-                    currentServings = currentServings,
-                    ingredientName = ing.name,
-                    customGramsPerUnit = ing.gramsPerUnit
-                )
-                val displayUnit = UnitConverter.formatUnitForDisplay(ing.selectedUnit, isEnglish)
-                sb.append("• ").append(ing.name)
-                if (formattedAmt.isNotEmpty()) {
-                    sb.append(" — ").append(formattedAmt).append(" ").append(displayUnit)
+            sb.append(ingHeader)
+
+            val bullet = when {
+                isMd && options.useCheckboxes -> "- [ ] "
+                isMd -> "- "
+                options.useCheckboxes -> "☐ "
+                else -> "• "
+            }
+
+            val grouped = recipeWithDetails.ingredients.groupBy { it.groupName.trim() }
+            grouped.forEach { (groupName, list) ->
+                if (groupName.isNotEmpty()) {
+                    sb.append(
+                        when {
+                            isMd -> "\n### $groupName\n"
+                            else -> "\n📌 $groupName:\n"
+                        }
+                    )
                 }
-                if (ing.note.isNotBlank()) {
-                    sb.append(" (").append(ing.note).append(")")
+                for (ing in list) {
+                    val formattedAmt = UnitConverter.scaleAndFormatAmount(
+                        amount = ing.amount,
+                        fromUnit = ing.unit,
+                        toUnit = ing.selectedUnit,
+                        baseServings = recipe.baseServings,
+                        currentServings = currentServings,
+                        ingredientName = ing.name,
+                        customGramsPerUnit = ing.gramsPerUnit
+                    )
+                    val displayUnit = UnitConverter.formatUnitForDisplay(ing.selectedUnit, isEnglish)
+                    sb.append(bullet)
+                    sb.append(if (isMd) "**${ing.name}**" else ing.name)
+                    if (formattedAmt.isNotEmpty()) {
+                        sb.append(" — ").append(formattedAmt).append(" ").append(displayUnit)
+                    }
+                    if (ing.note.isNotBlank()) {
+                        sb.append(" (").append(ing.note).append(")")
+                    }
+                    sb.append("\n")
                 }
-                sb.append("\n")
             }
         }
 
         if (recipeWithDetails.steps.isNotEmpty()) {
-            val stepsTitle = if (isEnglish) "\n👨‍🍳 Cooking steps:\n" else "\n👨‍🍳 Приготовление:\n"
-            sb.append(stepsTitle)
+            val stepsHeader = when {
+                isMd && isEnglish -> "\n## Instructions\n\n"
+                isMd -> "\n## Приготовление\n\n"
+                isEnglish -> "\n👨‍🍳 Cooking steps:\n"
+                else -> "\n👨‍🍳 Приготовление:\n"
+            }
+            sb.append(stepsHeader)
             recipeWithDetails.steps.sortedBy { it.stepNumber }.forEach { step ->
-                val cleanInstruction = step.instructionText.replace(Regex("""@\[([^]]+)\]"""), "$1")
+                val cleanInstruction = com.aetnox.cooking.domain.parser.StepTokenParser.formatForPlainText(
+                    step.instructionText,
+                    isEnglish = isEnglish
+                )
                 sb.append(step.stepNumber).append(". ").append(cleanInstruction).append("\n")
+                if (!isCompact) sb.append("\n")
             }
         }
 
-        if (recipe.notes.isNotBlank()) {
-            val notesTitle = if (isEnglish) "\n💡 Notes:\n" else "\n💡 Заметки:\n"
-            sb.append(notesTitle).append(recipe.notes).append("\n")
+        if (!isCompact && options.includeChefSheet) {
+            val chefLines = buildList {
+                if (recipe.chefHeatingType.isNotBlank()) add("${if (isEnglish) "Heat" else "Нагрев"}: ${recipe.chefHeatingType}")
+                if (recipe.chefTemperature.isNotBlank()) add("${if (isEnglish) "Temp" else "Температура"}: ${recipe.chefTemperature}")
+                if (recipe.chefTiming.isNotBlank()) add("${if (isEnglish) "Timing" else "Тайминг"}: ${recipe.chefTiming}")
+                if (recipe.chefReadinessSign.isNotBlank()) add("${if (isEnglish) "Readiness" else "Готовность"}: ${recipe.chefReadinessSign}")
+            }
+            if (chefLines.isNotEmpty()) {
+                if (isMd) {
+                    sb.append(if (isEnglish) "\n## Chef's Cheat Sheet\n" else "\n## Шпаргалка шефа\n")
+                    chefLines.forEach { sb.append("> $it\n") }
+                } else {
+                    sb.append(if (isEnglish) "\n🔥 Chef's Sheet:\n" else "\n🔥 Шпаргалка шефа:\n")
+                    chefLines.forEach { sb.append("• $it\n") }
+                }
+            }
         }
 
-        if (recipe.sourceUrl.isNotBlank()) {
+        if (!isCompact && options.includeNotes) {
+            if (recipe.notes.isNotBlank()) {
+                val notesTitle = when {
+                    isMd && isEnglish -> "\n## Notes\n"
+                    isMd -> "\n## Заметки\n"
+                    isEnglish -> "\n💡 Notes:\n"
+                    else -> "\n💡 Заметки:\n"
+                }
+                sb.append(notesTitle).append(recipe.notes.trim()).append("\n")
+            }
+            if (recipe.postCookNote.isNotBlank()) {
+                val postTitle = when {
+                    isMd && isEnglish -> "\n## Post-Cook Notes\n"
+                    isMd -> "\n## Выводы после готовки\n"
+                    isEnglish -> "\n📝 Post-cook notes:\n"
+                    else -> "\n📝 После готовки:\n"
+                }
+                sb.append(postTitle).append(recipe.postCookNote.trim()).append("\n")
+            }
+        }
+
+        if (!isCompact && options.includeTags && recipeWithDetails.tags.isNotEmpty()) {
+            val tagLine = recipeWithDetails.tags.joinToString(" ") { "#${it.name.trim().replace(" ", "_")}" }
+            sb.append("\n").append(tagLine).append("\n")
+        }
+
+        if (!isCompact && options.includeSource && recipe.sourceUrl.isNotBlank()) {
             val sourceTitle = if (isEnglish) "\n🔗 Source: " else "\n🔗 Источник: "
-            sb.append(sourceTitle).append(recipe.sourceUrl).append("\n")
+            sb.append(sourceTitle).append(recipe.sourceUrl.trim()).append("\n")
         }
 
         return sb.toString().trim()
     }
 
-    fun exportSingleRecipeToJson(recipeWithDetails: RecipeWithDetails): String {
+    fun formatMultipleRecipesText(
+        items: List<Pair<RecipeWithDetails, Double>>,
+        options: RecipeTextFormatOptions = RecipeTextFormatOptions(),
+        isEnglish: Boolean = com.aetnox.cooking.ui.util.AppLocaleManager.isEnglish
+    ): String {
+        val separator = if (options.style == RecipeTextStyle.MARKDOWN) "\n\n---\n\n" else "\n\n════════════════════\n\n"
+        return items.joinToString(separator) { (details, servings) ->
+            formatHumanReadableText(
+                recipeWithDetails = details,
+                currentServings = servings,
+                isEnglish = isEnglish,
+                options = options
+            )
+        }
+    }
+
+    fun exportSingleRecipeToJson(recipeWithDetails: RecipeWithDetails, prettyPrint: Boolean = false): String {
         val exportable = recipeToExportable(recipeWithDetails)
-        return compactJson.encodeToString(exportable)
+        return if (prettyPrint) json.encodeToString(exportable) else compactJson.encodeToString(exportable)
+    }
+
+    fun exportMultipleRecipesToJson(recipes: List<RecipeWithDetails>, prettyPrint: Boolean = true): String {
+        val exportList = recipes.map { recipeToExportable(it) }
+        val dbExport = FullDatabaseExport(recipes = exportList)
+        return if (prettyPrint) json.encodeToString(dbExport) else compactJson.encodeToString(dbExport)
     }
 
     fun createRecipeShareFileUri(context: android.content.Context, recipeWithDetails: RecipeWithDetails): android.net.Uri? {
         return try {
-            val jsonStr = exportSingleRecipeToJson(recipeWithDetails)
+            val jsonStr = exportSingleRecipeToJson(recipeWithDetails, prettyPrint = true)
             val cacheDir = java.io.File(context.cacheDir, "recipes").apply { mkdirs() }
             val sanitizeName = recipeWithDetails.recipe.title
                 .replace(Regex("[^a-zA-Zа-яА-Я0-9_]"), "_")
                 .take(30)
                 .ifBlank { "recipe" }
             val file = java.io.File(cacheDir, "$sanitizeName.json")
+            file.writeText(jsonStr)
+            androidx.core.content.FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun createRecipesBatchShareFileUri(
+        context: android.content.Context,
+        recipes: List<RecipeWithDetails>,
+        fileNamePrefix: String = "Cookin_Recipes"
+    ): android.net.Uri? {
+        return try {
+            val jsonStr = exportMultipleRecipesToJson(recipes, prettyPrint = true)
+            val cacheDir = java.io.File(context.cacheDir, "recipes").apply { mkdirs() }
+            val timeStamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.getDefault()).format(java.util.Date())
+            val file = java.io.File(cacheDir, "${fileNamePrefix}_$timeStamp.json")
             file.writeText(jsonStr)
             androidx.core.content.FileProvider.getUriForFile(
                 context,

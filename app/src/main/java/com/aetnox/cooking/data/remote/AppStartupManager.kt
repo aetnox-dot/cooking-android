@@ -53,6 +53,8 @@ object AppStartupManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessionDismissedAnnouncementIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    @Volatile
+    private var lastConfigRefreshMs: Long = 0L
 
     /** Идентификаторы модулей техработ — как на сервере (§2.1 документации). */
     val MAINTENANCE_MODULES = listOf(
@@ -177,6 +179,60 @@ object AppStartupManager {
             .replace("<name>", moduleTitle(moduleName))
     }
 
+    /** Доступен ли конкретный ИИ-модуль на бэкенде прямо сейчас (без учёта личного ключа Gemini). */
+    fun isBackendAiAvailable(
+        isAssistant: Boolean = false,
+        isSearch: Boolean = false
+    ): Boolean {
+        val module = when {
+            isSearch -> "ai_search"
+            isAssistant -> "ai_assistant"
+            else -> "ai_parse"
+        }
+        if (maintenanceBlockReason(module) != null) return false
+        return when {
+            isSearch -> _startupState.value.aiSearchEnabled
+            isAssistant -> _startupState.value.assistantEnabled
+            else -> _startupState.value.parseEnabled
+        }
+    }
+
+    /**
+     * Актуализирует `/app/config` при устаревшей блокировке и проверяет доступность ИИ.
+     * Если [allowPersonalGeminiFallback] == true и настроен личный ключ Gemini,
+     * серверные техработы или выключенные серверные фичи не блокируют локальный канал Gemini.
+     */
+    suspend fun ensureNetworkAiReady(
+        context: Context,
+        isAssistant: Boolean = false,
+        isSearch: Boolean = false,
+        allowPersonalGeminiFallback: Boolean = false
+    ): Pair<Boolean, String> {
+        val isOnlineNow = NetworkObserver.isOnline(context)
+        updateOnlineStatus(isOnlineNow)
+        if (!isOnlineNow) {
+            return Pair(false, "📡 " + com.aetnox.cooking.ui.util.AppLocaleManager.tr("Нет подключения к сети. Проверьте Wi-Fi или мобильный интернет.", "No network connection. Check your Wi-Fi or mobile internet."))
+        }
+        if (com.aetnox.cooking.domain.net.ExperimentalSettingsManager.isAiDisabled(context)) {
+            return Pair(false, "⛔ " + com.aetnox.cooking.ui.util.AppLocaleManager.tr("ИИ полностью отключён в экспериментальных настройках.", "AI is completely disabled in experimental settings."))
+        }
+        val hasPersonalKey = allowPersonalGeminiFallback &&
+            com.aetnox.cooking.domain.ai.GeminiSettingsManager.getSettings(context).apiKey.isNotBlank()
+
+        if (!isBackendAiAvailable(isAssistant = isAssistant, isSearch = isSearch) || _startupState.value.configFetchFailed) {
+            val now = System.currentTimeMillis()
+            if (now - lastConfigRefreshMs > 5_000L) {
+                refreshAppConfig(context)
+            }
+        }
+
+        if (hasPersonalKey) {
+            return Pair(true, "")
+        }
+
+        return canUseNetworkAi(context, isAssistant = isAssistant, isSearch = isSearch)
+    }
+
     /** Проверка перед вызовом ИИ: блокирует запрос до отправки на сервер при техработах, отключенной функции или отсутствии сети. */
     fun canUseNetworkAi(
         context: Context,
@@ -196,13 +252,13 @@ object AppStartupManager {
         }
         maintenanceBlockReason(module)?.let { return Pair(false, "🛠 $it") }
         if (isSearch && !_startupState.value.aiSearchEnabled) {
-            return Pair(false, "🛠 " + com.aetnox.cooking.ui.util.AppLocaleManager.tr("ИИ-поиск временно отключен на сервере.", "AI search is temporarily disabled on the server."))
+            return Pair(false, "⚠️ " + com.aetnox.cooking.ui.util.AppLocaleManager.tr("ИИ-поиск отключён в настройках сервера.", "AI search is disabled in server settings."))
         }
         if (isAssistant && !_startupState.value.assistantEnabled) {
-            return Pair(false, "🛠 " + com.aetnox.cooking.ui.util.AppLocaleManager.tr("Кухонный ассистент временно отключен на сервере.", "The cooking assistant is temporarily disabled on the server."))
+            return Pair(false, "⚠️ " + com.aetnox.cooking.ui.util.AppLocaleManager.tr("Кухонный ассистент отключён в настройках сервера (можно указать свой ключ Gemini в Настройках).", "The cooking assistant is disabled in server settings (you can set your own Gemini key in Settings)."))
         }
         if (!isAssistant && !isSearch && !_startupState.value.parseEnabled) {
-            return Pair(false, "🛠 " + com.aetnox.cooking.ui.util.AppLocaleManager.tr("Оцифровка рецептов ИИ временно отключена на сервере.", "AI recipe digitizing is temporarily disabled on the server."))
+            return Pair(false, "⚠️ " + com.aetnox.cooking.ui.util.AppLocaleManager.tr("Оцифровка рецептов ИИ отключена в настройках сервера (можно указать свой ключ Gemini в Настройках).", "AI recipe digitizing is disabled in server settings (you can set your own Gemini key in Settings)."))
         }
         return Pair(true, "")
     }
@@ -339,11 +395,15 @@ object AppStartupManager {
      * Используется и на старте, и в refreshAppConfig.
      */
     private suspend fun applyAppConfig(context: Context, config: AppConfigResponse) {
+        lastConfigRefreshMs = System.currentTimeMillis()
         val parseEnabled = config.features?.parseEnabled ?: true
         val assistantEnabled = config.features?.assistantEnabled ?: true
         val aiSearchEnabled = config.features?.aiSearchEnabled ?: true
         val feedbackEnabled = config.features?.feedbackEnabled ?: true
         val googleAuthEnabled = config.features?.googleAuthEnabled ?: false
+        config.translationModel?.let { tm ->
+            com.aetnox.cooking.domain.translation.HyTranslationModelManager.saveRemoteModelConfig(context, tm)
+        }
 
         // Объявление обрабатываем ДО ранних возвратов, чтобы оно сохранялось и при техработах.
         processAnnouncement(context, config.announcement)

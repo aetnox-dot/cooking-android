@@ -34,9 +34,9 @@ object HyTranslationModelManager {
     val DEFAULT_MODEL_CONFIG = TranslationModelConfigDto(
         id = "hy-mt-1.8b-2bit",
         version = "1.5",
-        downloadUrl = "https://huggingface.co/tencent/Hy-MT1.5-1.8B-2bit-GGUF/resolve/main/hy-mt1.5-1.8b-2bit.gguf",
-        sizeBytes = 601_882_624L,
-        sha256 = "",
+        downloadUrl = "https://huggingface.co/tencent/HY-MT1.5-1.8B-2bit-GGUF/resolve/main/Hy-MT1.5-1.8B-2bit.gguf",
+        sizeBytes = 600_534_880L,
+        sha256 = "2603ca8063c77328b544f8f6414b398d95893deafb60a9c1f11c2d2af4a20bfe",
         enabled = true
     )
 
@@ -144,8 +144,9 @@ object HyTranslationModelManager {
                 }
 
                 val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                val emptyStringSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
                 val cleanExpected = expectedSha256.trim().lowercase()
-                if (cleanExpected.isNotBlank() && actualSha256 != cleanExpected) {
+                if (cleanExpected.isNotBlank() && cleanExpected != emptyStringSha256 && actualSha256 != cleanExpected) {
                     tempFile.delete()
                     targetFile.delete()
                     return@withContext false

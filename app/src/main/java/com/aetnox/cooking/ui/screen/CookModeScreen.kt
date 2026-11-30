@@ -2088,6 +2088,10 @@ fun CookModeScreen(
                                     AppLocaleManager.tr("Рецепт переведён!", "Recipe translated!"),
                                     Toast.LENGTH_SHORT
                                 ).show()
+                            } else {
+                                val errMsg = viewModel.uiState.value.translationError
+                                    ?: AppLocaleManager.tr("Не удалось перевести рецепт", "Failed to translate recipe")
+                                Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
                             }
                         }
                     },

@@ -102,4 +102,36 @@ class CookinV2FeaturesTest {
         assertTrue(!masked.contains("__tok_0__"))
         assertTrue(!masked.contains("__tok_1__"))
     }
+
+    @Test
+    fun `unmaskProtectedTokens translates legacy refs, timer labels and handles cyrillic homoglyphs`() {
+        val original = "Добавить @[Мука (Тесто)] и поставить #[15min|Выпекать/5min|Остудить]"
+        val (_, map) = com.aetnox.cooking.domain.translation.RecipeTranslator.maskProtectedTokens(original)
+        // Имитация искажения плейсхолдеров ML Kit (кириллица ТОК + одиночное подчёркивание)
+        val mlKitOut = "Add _ТОК_0__ and set __ток_1__"
+        val restored = com.aetnox.cooking.domain.translation.RecipeTranslator.unmaskProtectedTokens(
+            text = mlKitOut,
+            map = map,
+            legacyIngredientTranslations = mapOf("мука" to "Flour"),
+            timerLabelTranslations = mapOf("Выпекать" to "Bake", "Остудить" to "Cool")
+        )
+        assertEquals("Add @[Flour (Тесто)] and set #[15min|Bake/5min|Cool]", restored)
+    }
+
+    @Test
+    fun `parseHyMtOutput ignores non-key prefixes like In or So inside steps`() {
+        val raw = """
+            T: Apple Pie
+            I0: Apples
+            S1: Peel apples.
+            In: a bowl, mix sugar.
+            So: bake it well.
+            G0: dessert
+        """.trimIndent()
+        val parsed = com.aetnox.cooking.domain.translation.RecipeTranslator.parseHyMtOutput(raw)
+        assertEquals("Apple Pie", parsed["T"])
+        assertEquals("Apples", parsed["I0"])
+        assertEquals("Peel apples. In: a bowl, mix sugar. So: bake it well.", parsed["S1"])
+        assertEquals("dessert", parsed["G0"])
+    }
 }

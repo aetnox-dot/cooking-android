@@ -279,6 +279,7 @@ class RecipeRepository(
         recipeId: Long,
         targetLang: String
     ): Result<Unit> {
+        return try {
         val recipeWithDetails = recipeDao.getRecipeWithDetailsByIdSync(recipeId)
             ?: return Result.failure(IllegalStateException("Recipe not found"))
 
@@ -292,8 +293,16 @@ class RecipeRepository(
                 append(" ")
                 append(recipeWithDetails.steps.take(3).joinToString(" ") { it.instructionText })
             }
-            val sourceLang = com.aetnox.cooking.domain.translation.RecipeTranslator.identifyLanguage(fullText)
-                ?: return Result.failure(IllegalStateException("Language could not be identified"))
+            val rawLang = com.aetnox.cooking.domain.translation.RecipeTranslator.identifyLanguage(fullText)
+            val sourceLang = rawLang?.let { com.google.mlkit.nl.translate.TranslateLanguage.fromLanguageTag(it) }
+                ?: return Result.failure(
+                    IllegalStateException(
+                        com.aetnox.cooking.ui.util.AppLocaleManager.tr(
+                            "Не удалось определить язык рецепта",
+                            "Could not identify recipe language"
+                        )
+                    )
+                )
             if (sourceLang == targetLang) return Result.success(Unit)
 
             val dlSource = com.aetnox.cooking.domain.translation.MlKitLanguageManager.downloadModel(sourceLang)
@@ -338,7 +347,12 @@ class RecipeRepository(
             tags = batch.tagsEn.ifEmpty { recipeWithDetails.tags.map { it.name } }
         )
 
-        return Result.success(Unit)
+        Result.success(Unit)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
     }
 
     suspend fun updateRecipeCartStatus(recipeId: Long, isInCart: Boolean) {

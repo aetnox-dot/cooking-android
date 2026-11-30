@@ -29,6 +29,52 @@ void release_cached_model() {
         g_cached_model_path.clear();
     }
 }
+    // Конвертация UTF-8 в UTF-16 с безопасным пропуском битых/оборванных хвостов,
+    // чтобы env->NewString не падал на 4-байтовых эмодзи и неполных токенах.
+    std::vector<jchar> utf8_to_utf16(const std::string & s) {
+        std::vector<jchar> out;
+        out.reserve(s.size());
+        size_t i = 0;
+        const size_t len = s.size();
+        while (i < len) {
+            uint8_t c = static_cast<uint8_t>(s[i]);
+            uint32_t cp = 0;
+            size_t seq_len = 0;
+            if (c < 0x80) {
+                cp = c;
+                seq_len = 1;
+            } else if ((c & 0xE0) == 0xC0) {
+                if (i + 1 >= len) break;
+                cp = ((c & 0x1F) << 6) | (static_cast<uint8_t>(s[i + 1]) & 0x3F);
+                seq_len = 2;
+            } else if ((c & 0xF0) == 0xE0) {
+                if (i + 2 >= len) break;
+                cp = ((c & 0x0F) << 12) |
+                     ((static_cast<uint8_t>(s[i + 1]) & 0x3F) << 6) |
+                     (static_cast<uint8_t>(s[i + 2]) & 0x3F);
+                seq_len = 3;
+            } else if ((c & 0xF8) == 0xF0) {
+                if (i + 3 >= len) break;
+                cp = ((c & 0x07) << 18) |
+                     ((static_cast<uint8_t>(s[i + 1]) & 0x3F) << 12) |
+                     ((static_cast<uint8_t>(s[i + 2]) & 0x3F) << 6) |
+                     (static_cast<uint8_t>(s[i + 3]) & 0x3F);
+                seq_len = 4;
+            } else {
+                ++i;
+                continue;
+            }
+            if (cp <= 0xFFFF) {
+                out.push_back(static_cast<jchar>(cp));
+            } else {
+                cp -= 0x10000;
+                out.push_back(static_cast<jchar>(0xD800 + (cp >> 10)));
+                out.push_back(static_cast<jchar>(0xDC00 + (cp & 0x3FF)));
+            }
+            i += seq_len;
+        }
+        return out;
+    }
 } // namespace
 
 extern "C" JNIEXPORT void JNICALL
@@ -89,9 +135,10 @@ Java_com_aetnox_cooking_domain_translation_HyMtNativeEngine_nativeTranslate(
     }
 
     const int safeMaxTokens = std::max(16, static_cast<int>(maxNewTokens));
+    const uint32_t batchSize = static_cast<uint32_t>(std::min(n_prompt, 512));
     llama_context_params cparams = llama_context_default_params();
     cparams.n_ctx = static_cast<uint32_t>(n_prompt + safeMaxTokens + 32);
-    cparams.n_batch = static_cast<uint32_t>(std::min(n_prompt, 512));
+    cparams.n_batch = batchSize;
     cparams.n_threads = 4;
     cparams.n_threads_batch = 4;
 
@@ -106,9 +153,18 @@ Java_com_aetnox_cooking_domain_translation_HyMtNativeEngine_nativeTranslate(
     llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
 
     std::string output;
-    llama_batch batch = llama_batch_get_one(prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()));
+    bool decodeOk = true;
+    for (int offset = 0; offset < n_prompt; offset += static_cast<int>(batchSize)) {
+        const int chunkLen = std::min(static_cast<int>(batchSize), n_prompt - offset);
+        llama_batch batch = llama_batch_get_one(prompt_tokens.data() + offset, chunkLen);
+        if (llama_decode(ctx, batch) != 0) {
+            LOGE("llama_decode failed on prompt chunk at offset %d", offset);
+            decodeOk = false;
+            break;
+        }
+    }
 
-    if (llama_decode(ctx, batch) == 0) {
+    if (decodeOk) {
         for (int i = 0; i < safeMaxTokens; ++i) {
             llama_token next_tok = llama_sampler_sample(smpl, ctx, -1);
             if (llama_vocab_is_eog(vocab, next_tok)) {
@@ -119,8 +175,8 @@ Java_com_aetnox_cooking_domain_translation_HyMtNativeEngine_nativeTranslate(
             if (n > 0) {
                 output.append(buf, n);
             }
-            batch = llama_batch_get_one(&next_tok, 1);
-            if (llama_decode(ctx, batch) != 0) {
+            llama_batch next_batch = llama_batch_get_one(&next_tok, 1);
+            if (llama_decode(ctx, next_batch) != 0) {
                 break;
             }
         }
@@ -129,5 +185,6 @@ Java_com_aetnox_cooking_domain_translation_HyMtNativeEngine_nativeTranslate(
     llama_sampler_free(smpl);
     llama_free(ctx);
 
-    return env->NewStringUTF(output.c_str());
+    const std::vector<jchar> utf16 = utf8_to_utf16(output);
+    return env->NewString(utf16.data(), static_cast<jsize>(utf16.size()));
 }

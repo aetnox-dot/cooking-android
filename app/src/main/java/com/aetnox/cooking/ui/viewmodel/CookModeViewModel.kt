@@ -105,7 +105,8 @@ data class AssistantMessage(
 class CookModeViewModel(
     val repository: RecipeRepository,
     private val recipeId: Long,
-    initialRecipe: RecipeWithDetails? = null
+    initialRecipe: RecipeWithDetails? = null,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     private val initialSession = ActiveCookingManager.getSessionForRecipe(recipeId)
@@ -123,6 +124,17 @@ class CookModeViewModel(
     init {
         loadRecipe()
         observeActiveTimers()
+        if (appContext != null) {
+            viewModelScope.launch {
+                com.aetnox.cooking.data.local.AppSettingsManager.getSettingsFlow(appContext).collect { settings ->
+                    _uiState.update { it.copy(appSettings = settings) }
+                }
+            }
+        }
+    }
+
+    fun updateAppSettings(settings: com.aetnox.cooking.data.local.AppSettings) {
+        _uiState.update { it.copy(appSettings = settings) }
     }
 
     private fun observeActiveTimers() {
@@ -316,10 +328,10 @@ class CookModeViewModel(
         ActiveCookingManager.resetTimer(context, recipeId, stepNumber)
     }
 
-    fun translateRecipe(context: Context, onComplete: (Boolean) -> Unit) {
+    fun translateRecipe(context: Context, targetLanguage: String? = null, onComplete: (Boolean) -> Unit) {
         viewModelScope.launch {
             _uiState.update { it.copy(isTranslating = true, translationError = null) }
-            val targetLang = if (_uiState.value.appSettings.readingLanguage.isBlank() || _uiState.value.appSettings.readingLanguage == "system") {
+            val targetLang = targetLanguage ?: if (_uiState.value.appSettings.readingLanguage.isBlank() || _uiState.value.appSettings.readingLanguage == "system") {
                 java.util.Locale.getDefault().language
             } else {
                 _uiState.value.appSettings.readingLanguage
@@ -644,11 +656,12 @@ class CookModeViewModel(
     class Factory(
         private val repository: RecipeRepository,
         private val recipeId: Long,
-        private val initialRecipe: RecipeWithDetails? = null
+        private val initialRecipe: RecipeWithDetails? = null,
+        private val appContext: Context? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return CookModeViewModel(repository, recipeId, initialRecipe) as T
+            return CookModeViewModel(repository, recipeId, initialRecipe, appContext) as T
         }
     }
 

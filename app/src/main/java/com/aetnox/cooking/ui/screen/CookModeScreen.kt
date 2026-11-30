@@ -72,6 +72,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -417,25 +419,19 @@ fun CookModeScreen(
     var showTopMenu by remember { mutableStateOf(false) }
     var showTranslateWarningDialog by remember { mutableStateOf(false) }
 
-    val targetLang = remember(uiState.appSettings.readingLanguage) {
-        if (uiState.appSettings.readingLanguage.isBlank() || uiState.appSettings.readingLanguage == "system") {
+    val appSettingsFlow = remember(context) { com.aetnox.cooking.data.local.AppSettingsManager.getSettingsFlow(context) }
+    val observedSettings by appSettingsFlow.collectAsState(initial = uiState.appSettings)
+    val effectiveReadingLang = observedSettings.readingLanguage
+
+    val targetLang = remember(effectiveReadingLang) {
+        if (effectiveReadingLang.isBlank() || effectiveReadingLang == "system") {
             java.util.Locale.getDefault().language
         } else {
-            uiState.appSettings.readingLanguage
+            effectiveReadingLang
         }
     }
     val detectedLang = uiState.detectedLanguage
     val canTranslate = detectedLang != null && detectedLang != targetLang
-
-    var isSourceModelDownloaded by remember(detectedLang) { mutableStateOf(true) }
-
-    LaunchedEffect(detectedLang) {
-        if (!detectedLang.isNullOrBlank() && detectedLang != "en") {
-            isSourceModelDownloaded = com.aetnox.cooking.domain.translation.MlKitLanguageManager.isModelDownloaded(detectedLang)
-        } else {
-            isSourceModelDownloaded = true
-        }
-    }
 
     Scaffold(
         topBar = {
@@ -510,18 +506,16 @@ fun CookModeScreen(
                                 expanded = showTopMenu,
                                 onDismissRequest = { showTopMenu = false }
                             ) {
-                                if (canTranslate) {
-                                    DropdownMenuItem(
-                                        text = { Text(AppLocaleManager.tr("Перевести рецепт", "Translate recipe")) },
-                                        leadingIcon = {
-                                            Icon(Icons.Default.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                        },
-                                        onClick = {
-                                            showTopMenu = false
-                                            showTranslateWarningDialog = true
-                                        }
-                                    )
-                                }
+                                DropdownMenuItem(
+                                    text = { Text(AppLocaleManager.tr("Перевести рецепт", "Translate recipe")) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    },
+                                    onClick = {
+                                        showTopMenu = false
+                                        showTranslateWarningDialog = true
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text(AppLocaleManager.tr("Hands-Free голос («Cookin»)", "Hands-Free Voice («Cookin»)")) },
                                     leadingIcon = {
@@ -1942,6 +1936,7 @@ fun CookModeScreen(
     }
 
     if (uiState.isTranslating) {
+        val currentEngine = remember { com.aetnox.cooking.domain.translation.HyTranslationModelManager.getEngineMode(context) }
         AlertDialog(
             onDismissRequest = {},
             title = { Text(AppLocaleManager.tr("Перевод рецепта...", "Translating Recipe...")) },
@@ -1952,8 +1947,13 @@ fun CookModeScreen(
                     modifier = Modifier.padding(vertical = 8.dp)
                 ) {
                     com.aetnox.cooking.ui.theme.CookinLoadingIndicator()
+                    val transProgressText = if (currentEngine == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
+                        AppLocaleManager.tr("Локальный перевод нейросетью HY-MT...", "Local HY-MT neural translation...")
+                    } else {
+                        AppLocaleManager.tr("Локальный перевод через ML Kit (~30 МБ)...", "Local ML Kit translation (~30 MB)...")
+                    }
                     Text(
-                        text = AppLocaleManager.tr("Локальный перевод через ML Kit (~30 МБ)...", "Local ML Kit translation (~30 MB)..."),
+                        text = transProgressText,
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -1963,46 +1963,126 @@ fun CookModeScreen(
     }
 
     if (showTranslateWarningDialog) {
+        val currentEngine = remember { com.aetnox.cooking.domain.translation.HyTranslationModelManager.getEngineMode(context) }
+        val isHyDownloaded = remember { com.aetnox.cooking.domain.translation.HyTranslationModelManager.isModelDownloaded(context) }
         val detectedDisplayName = if (!detectedLang.isNullOrBlank()) {
             com.aetnox.cooking.domain.translation.MlKitLanguageManager.getLanguageDisplayName(detectedLang, AppLocaleManager.isEnglish)
-        } else ""
-
-        val dialogText = if (!isSourceModelDownloaded) {
-            AppLocaleManager.tr(
-                "Для перевода этого рецепта нужно скачать языковой пакет ($detectedDisplayName) весом ~30 МБ.\n\nАвтоматический перевод через Google Translate (ML Kit) может исказить названия ингредиентов, граммовки или смысл рецепта. Продолжить?",
-                "To translate this recipe, a ~30 MB language pack ($detectedDisplayName) must be downloaded.\n\nAutomatic translation via Google Translate (ML Kit) may distort ingredient names, amounts, or instructions. Continue?"
-            )
         } else {
-            AppLocaleManager.tr(
-                "Перевод с помощью Google Translate (ML Kit) может исказить названия ингредиентов, граммовки или смысл рецепта. Перед переводом рекомендуем сделать резервную копию. Продолжить?",
-                "Translation via Google Translate (ML Kit) may distort ingredient names, amounts, or instructions. We recommend making a backup before translating. Continue?"
-            )
+            AppLocaleManager.tr("Автоопределение", "Auto-detect")
         }
 
-        val confirmText = if (!isSourceModelDownloaded) {
-            AppLocaleManager.tr("Скачать и перевести", "Download & Translate")
+        val defaultTarget = if (detectedLang != null && detectedLang == targetLang) {
+            if (targetLang == "ru") "en" else "ru"
         } else {
-            AppLocaleManager.tr("Перевести", "Translate")
+            targetLang
         }
+        var selectedTargetLang by remember { mutableStateOf(defaultTarget) }
+        var showLangPickerDropdown by remember { mutableStateOf(false) }
+
+        val targetDisplayName = com.aetnox.cooking.domain.translation.MlKitLanguageManager.getLanguageDisplayName(
+            selectedTargetLang,
+            AppLocaleManager.isEnglish
+        )
 
         AlertDialog(
             onDismissRequest = { showTranslateWarningDialog = false },
             title = {
-                Text(
-                    text = AppLocaleManager.tr("Перевести рецепт?", "Translate Recipe?"),
-                    fontWeight = FontWeight.Bold
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (currentEngine == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
+                            Icons.Default.AutoAwesome
+                        } else {
+                            Icons.Default.Translate
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = AppLocaleManager.tr("Перевести рецепт", "Translate Recipe"),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             },
             text = {
-                Text(text = dialogText)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = AppLocaleManager.tr("Язык перевода:", "Target language:"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Box {
+                            OutlinedButton(
+                                onClick = { showLangPickerDropdown = true },
+                                shape = CircleShape
+                            ) {
+                                Text(targetDisplayName)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            DropdownMenu(
+                                expanded = showLangPickerDropdown,
+                                onDismissRequest = { showLangPickerDropdown = false }
+                            ) {
+                                listOf("ru", "en", "de", "fr", "es", "it", "zh", "ja", "ko").forEach { code ->
+                                    val name = com.aetnox.cooking.domain.translation.MlKitLanguageManager.getLanguageDisplayName(code, AppLocaleManager.isEnglish)
+                                    DropdownMenuItem(
+                                        text = { Text(name) },
+                                        onClick = {
+                                            selectedTargetLang = code
+                                            showLangPickerDropdown = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (currentEngine == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
+                        if (isHyDownloaded) {
+                            Text(
+                                text = AppLocaleManager.tr(
+                                    "Перевод будет выполнен локальной нейросетью HY-MT (GGUF). Ссылки на ингредиенты, граммовки и шаги будут бережно сохранены.",
+                                    "Translation will be performed by local HY-MT (GGUF) neural model. Ingredient refs, quantities and steps will be preserved."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                text = AppLocaleManager.tr(
+                                    "Выбран перевод через нейросеть HY-MT, но модель ещё не скачана (~574 МБ). Скачайте модель в Настройках или переключитесь на ML Kit.",
+                                    "HY-MT neural translation is selected, but model is not downloaded (~574 MB). Please download it in Settings or switch to ML Kit."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = AppLocaleManager.tr(
+                                "Перевод выполняется локально с помощью Google Translate (ML Kit). Рекомендуем сделать резервную копию перед переводом.",
+                                "Translation is performed locally using Google Translate (ML Kit). We recommend creating a backup before translating."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             },
             confirmButton = {
+                val canConfirm = currentEngine != com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT || isHyDownloaded
                 Button(
                     onClick = {
                         showTranslateWarningDialog = false
-                        viewModel.translateRecipe(context) { success ->
+                        viewModel.translateRecipe(context, targetLanguage = selectedTargetLang) { success ->
                             if (success) {
-                                isSourceModelDownloaded = true
                                 Toast.makeText(
                                     context,
                                     AppLocaleManager.tr("Рецепт переведён!", "Recipe translated!"),
@@ -2011,9 +2091,16 @@ fun CookModeScreen(
                             }
                         }
                     },
+                    enabled = canConfirm,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                 ) {
-                    Text(confirmText)
+                    Text(
+                        if (currentEngine == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
+                            AppLocaleManager.tr("Перевести через ИИ", "Translate via AI")
+                        } else {
+                            AppLocaleManager.tr("Перевести", "Translate")
+                        }
+                    )
                 }
             },
             dismissButton = {

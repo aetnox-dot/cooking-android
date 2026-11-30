@@ -310,8 +310,12 @@ fun CookingNavHost(
                 val titleParam = backStackEntry.arguments?.getString("title")
 
                 val viewModel: CookModeViewModel = viewModel(
-                    factory = CookModeViewModel.Factory(repository, recipeId,
-                        recipeTransitionSource.value?.takeIf { it.recipe.id == recipeId })
+                    factory = CookModeViewModel.Factory(
+                        repository,
+                        recipeId,
+                        recipeTransitionSource.value?.takeIf { it.recipe.id == recipeId },
+                        context.applicationContext
+                    )
                 )
 
                 LaunchedEffect(stepIndexParam) {

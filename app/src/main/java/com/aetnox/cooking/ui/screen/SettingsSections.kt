@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
@@ -1187,160 +1188,26 @@ fun SettingsSectionContent(
                 }
             }
 
+            // 1. Движок перевода (ML Kit vs HY-MT GGUF)
             AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(
+                            imageVector = if (engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
+                                Icons.Default.AutoAwesome
+                            } else {
+                                Icons.Default.Translate
+                            },
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = AppLocaleManager.tr("Язык чтения рецептов", "Recipe Reading Language"),
+                            text = AppLocaleManager.tr("Движок перевода рецептов", "Translation Engine"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                     }
-
-                    Text(
-                        text = if (engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
-                            AppLocaleManager.tr(
-                                "Рецепты переводятся локально на устройстве с помощью нейросети HY-MT (GGUF) без отправки данных в интернет.",
-                                "Recipes are translated locally on-device using the HY-MT (GGUF) neural model without sending data over the internet."
-                            )
-                        } else {
-                            AppLocaleManager.tr(
-                                "Рецепты переводятся локально на устройстве с помощью Google Translate (ML Kit) без отправки ваших данных в интернет.",
-                                "Recipes are translated locally on-device using Google Translate (ML Kit) without sending your recipe text over the internet."
-                            )
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    val currentReadingLang = uiState.appSettings.readingLanguage
-                    val selectedLangDisplayName = MlKitLanguageManager.getLanguageDisplayName(
-                        currentReadingLang,
-                        AppLocaleManager.isEnglish
-                    )
-                    val isDownloaded = remember(currentReadingLang, downloadedMlKitModels) {
-                        if (currentReadingLang.isBlank() || currentReadingLang == "system" || currentReadingLang == TranslateLanguage.ENGLISH) {
-                            true
-                        } else {
-                            downloadedMlKitModels.any { it.language == currentReadingLang }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        OutlinedButton(
-                            onClick = onShowRecipeLanguageDialog,
-                            shape = CircleShape
-                        ) {
-                            Text(
-                                text = "${AppLocaleManager.tr("Язык", "Lang")}: $selectedLangDisplayName",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-
-                        if (engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
-                            val isHyReady = actualModelSizeBytes > 1024L
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (isHyReady) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                }
-                                Text(
-                                    text = if (isHyReady) {
-                                        AppLocaleManager.tr("ИИ HY-MT готов", "HY-MT AI ready")
-                                    } else {
-                                        AppLocaleManager.tr("Скачайте модель ниже", "Download model below")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isHyReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        } else if (currentReadingLang.isNotBlank() && currentReadingLang != "system" && currentReadingLang != TranslateLanguage.ENGLISH) {
-                            if (isDownloaded) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = AppLocaleManager.tr("Скачан", "Downloaded"),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            } else {
-                                Button(
-                                    onClick = { onDownloadSelectedModel(currentReadingLang) },
-                                    enabled = !isDownloadingModel,
-                                    shape = CircleShape
-                                ) {
-                                    if (isDownloadingModel) {
-                                        CookinLoadingIndicator(modifier = Modifier.size(16.dp))
-                                    } else {
-                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(AppLocaleManager.tr("Скачать (~30 МБ)", "Download (~30 MB)"))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = AppLocaleManager.tr("Скачанные языковые пакеты (ML Kit)", "Downloaded Language Packs (ML Kit)"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    if (downloadedMlKitModels.isEmpty()) {
-                        Text(
-                            text = AppLocaleManager.tr("Нет скачанных языковых пакетов.", "No downloaded language packs."),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        downloadedMlKitModels.forEach { model ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column {
-                                    Text(
-                                        text = MlKitLanguageManager.getLanguageDisplayName(model.language, AppLocaleManager.isEnglish),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Text(
-                                        text = "~30 МБ",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(onClick = { onRequestDeleteModel(model) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = AppLocaleManager.tr("Удалить", "Delete"), tint = MaterialTheme.colorScheme.error)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Параметры перевода (ML Kit vs HY-MT GGUF)
-            AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = AppLocaleManager.tr("Параметры перевода", "Translation Parameters"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1457,6 +1324,149 @@ fun SettingsSectionContent(
                                     Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(AppLocaleManager.tr("Скачать модель (~$expectedMb МБ)", "Download Model (~$expectedMb MB)"))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Язык чтения рецептов
+            AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = AppLocaleManager.tr("Язык чтения рецептов", "Recipe Reading Language"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Text(
+                        text = AppLocaleManager.tr(
+                            "Рецепты, написанные на других языках, будут предлагаться к переводу на этот язык.",
+                            "Recipes written in other languages will be offered for translation into this language."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    val currentReadingLang = uiState.appSettings.readingLanguage
+                    val selectedLangDisplayName = MlKitLanguageManager.getLanguageDisplayName(
+                        currentReadingLang,
+                        AppLocaleManager.isEnglish
+                    )
+                    val isDownloaded = remember(currentReadingLang, downloadedMlKitModels) {
+                        if (currentReadingLang.isBlank() || currentReadingLang == "system" || currentReadingLang == TranslateLanguage.ENGLISH) {
+                            true
+                        } else {
+                            downloadedMlKitModels.any { it.language == currentReadingLang }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        OutlinedButton(
+                            onClick = onShowRecipeLanguageDialog,
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = "${AppLocaleManager.tr("Язык", "Lang")}: $selectedLangDisplayName",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+
+                        if (engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
+                            val isHyReady = actualModelSizeBytes > 1024L
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isHyReady) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                }
+                                Text(
+                                    text = if (isHyReady) {
+                                        AppLocaleManager.tr("ИИ HY-MT готов", "HY-MT AI ready")
+                                    } else {
+                                        AppLocaleManager.tr("Скачайте модель выше", "Download model above")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isHyReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else if (currentReadingLang.isNotBlank() && currentReadingLang != "system" && currentReadingLang != TranslateLanguage.ENGLISH) {
+                            if (isDownloaded) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = AppLocaleManager.tr("Скачан", "Downloaded"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            } else {
+                                Button(
+                                    onClick = { onDownloadSelectedModel(currentReadingLang) },
+                                    enabled = !isDownloadingModel,
+                                    shape = CircleShape
+                                ) {
+                                    if (isDownloadingModel) {
+                                        CookinLoadingIndicator(modifier = Modifier.size(16.dp))
+                                    } else {
+                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(AppLocaleManager.tr("Скачать (~30 МБ)", "Download (~30 MB)"))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Скачанные языковые пакеты (ML Kit) - показываем для ML Kit
+            if (engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.FAST_ML_KIT) {
+                AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = AppLocaleManager.tr("Скачанные языковые пакеты (ML Kit)", "Downloaded Language Packs (ML Kit)"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        if (downloadedMlKitModels.isEmpty()) {
+                            Text(
+                                text = AppLocaleManager.tr("Нет скачанных языковых пакетов.", "No downloaded language packs."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            downloadedMlKitModels.forEach { model ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = MlKitLanguageManager.getLanguageDisplayName(model.language, AppLocaleManager.isEnglish),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = "~30 МБ",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { onRequestDeleteModel(model) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = AppLocaleManager.tr("Удалить", "Delete"), tint = MaterialTheme.colorScheme.error)
+                                    }
                                 }
                             }
                         }

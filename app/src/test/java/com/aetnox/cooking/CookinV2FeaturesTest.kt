@@ -105,17 +105,18 @@ class CookinV2FeaturesTest {
 
     @Test
     fun `unmaskProtectedTokens translates legacy refs, timer labels and handles cyrillic homoglyphs`() {
-        val original = "Добавить @[Мука (Тесто)] и поставить #[15min|Выпекать/5min|Остудить]"
+        val original = "Добавить @[Мука (Тесто)] и @{Сахар}, поставить #[15min|Выпекать/5min|Остудить]"
         val (_, map) = com.aetnox.cooking.domain.translation.RecipeTranslator.maskProtectedTokens(original)
         // Имитация искажения плейсхолдеров ML Kit (кириллица ТОК + одиночное подчёркивание)
-        val mlKitOut = "Add _ТОК_0__ and set __ток_1__"
+        val mlKitOut = "Add _ТОК_0__ and __TOK_1__, set __ток_2__"
         val restored = com.aetnox.cooking.domain.translation.RecipeTranslator.unmaskProtectedTokens(
             text = mlKitOut,
             map = map,
-            legacyIngredientTranslations = mapOf("мука" to "Flour"),
+            legacyIngredientTranslations = mapOf("мука" to "Flour", "сахар" to "Sugar"),
+            legacyGroupTranslations = mapOf("тесто" to "Dough"),
             timerLabelTranslations = mapOf("Выпекать" to "Bake", "Остудить" to "Cool")
         )
-        assertEquals("Add @[Flour (Тесто)] and set #[15min|Bake/5min|Cool]", restored)
+        assertEquals("Add @[Flour (Dough)] and @[Sugar], set #[15min|Bake/5min|Cool]", restored)
     }
 
     @Test

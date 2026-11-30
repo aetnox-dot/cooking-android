@@ -38,6 +38,7 @@ data class TranslatedRecipeResult(
 object RecipeTranslator {
 
     private val atRegex = Regex("""@\[(.*?)\]""")
+    private val braceAtRegex = Regex("""@\{(.*?)\}""")
     private val hashRegex = Regex("""#\[(.*?)\]""")
     private val ingGroupRegex = Regex("""^(.*?)\s*\((.*?)\)$""")
     private val refTokenRegex = Regex("""@\[#(\d+)(?:\|([^\]]*))?\]""")
@@ -177,6 +178,7 @@ object RecipeTranslator {
                     targetLang = targetLanguage,
                     ingredientTranslations = ingRefMap,
                     legacyIngredientTranslations = legacyIngMap,
+                    legacyGroupTranslations = groupMap.mapKeys { it.key.lowercase() },
                     timerLabelTranslations = timerLabelMap
                 )
             }
@@ -277,7 +279,7 @@ object RecipeTranslator {
         val payload = lines.joinToString("\n")
         val targetLangName = getLanguageNameForPrompt(targetLanguage)
         val prompt = "Translate the following recipe lines into $targetLangName. Keep all prefixes (T:, D:, I0:, N0:, C0:, S1:, M0:, G0:, CH:, CT:, CM:, CR:, NT:, PN:) exactly as is. Keep placeholders like __TOK_0__ unchanged and uppercase:\n$payload\n\nTranslation:\n"
-        val maxNewTokens = (payload.length * 1.6 + 64).toInt().coerceIn(96, 1536)
+        val maxNewTokens = (payload.length * 1.6 + 64).toInt().coerceIn(96, 2048)
 
         val output = HyMtNativeEngine.translate(modelPath, prompt, maxNewTokens) ?: return null
         val outMap = parseHyMtOutput(output)
@@ -320,6 +322,7 @@ object RecipeTranslator {
                 map = stepPlaceholders[idx],
                 ingredientTranslations = ingRefMap,
                 legacyIngredientTranslations = legacyIngMap,
+                legacyGroupTranslations = groupMap.mapKeys { it.key.lowercase() },
                 timerLabelTranslations = timerLabelMap
             )
         }
@@ -408,6 +411,11 @@ object RecipeTranslator {
             map[key] = m.value
             key
         }
+        result = braceAtRegex.replace(result) { m ->
+            val key = "__TOK_${idx++}__"
+            map[key] = m.value
+            key
+        }
         result = hashRegex.replace(result) { m ->
             val key = "__TOK_${idx++}__"
             map[key] = m.value
@@ -426,6 +434,7 @@ object RecipeTranslator {
         map: Map<String, String>,
         ingredientTranslations: Map<Int, String> = emptyMap(),
         legacyIngredientTranslations: Map<String, String> = emptyMap(),
+        legacyGroupTranslations: Map<String, String> = emptyMap(),
         timerLabelTranslations: Map<String, String> = emptyMap()
     ): String {
         var result = placeholderRegex.replace(text) { m ->
@@ -433,10 +442,10 @@ object RecipeTranslator {
             val keyUpper = "__TOK_${idx}__"
             val keyLower = "__tok_${idx}__"
             val original = map[keyUpper] ?: map[keyLower] ?: m.value
-            resolveRestoredToken(original, ingredientTranslations, legacyIngredientTranslations, timerLabelTranslations)
+            resolveRestoredToken(original, ingredientTranslations, legacyIngredientTranslations, legacyGroupTranslations, timerLabelTranslations)
         }
         map.forEach { (k, v) ->
-            val resolvedVal = resolveRestoredToken(v, ingredientTranslations, legacyIngredientTranslations, timerLabelTranslations)
+            val resolvedVal = resolveRestoredToken(v, ingredientTranslations, legacyIngredientTranslations, legacyGroupTranslations, timerLabelTranslations)
             result = result.replace(k, resolvedVal, ignoreCase = true)
         }
         return result
@@ -446,12 +455,13 @@ object RecipeTranslator {
         token: String,
         ingredientTranslations: Map<Int, String>,
         legacyIngredientTranslations: Map<String, String>,
+        legacyGroupTranslations: Map<String, String>,
         timerLabelTranslations: Map<String, String>
     ): String {
         if (token.startsWith("#[") && token.endsWith("]") && timerLabelTranslations.isNotEmpty()) {
             return updateTimerTokenLabels(token, timerLabelTranslations)
         }
-        return updateRefTokenDisplayName(token, ingredientTranslations, legacyIngredientTranslations)
+        return updateRefTokenDisplayName(token, ingredientTranslations, legacyIngredientTranslations, legacyGroupTranslations)
     }
 
     private fun updateTimerTokenLabels(token: String, timerLabelTranslations: Map<String, String>): String {
@@ -473,7 +483,8 @@ object RecipeTranslator {
     private fun updateRefTokenDisplayName(
         token: String,
         ingredientTranslations: Map<Int, String>,
-        legacyIngredientTranslations: Map<String, String> = emptyMap()
+        legacyIngredientTranslations: Map<String, String> = emptyMap(),
+        legacyGroupTranslations: Map<String, String> = emptyMap()
     ): String {
         val m = refTokenRegex.matchEntire(token)
         if (m != null) {
@@ -487,15 +498,17 @@ object RecipeTranslator {
             }
         }
 
-        // Legacy формат @[Название] или @[Название (Группа)]
-        val atMatch = atRegex.matchEntire(token) ?: return token
+        // Legacy формат @[Название], @[Название (Группа)] или @{Название}
+        val atMatch = atRegex.matchEntire(token) ?: braceAtRegex.matchEntire(token) ?: return token
         if (legacyIngredientTranslations.isEmpty()) return token
         val inner = atMatch.groupValues[1].trim()
         val groupMatch = ingGroupRegex.find(inner)
         val rawName = (groupMatch?.groupValues?.getOrNull(1) ?: inner).trim()
         val transName = legacyIngredientTranslations[rawName.lowercase()] ?: return token
         return if (groupMatch != null) {
-            "@[$transName (${groupMatch.groupValues[2].trim()})]"
+            val rawGroup = groupMatch.groupValues[2].trim()
+            val transGroup = legacyGroupTranslations[rawGroup.lowercase()] ?: rawGroup
+            "@[$transName ($transGroup)]"
         } else {
             "@[$transName]"
         }
@@ -508,6 +521,7 @@ object RecipeTranslator {
         targetLang: String,
         ingredientTranslations: Map<Int, String> = emptyMap(),
         legacyIngredientTranslations: Map<String, String> = emptyMap(),
+        legacyGroupTranslations: Map<String, String> = emptyMap(),
         timerLabelTranslations: Map<String, String> = emptyMap()
     ): String {
         if (stepText.isBlank() || sourceLang == targetLang) return stepText
@@ -518,6 +532,7 @@ object RecipeTranslator {
             map = map,
             ingredientTranslations = ingredientTranslations,
             legacyIngredientTranslations = legacyIngredientTranslations,
+            legacyGroupTranslations = legacyGroupTranslations,
             timerLabelTranslations = timerLabelTranslations
         )
     }

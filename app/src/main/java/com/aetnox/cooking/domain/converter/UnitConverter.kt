@@ -34,6 +34,10 @@ object UnitConverter {
             "ч. л." -> "tsp"
             "стакан" -> "cup"
             "шт" -> "pc"
+            "щепотка", "щеп." -> "pinch"
+            "зубчик", "зубч." -> "clove"
+            "пучок", "пуч." -> "bunch"
+            "ломтик" -> "slice"
             else -> unit.trim()
         }
     }

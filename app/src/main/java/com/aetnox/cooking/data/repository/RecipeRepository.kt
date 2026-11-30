@@ -319,11 +319,21 @@ class RecipeRepository(
             }
         }
 
+        // Мигрируем legacy-ссылки @[Название (Группа)] / @{Название} в стабильные @[#refId] до перевода,
+        // чтобы чипсы в шагах всегда синхронизировались с переведёнными ингредиентами.
+        val migratedSteps = recipeWithDetails.steps.map { step ->
+            val migratedText = com.aetnox.cooking.domain.parser.StepTokenParser.migrateStepTokensToRefIds(
+                step.instructionText,
+                recipeWithDetails.ingredients
+            )
+            if (migratedText != step.instructionText) step.copy(instructionText = migratedText) else step
+        }
+
         val batch = com.aetnox.cooking.domain.translation.RecipeTranslator.translateRecipeBatch(
             context = context,
             recipe = recipeWithDetails.recipe,
             ingredients = recipeWithDetails.ingredients,
-            steps = recipeWithDetails.steps,
+            steps = migratedSteps,
             tags = recipeWithDetails.tags.map { it.name },
             targetLanguage = targetLang
         )
@@ -335,7 +345,7 @@ class RecipeRepository(
                 groupName = batch.ingredientGroupsEn.getOrNull(idx)?.ifBlank { ing.groupName } ?: ing.groupName
             )
         }
-        val transSteps = recipeWithDetails.steps.mapIndexed { idx, step ->
+        val transSteps = migratedSteps.mapIndexed { idx, step ->
             step.copy(instructionText = batch.stepsEn.getOrNull(idx) ?: step.instructionText)
         }
         val orig = recipeWithDetails.recipe

@@ -110,11 +110,19 @@ export JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"
 
 ---
 
-## 📚 Documentation
+## 📂 Repository Layout
 
-| Document | Description |
-| :--- | :--- |
-| [PROJECT_MAP.md](PROJECT_MAP.md) | **Project map** — the single source of truth: every mechanic (data, network, AI, cloud, cooking, UI transitions), annotated file tree, gotchas, and smoke-test checklists (RU) |
-| [CLIENT_API_REFERENCE.md](CLIENT_API_REFERENCE.md) | Backend API v1 reference (canonical copy lives in the Cloudflare Worker repo) |
-| [AGENTS.md](AGENTS.md) | Coding guidelines for AI agents: build commands, known pitfalls, design system rules |
+```
+app/                  — Android app (Kotlin + Jetpack Compose)
+  src/main/           — source code (data / domain / ui), resources, manifest
+  src/test/           — unit tests (16 files)
+  src/androidTest/    — instrumented regression tests (6 files)
+legal/                — privacy policy & terms of service
+gradle/               — version catalog (libs.versions.toml)
+```
+
+> Internal design docs (project map, backend API reference, agent notebooks)
+> are maintained locally in `docs/` and are intentionally kept out of this
+> public repository. The backend lives in a separate repo: a Cloudflare
+> Worker serving `https://cooking.aetnox.workers.dev/api/v1`.
 

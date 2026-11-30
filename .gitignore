@@ -16,3 +16,9 @@ app/build
 .kotlin/
 .zcode/
 .mimosa/
+
+# Внутренние рабочие доки и записные книжки агента — в публичный репо не ходят
+# (в репо из md-файлов остаётся только README.md + legal/)
+/AGENT.md
+/AGENTS.md
+/docs/

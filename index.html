@@ -6,6 +6,7 @@
   <meta name="google-site-verification" content="C30xoVlpwGIm85MfmKp1B6b6B7jJj_cYC9C1613CB9w" />
   <title>Cookin — Offline Recipe Book &amp; Kitchen Assistant for Android</title>
   <meta name="description" content="Cookin is an offline-first digital recipe book and kitchen assistant for Android with optional Google Drive backup and sync." />
+  <link rel="icon" type="image/png" href="https://aetnox-dot.github.io/cooking-android/assets/cookin_logo.png" />
   <style>
     :root {
       --bg: #0a0a0b;
@@ -85,7 +86,22 @@
       font-size: 2.25rem;
       line-height: 1.15;
       letter-spacing: -0.02em;
-      margin-bottom: 12px;
+    }
+
+    .hero-header {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      margin-bottom: 16px;
+    }
+
+    .app-logo {
+      width: 72px;
+      height: 72px;
+      border-radius: 18px;
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+      display: block;
     }
 
     .subtitle {
@@ -203,8 +219,13 @@
 <body>
   <main class="container">
     <section class="card">
-      <div class="badge"><span class="dot" aria-hidden="true"></span> Android Application</div>
-      <h1>Cookin</h1>
+      <div class="hero-header">
+        <img class="app-logo" src="https://aetnox-dot.github.io/cooking-android/assets/cookin_logo.png" alt="Cookin app logo" width="72" height="72" />
+        <div>
+          <div class="badge" style="margin-bottom: 6px;"><span class="dot" aria-hidden="true"></span> Android Application</div>
+          <h1>Cookin</h1>
+        </div>
+      </div>
       <p class="subtitle">
         Offline-first digital recipe book and kitchen assistant for Android. Organize recipes locally,
         cook hands-free with multi-phase timers and voice control, translate recipes on-device, and

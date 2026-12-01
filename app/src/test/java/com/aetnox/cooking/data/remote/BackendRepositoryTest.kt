@@ -487,4 +487,15 @@ class BackendRepositoryTest {
         assertFalse(parsed.features?.aiSearchEnabled == true)
         assertTrue(parsed.features?.feedbackEnabled == true)
     }
+
+    @Test
+    fun testHasNonEnglishLettersRejectsAnyNonAsciiLetter() {
+        assertFalse(com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters("Chicken Soup 100% (Hot) - 20 min!"))
+        assertFalse(com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters("Mac & Cheese, 1/2 tsp"))
+        assertTrue(com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters("Борщ"))
+        assertTrue(com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters("Borscht с чесноком"))
+        assertTrue(com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters("Crème brûlée"))
+        assertTrue(com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters("Jalapeño"))
+        assertTrue(com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters("寿司"))
+    }
 }

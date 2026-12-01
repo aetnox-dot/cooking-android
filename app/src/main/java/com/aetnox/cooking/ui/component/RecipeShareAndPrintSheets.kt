@@ -204,8 +204,11 @@ fun ShareAndExportRecipeDialog(
 
     LaunchedEffect(selectedTab, liveRecipe.recipe.id) {
         if (selectedTab == 2) {
-            val status = MlKitLanguageManager.checkUploadLanguageReady(
-                RecipeExporter.exportSingleRecipeToJson(liveRecipe, prettyPrint = false)
+            val status = MlKitLanguageManager.checkRecipeUploadLanguageReady(
+                context = context.applicationContext,
+                title = liveRecipe.recipe.title,
+                tags = liveRecipe.tags.map { it.name },
+                ingredientNames = liveRecipe.ingredients.map { it.name }
             )
             needsLangModel = (status as? UploadLangStatus.NeedsEnModel)?.detectedLang
             val cId = liveRecipe.recipe.cloudId
@@ -1696,7 +1699,12 @@ fun MultiRecipeBatchDialog(
                                             "Uploading ${idx + 1} of $total: ${r.title}"
                                         )
                                         val payload = RecipeExporter.exportSingleRecipeToJson(details, prettyPrint = false)
-                                        val langCheck = MlKitLanguageManager.checkUploadLanguageReady(payload)
+                                        val langCheck = MlKitLanguageManager.checkRecipeUploadLanguageReady(
+                                            context = context.applicationContext,
+                                            title = r.title,
+                                            tags = details.tags.map { it.name },
+                                            ingredientNames = details.ingredients.map { it.name }
+                                        )
                                         if (langCheck is UploadLangStatus.NeedsEnModel) {
                                             MlKitLanguageManager.downloadModel(langCheck.detectedLang)
                                             MlKitLanguageManager.downloadModel("en")

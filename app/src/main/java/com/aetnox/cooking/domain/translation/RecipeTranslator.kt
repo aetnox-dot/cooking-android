@@ -47,7 +47,10 @@ object RecipeTranslator {
     private val orphanedPlaceholderRegex = Regex("""\s*_{1,2}[tт][oо][kк](?:[eе][nн])?_\d+_{1,2}\s*""", RegexOption.IGNORE_CASE)
     private val hyKeyIndexedRegex = Regex("""^[ISGMCN]\d+$""")
     private val hySingleKeys = setOf("T", "D", "CH", "CT", "CM", "CR", "NT", "PN")
+    private val nonEnglishLetterRegex = Regex("""(?![A-Za-z])\p{L}""")
     private val json = Json { ignoreUnknownKeys = true }
+
+    fun hasNonEnglishLetters(text: String): Boolean = nonEnglishLetterRegex.containsMatchIn(text)
 
     private fun getLanguageNameForPrompt(langCode: String): String {
         return when (langCode.lowercase().trim()) {
@@ -214,20 +217,122 @@ object RecipeTranslator {
         steps: List<StepEntity>,
         tags: List<String>
     ): RecipeSearchIndexDto {
-        val translated = translateRecipeBatch(
+        return translateCloudFieldsToEnglish(
             context = context,
-            recipe = recipe,
-            ingredients = ingredients,
-            steps = steps,
-            tags = tags,
-            targetLanguage = TranslateLanguage.ENGLISH
+            title = recipe.title,
+            description = recipe.description,
+            ingredientNames = ingredients.map { it.name },
+            tags = tags
         )
-        return RecipeSearchIndexDto(
-            titleEn = translated.titleEn.take(200),
-            tagsEn = translated.tagsEn.filter { it.isNotBlank() },
-            ingredientsEn = translated.ingredientsEn.filter { it.isNotBlank() },
-            descriptionEn = translated.descriptionEn.take(300)
-        )
+    }
+
+    /**
+     * Переводит название, теги, названия ингредиентов и (опционально) описание на английский
+     * для выгрузки рецепта в облако. Работает даже при смешанном языке полей (например,
+     * английский title и русские ингредиенты).
+     */
+    suspend fun translateCloudFieldsToEnglish(
+        context: Context,
+        title: String,
+        description: String,
+        ingredientNames: List<String>,
+        tags: List<String>
+    ): RecipeSearchIndexDto = withContext(Dispatchers.Default) {
+        val needsTranslation = hasNonEnglishLetters(title) ||
+            tags.any { hasNonEnglishLetters(it) } ||
+            ingredientNames.any { hasNonEnglishLetters(it) }
+
+        if (!needsTranslation) {
+            return@withContext RecipeSearchIndexDto(
+                titleEn = title.trim().take(200),
+                tagsEn = tags.map { it.trim() }.filter { it.isNotBlank() },
+                ingredientsEn = ingredientNames.map { it.trim() }.filter { it.isNotBlank() },
+                descriptionEn = if (hasNonEnglishLetters(description)) "" else description.trim().take(300)
+            )
+        }
+
+        val mode = HyTranslationModelManager.getEngineMode(context)
+        if (mode == TranslationEngineMode.QUALITY_HY_MT && HyTranslationModelManager.isModelDownloaded(context)) {
+            val hyResult = runCatching {
+                translateWithHyMt(
+                    context = context,
+                    recipe = RecipeEntity(title = title, description = description),
+                    ingredients = ingredientNames.map { IngredientEntity(recipeId = 0L, name = it) },
+                    steps = emptyList(),
+                    tags = tags,
+                    targetLanguage = TranslateLanguage.ENGLISH
+                )
+            }.getOrNull()
+            if (hyResult != null) {
+                val hyTitle = if (hasNonEnglishLetters(title)) hyResult.titleEn.trim() else title.trim()
+                val hyTags = tags.mapIndexed { idx, orig ->
+                    if (hasNonEnglishLetters(orig)) hyResult.tagsEn.getOrNull(idx)?.trim().orEmpty().ifBlank { orig } else orig.trim()
+                }.filter { it.isNotBlank() }
+                val hyIngs = ingredientNames.mapIndexed { idx, orig ->
+                    if (hasNonEnglishLetters(orig)) hyResult.ingredientsEn.getOrNull(idx)?.trim().orEmpty().ifBlank { orig } else orig.trim()
+                }.filter { it.isNotBlank() }
+                val hyOk = hyTitle.isNotBlank() &&
+                    !hasNonEnglishLetters(hyTitle) &&
+                    hyTags.none { hasNonEnglishLetters(it) } &&
+                    hyIngs.none { hasNonEnglishLetters(it) }
+                if (hyOk) {
+                    return@withContext RecipeSearchIndexDto(
+                        titleEn = hyTitle.take(200),
+                        tagsEn = hyTags,
+                        ingredientsEn = hyIngs,
+                        descriptionEn = hyResult.descriptionEn.trim().take(300)
+                    )
+                }
+            }
+        }
+
+        val nonEnglishSample = (listOf(title) + tags + ingredientNames)
+            .filter { hasNonEnglishLetters(it) }
+            .joinToString(" ")
+            .take(500)
+        val detected = if (nonEnglishSample.isNotBlank()) identifyLanguage(nonEnglishSample) else null
+        val sourceLanguage = detected
+            ?.let { TranslateLanguage.fromLanguageTag(it) }
+            ?.takeIf { it != TranslateLanguage.ENGLISH }
+            ?: TranslateLanguage.RUSSIAN
+
+        val options = TranslatorOptions.Builder()
+            .setSourceLanguage(sourceLanguage)
+            .setTargetLanguage(TranslateLanguage.ENGLISH)
+            .build()
+        val client = Translation.getClient(options)
+        TagTranslationCache.load(context)
+
+        try {
+            client.downloadModelIfNeeded().await()
+            suspend fun trField(raw: String): String {
+                val trimmed = raw.trim()
+                if (trimmed.isBlank() || !hasNonEnglishLetters(trimmed)) return trimmed
+                return runCatching { client.translate(trimmed.toSentenceCaseIfAllCaps()).await().trim() }
+                    .getOrDefault(trimmed)
+            }
+
+            val titleEn = trField(title).ifBlank { title.trim() }
+            val descEn = if (description.isBlank()) "" else trField(description)
+            val ingsEn = ingredientNames.map { trField(it) }.filter { it.isNotBlank() }
+            val tagsEn = tags.map { rawTag ->
+                val trimmed = rawTag.trim()
+                if (trimmed.isBlank() || !hasNonEnglishLetters(trimmed)) {
+                    trimmed
+                } else {
+                    translateTagWithClient(context, client, trimmed, sourceLanguage, TranslateLanguage.ENGLISH)
+                }
+            }.filter { it.isNotBlank() }
+
+            RecipeSearchIndexDto(
+                titleEn = titleEn.take(200),
+                tagsEn = tagsEn,
+                ingredientsEn = ingsEn,
+                descriptionEn = descEn.take(300)
+            )
+        } finally {
+            client.close()
+        }
     }
 
     private fun translateWithHyMt(

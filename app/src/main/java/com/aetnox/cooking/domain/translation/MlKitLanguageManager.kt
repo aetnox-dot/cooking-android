@@ -77,6 +77,21 @@ object MlKitLanguageManager {
         return display.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
     }
 
+    suspend fun checkRecipeUploadLanguageReady(
+        context: android.content.Context,
+        title: String,
+        tags: List<String>,
+        ingredientNames: List<String>
+    ): UploadLangStatus {
+        val nonEnglish = (listOf(title) + tags + ingredientNames)
+            .filter { RecipeTranslator.hasNonEnglishLetters(it) }
+        if (nonEnglish.isEmpty()) return UploadLangStatus.AllGood
+        val useHyMt = HyTranslationModelManager.getEngineMode(context) == TranslationEngineMode.QUALITY_HY_MT &&
+            HyTranslationModelManager.isModelDownloaded(context)
+        if (useHyMt) return UploadLangStatus.AllGood
+        return checkUploadLanguageReady(nonEnglish.joinToString(" ").take(500))
+    }
+
     /**
      * Checks if the text requires translating to EN for upload and whether the required ML Kit EN model is downloaded.
      */

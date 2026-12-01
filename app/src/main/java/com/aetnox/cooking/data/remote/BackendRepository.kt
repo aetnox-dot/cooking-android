@@ -174,6 +174,11 @@ class BackendRepository(private val appContext: Context) {
 
     // --- Облачные рецепты ---
 
+    private data class PreparedCloudUpload(
+        val payloadJson: String,
+        val searchIndex: RecipeSearchIndexDto
+    )
+
     suspend fun uploadRecipe(
         recipeId: String,
         payloadJson: String,
@@ -183,7 +188,7 @@ class BackendRepository(private val appContext: Context) {
     ): Result<RecipeUploadResponse> {
         maintenanceGuard("cloud_publish")?.let { return Result.failure(it) }
 
-        val resolvedSearchIndex = searchIndex ?: buildSearchIndexOrFail(payloadJson).getOrElse { err ->
+        val prepared = prepareCloudUpload(payloadJson, searchIndex).getOrElse { err ->
             return Result.failure(err)
         }
 
@@ -191,38 +196,49 @@ class BackendRepository(private val appContext: Context) {
             api.uploadRecipe(
                 RecipeUploadRequest(
                     recipeId = recipeId,
-                    payloadJson = payloadJson,
+                    payloadJson = prepared.payloadJson,
                     isPublic = isPublic,
                     description = description?.takeIf { it.isNotBlank() }?.take(300),
-                    searchIndex = resolvedSearchIndex
+                    searchIndex = prepared.searchIndex
                 )
             )
         }
     }
 
     /**
-     * Строит англоязычный поисковый индекс (`title_en`, `tags_en`, `ingredients_en`, `description_en`)
-     * через активный движок перевода (HY-MT или ML Kit). При отсутствии нужного ML Kit-пакета
-     * возвращает `MLKIT_PACK_REQUIRED`.
+     * Переводит название, теги и названия ингредиентов рецепта на английский язык
+     * перед выгрузкой в облако (подменяет их в отправляемом `payloadJson` и заполняет
+     * `search_index`). При отсутствии нужного ML Kit-пакета возвращает `MLKIT_PACK_REQUIRED`,
+     * а при наличии любых неанглийских букв после перевода — `ENGLISH_SEARCH_INDEX_REQUIRED`.
      */
-    private suspend fun buildSearchIndexOrFail(payloadJson: String): Result<RecipeSearchIndexDto?> {
+    private suspend fun prepareCloudUpload(
+        payloadJson: String,
+        providedSearchIndex: RecipeSearchIndexDto?
+    ): Result<PreparedCloudUpload> {
         val parsed = runCatching { org.json.JSONObject(payloadJson) }.getOrNull()
-            ?: return Result.success(null)
+            ?: return Result.failure(ApiException(400, "INVALID_RECIPE", "Некорректный формат рецепта"))
 
         val title = parsed.optString("title", "").trim()
-        if (title.isBlank()) return Result.success(null)
+        if (title.isBlank()) {
+            return Result.failure(ApiException(400, "INVALID_RECIPE", "Название рецепта не может быть пустым"))
+        }
         val desc = parsed.optString("description", "").trim()
 
-        val ingEntities = mutableListOf<com.aetnox.cooking.data.entity.IngredientEntity>()
+        val ingredientNames = mutableListOf<String>()
+        val ingredientJsonIndices = mutableListOf<Int>()
         val ingArray = parsed.optJSONArray("ingredients")
         if (ingArray != null) {
             for (i in 0 until ingArray.length()) {
                 val obj = ingArray.optJSONObject(i) ?: continue
                 val name = obj.optString("name", "").trim()
                 if (name.isNotEmpty()) {
-                    ingEntities.add(com.aetnox.cooking.data.entity.IngredientEntity(recipeId = 0L, name = name))
+                    ingredientNames.add(name)
+                    ingredientJsonIndices.add(i)
                 }
             }
+        }
+        if (ingredientNames.isEmpty()) {
+            return Result.failure(ApiException(400, "INVALID_RECIPE", "В рецепте должен быть хотя бы один ингредиент"))
         }
 
         val tagsList = mutableListOf<String>()
@@ -234,59 +250,69 @@ class BackendRepository(private val appContext: Context) {
             }
         }
 
-        val sampleText = buildString {
-            append(title)
-            if (desc.isNotEmpty()) append(" ").append(desc)
-            if (ingEntities.isNotEmpty()) {
-                append(" ").append(ingEntities.take(5).joinToString(" ") { it.name })
-            }
-        }
-
-        val useHyMt = com.aetnox.cooking.domain.translation.HyTranslationModelManager.getEngineMode(appContext) ==
-            com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT &&
-            com.aetnox.cooking.domain.translation.HyTranslationModelManager.isModelDownloaded(appContext)
-
-        if (!useHyMt) {
-            val check = com.aetnox.cooking.domain.translation.MlKitLanguageManager.checkUploadLanguageReady(sampleText)
-            if (check is com.aetnox.cooking.domain.translation.UploadLangStatus.NeedsEnModel) {
+        val index = if (providedSearchIndex != null) {
+            providedSearchIndex
+        } else {
+            val langCheck = com.aetnox.cooking.domain.translation.MlKitLanguageManager.checkRecipeUploadLanguageReady(
+                context = appContext,
+                title = title,
+                tags = tagsList,
+                ingredientNames = ingredientNames
+            )
+            if (langCheck is com.aetnox.cooking.domain.translation.UploadLangStatus.NeedsEnModel) {
                 return Result.failure(ApiException(400, "MLKIT_PACK_REQUIRED", "Чтобы выложить рецепт в облако, сначала скачайте языковой пакет (~30 МБ)."))
             }
+
+            runCatching {
+                com.aetnox.cooking.domain.translation.RecipeTranslator.translateCloudFieldsToEnglish(
+                    context = appContext,
+                    title = title,
+                    description = desc,
+                    ingredientNames = ingredientNames,
+                    tags = tagsList
+                )
+            }.getOrElse {
+                return Result.failure(
+                    ApiException(
+                        400,
+                        "ENGLISH_SEARCH_INDEX_REQUIRED",
+                        "Не удалось перевести название, теги и ингредиенты на английский для выгрузки в облако. Проверьте языковой пакет или модель перевода."
+                    )
+                )
+            }
         }
 
-        val dummyRecipe = com.aetnox.cooking.data.entity.RecipeEntity(title = title, description = desc)
-        val index = runCatching {
-            com.aetnox.cooking.domain.translation.RecipeTranslator.buildSearchIndex(
-                context = appContext,
-                recipe = dummyRecipe,
-                ingredients = ingEntities,
-                steps = emptyList(),
-                tags = tagsList
-            )
-        }.getOrElse {
+        val hasNonEnglish = com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters(index.titleEn) ||
+            index.tagsEn.any { com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters(it) } ||
+            index.ingredientsEn.any { com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters(it) }
+
+        val countsMatch = index.ingredientsEn.size == ingredientNames.size &&
+            index.tagsEn.size == tagsList.size
+
+        if (index.titleEn.isBlank() || hasNonEnglish || !countsMatch) {
             return Result.failure(
                 ApiException(
                     400,
                     "ENGLISH_SEARCH_INDEX_REQUIRED",
-                    "Не удалось перевести название, теги и ингредиенты на английский для облачного поиска. Проверьте языковой пакет или модель перевода."
+                    "Чтобы выложить рецепт в облако, название, теги и ингредиенты должны содержать только английский текст (проверьте языковой пакет или модель перевода)."
                 )
             )
         }
 
-        val nonLatinRe = Regex("""[\p{InCyrillic}\p{InArabic}\p{IsHan}\p{IsHiragana}\p{IsKatakana}\p{IsHangul}]""")
-        val hasUntranslated = nonLatinRe.containsMatchIn(index.titleEn) ||
-            index.tagsEn.any { nonLatinRe.containsMatchIn(it) } ||
-            index.ingredientsEn.any { nonLatinRe.containsMatchIn(it) }
-
-        if (index.titleEn.isBlank() || hasUntranslated) {
-            return Result.failure(
-                ApiException(
-                    400,
-                    "ENGLISH_SEARCH_INDEX_REQUIRED",
-                    "Чтобы выложить рецепт в облако, необходимо перевести название, теги и ингредиенты на английский язык (проверьте языковой пакет или модель перевода)."
-                )
-            )
+        parsed.put("title", index.titleEn)
+        parsed.put("tags", org.json.JSONArray(index.tagsEn))
+        if (ingArray != null) {
+            ingredientJsonIndices.forEachIndexed { pos, jsonIdx ->
+                ingArray.optJSONObject(jsonIdx)?.put("name", index.ingredientsEn[pos])
+            }
         }
-        return Result.success(index)
+
+        return Result.success(
+            PreparedCloudUpload(
+                payloadJson = parsed.toString(),
+                searchIndex = index
+            )
+        )
     }
 
     suspend fun changeRecipeVisibility(

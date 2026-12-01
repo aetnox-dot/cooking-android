@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cookin — Offline Recipe Book &amp; Kitchen Assistant for Android</title>
+  <meta name="description" content="Cookin is an offline-first digital recipe book and kitchen assistant for Android with optional Google Drive backup and sync." />
+  <style>
+    :root {
+      --bg: #0a0a0b;
+      --surface: #141416;
+      --surface-2: #1b1b1e;
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #f5f5f7;
+      --muted: #a1a1aa;
+      --accent: #d71921;
+      --accent-hover: #ef2b33;
+      --radius: 20px;
+      --radius-sm: 14px;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f4f4f5;
+        --surface: #ffffff;
+        --surface-2: #f9f9fb;
+        --border: rgba(0, 0, 0, 0.1);
+        --text: #111113;
+        --muted: #52525b;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      padding: 32px 16px 64px;
+    }
+
+    .container {
+      max-width: 760px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--accent);
+      display: inline-block;
+    }
+
+    h1 {
+      font-size: 2.25rem;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      margin-bottom: 12px;
+    }
+
+    .subtitle {
+      font-size: 1.05rem;
+      color: var(--muted);
+      margin-bottom: 24px;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 11px 20px;
+      border-radius: 999px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
+
+    .btn-secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--muted);
+    }
+
+    h2 {
+      font-size: 1.2rem;
+      margin-bottom: 14px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .feature {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 16px;
+    }
+
+    .feature h3 {
+      font-size: 0.98rem;
+      margin-bottom: 6px;
+    }
+
+    .feature p {
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .links-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .links-list a {
+      color: var(--text);
+      text-decoration: none;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .links-list a:hover {
+      text-decoration: underline;
+    }
+
+    .contact-row {
+      margin-top: 16px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      font-size: 0.95rem;
+      color: var(--muted);
+    }
+
+    .contact-row a {
+      color: var(--text);
+      font-weight: 500;
+    }
+
+    footer {
+      text-align: center;
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <section class="card">
+      <div class="badge"><span class="dot" aria-hidden="true"></span> Android Application</div>
+      <h1>Cookin</h1>
+      <p class="subtitle">
+        Offline-first digital recipe book and kitchen assistant for Android. Organize recipes locally,
+        cook hands-free with multi-phase timers and voice control, translate recipes on-device, and
+        optionally back up or sync your library using your private Google Drive app folder.
+      </p>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://aetnox-dot.github.io/cooking-android/legal/privacy-policy">Privacy Policy</a>
+        <a class="btn btn-secondary" href="https://aetnox-dot.github.io/cooking-android/legal/terms-of-service">Terms of Service</a>
+        <a class="btn btn-secondary" href="https://github.com/aetnox-dot/cooking-android">GitHub Repository</a>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Key Capabilities &amp; Data Privacy</h2>
+      <div class="grid">
+        <div class="feature">
+          <h3>Offline-First Storage</h3>
+          <p>All recipes, ingredients, timers, and preferences are stored locally on your device in SQLite (Room).</p>
+        </div>
+        <div class="feature">
+          <h3>Private Google Drive Sync</h3>
+          <p>Optional backups and cross-device sync use only Cookin's hidden <code>appDataFolder</code>—never your personal Drive files.</p>
+        </div>
+        <div class="feature">
+          <h3>Cook Mode &amp; On-Device AI</h3>
+          <p>Hands-free voice navigation, smart kitchen timers, and offline ML Kit recipe translation.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Legal &amp; Developer Contact</h2>
+      <ul class="links-list">
+        <li><a href="https://aetnox-dot.github.io/cooking-android/legal/privacy-policy">Privacy Policy — Cookin (Android)</a></li>
+        <li><a href="https://aetnox-dot.github.io/cooking-android/legal/terms-of-service">Terms of Service — Cookin (Android)</a></li>
+      </ul>
+      <div class="contact-row">
+        Developer Contact: <a href="mailto:ferrigproject@gmail.com">ferrigproject@gmail.com</a>
+      </div>
+    </section>
+
+    <footer>
+      Cookin &middot; Maintained by Aetnox &middot; <a href="mailto:ferrigproject@gmail.com" style="color: inherit;">ferrigproject@gmail.com</a>
+    </footer>
+  </main>
+</body>
+</html>

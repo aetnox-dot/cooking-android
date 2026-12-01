@@ -63,7 +63,7 @@ You remain in full control of your data at all times:
 
 - **Backups & Sync Files:** You can delete individual backups, clear all backup archives, or purge sync files directly inside Cookin's backup settings, or revoke Cookin's access at any time via [Google Account Permissions](https://myaccount.google.com/permissions).
 - **Downloaded Translation Models:** You can remove downloaded ML Kit offline language packs at any time in Cookin's settings.
-- **Published Cloud Recipes, Feedback & Account:** You can delete any published recipe or collection directly inside the app, or request full deletion of your backend account record and submitted feedback by emailing [ferrigproject@gmail.com](mailto:ferrigproject@gmail.coms).
+- **Published Cloud Recipes, Feedback & Account:** You can delete any published recipe or collection directly inside the app, or request full deletion of your backend account record and submitted feedback by emailing [ferrigproject@gmail.com](mailto:ferrigproject@gmail.com).
 
 ---
 

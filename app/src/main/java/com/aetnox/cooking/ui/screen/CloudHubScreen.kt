@@ -2,6 +2,7 @@ package com.aetnox.cooking.ui.screen
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Cloud
@@ -46,7 +48,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import com.aetnox.cooking.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -94,12 +95,15 @@ import com.aetnox.cooking.ui.component.CloudRatingCard
 import com.aetnox.cooking.ui.component.CloudRecipePreviewDialog
 import com.aetnox.cooking.ui.component.DotRatingBar
 import com.aetnox.cooking.ui.component.MultiRecipeBatchDialog
+import com.aetnox.cooking.ui.component.NDPill
 import com.aetnox.cooking.ui.component.NotificationBellButton
 import com.aetnox.cooking.ui.component.NotificationHistorySheet
 import com.aetnox.cooking.ui.component.ServerStatusBanner
 import com.aetnox.cooking.ui.theme.CookinCenteredContent
 import com.aetnox.cooking.ui.theme.CookinCenteredScreenBox
 import com.aetnox.cooking.ui.theme.LocalCookinWindowLayout
+import com.aetnox.cooking.ui.theme.cookinCollapseOut
+import com.aetnox.cooking.ui.theme.cookinExpandIn
 import com.aetnox.cooking.ui.theme.isNothingTheme
 import com.aetnox.cooking.ui.util.AppLocaleManager
 import com.aetnox.cooking.ui.util.FormatUtils
@@ -390,6 +394,7 @@ internal fun CatalogTab(
     onOpenRecipePreview: (String) -> Unit,
     onNavigateToAuthor: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val windowLayout = LocalCookinWindowLayout.current
     val listState = rememberLazyListState()
@@ -400,12 +405,14 @@ internal fun CatalogTab(
     var hasMore by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var showOpenByCodeDialog by rememberSaveable { mutableStateOf(false) }
+    var translatedSearchLabel by remember { mutableStateOf<String?>(null) }
+    var searchNeedsAiRetry by remember { mutableStateOf(false) }
 
-    suspend fun loadFeed(page: Int, reset: Boolean = false) {
+    suspend fun loadFeed(page: Int, reset: Boolean = false, forceAi: Boolean = false) {
         isLoading = true
         val query = searchQuery.trim()
         val res = if (query.isNotBlank()) {
-            repository.searchCloudRecipes(query, page)
+            repository.searchCloudRecipes(query, page, forceAiTranslation = forceAi)
         } else {
             repository.listPublicRecipes(page, 20)
         }
@@ -415,6 +422,21 @@ internal fun CatalogTab(
             recipes = if (reset) list else recipes + list
             hasMore = if (resp is com.aetnox.cooking.data.remote.model.RecipeSearchResponse) resp.hasMore else (resp as com.aetnox.cooking.data.remote.model.RecipesListResponse).hasMore
             currentPage = page
+            if (resp is com.aetnox.cooking.data.remote.model.RecipeSearchResponse) {
+                translatedSearchLabel = resp.translatedQuery
+                searchNeedsAiRetry = resp.translationNeedsAiRetry
+            } else {
+                translatedSearchLabel = null
+                searchNeedsAiRetry = false
+            }
+        }.onFailure { err ->
+            if (forceAi) {
+                Toast.makeText(
+                    context,
+                    err.localizedMessage ?: AppLocaleManager.tr("Не удалось перевести запрос через ИИ", "AI query translation failed"),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
         isLoading = false
     }
@@ -425,6 +447,10 @@ internal fun CatalogTab(
 
     // Debounce search
     LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank()) {
+            translatedSearchLabel = null
+            searchNeedsAiRetry = false
+        }
         delay(380)
         currentPage = 0
         loadFeed(0, reset = true)
@@ -447,17 +473,61 @@ internal fun CatalogTab(
                     .weight(1f)
                     .testTag("input_601"),
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp)
+                shape = CircleShape
             )
             Spacer(modifier = Modifier.width(8.dp))
             OutlinedButton(
                 onClick = { showOpenByCodeDialog = true },
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)
+                shape = CircleShape,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp)
             ) {
                 Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(AppLocaleManager.tr("По коду", "By Code"), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+
+        AnimatedVisibility(
+            visible = searchQuery.isNotBlank() && (translatedSearchLabel != null || searchNeedsAiRetry),
+            enter = cookinExpandIn(),
+            exit = cookinCollapseOut()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (translatedSearchLabel != null) {
+                    Text(
+                        text = AppLocaleManager.tr(
+                            "Поиск по-английски: «$translatedSearchLabel»",
+                            "Searching in English: \"$translatedSearchLabel\""
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else if (searchNeedsAiRetry) {
+                    Text(
+                        text = AppLocaleManager.tr(
+                            "Локальный перевод не нашёл английский аналог",
+                            "Local translator couldn't translate this query"
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    NDPill(
+                        text = AppLocaleManager.tr("Перевести через ИИ", "Translate with AI"),
+                        icon = Icons.Default.AutoAwesome,
+                        filled = true,
+                        small = true,
+                        enabled = !isLoading,
+                        onClick = { scope.launch { loadFeed(0, reset = true, forceAi = true) } }
+                    )
+                }
             }
         }
 
@@ -480,12 +550,9 @@ internal fun CatalogTab(
 
                     val myRating = cached?.myRating ?: item.myRating
 
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenRecipePreview(item.recipeId) },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                    com.aetnox.cooking.ui.component.AdaptiveCard(
+                        onClick = { onOpenRecipePreview(item.recipeId) },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier
@@ -1583,7 +1650,7 @@ internal fun MyPublicationsTab(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     Spacer(modifier = Modifier.height(6.dp))
-                    HorizontalDivider()
+                    com.aetnox.cooking.ui.component.AdaptiveDivider()
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1672,7 +1739,7 @@ internal fun MyPublicationsTab(
         // Section B: My Collections in Cloud
         item {
             Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider()
+            com.aetnox.cooking.ui.component.AdaptiveDivider()
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),

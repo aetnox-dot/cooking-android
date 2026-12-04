@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
@@ -68,7 +69,6 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -117,10 +117,12 @@ import com.aetnox.cooking.domain.net.DnsMode
 import com.aetnox.cooking.domain.net.ExperimentalSettingsManager
 import com.aetnox.cooking.domain.translation.MlKitLanguageManager
 import com.aetnox.cooking.ui.component.AdaptiveCard
+import com.aetnox.cooking.ui.component.AdaptiveDivider
 import com.aetnox.cooking.ui.component.AdaptiveTextField
 import com.aetnox.cooking.ui.component.NDProgressBar
 import com.aetnox.cooking.ui.component.NDTag
 import com.aetnox.cooking.ui.component.NotificationHistorySheet
+import com.aetnox.cooking.ui.component.ThemePresetVersionSelector
 import com.aetnox.cooking.ui.component.ViewMode
 import com.aetnox.cooking.ui.theme.AlertDialog
 import com.aetnox.cooking.ui.theme.AppTheme
@@ -143,9 +145,6 @@ import com.aetnox.cooking.ui.util.AppIconVariant
 import com.aetnox.cooking.ui.util.AppLanguage
 import com.aetnox.cooking.ui.util.AppLocaleManager
 import com.aetnox.cooking.ui.util.FormatUtils
-import com.aetnox.cooking.ui.util.LogoColorOption
-import com.aetnox.cooking.ui.util.LogoManager
-import com.aetnox.cooking.ui.util.LogoStyle
 import com.aetnox.cooking.ui.util.OnboardingManager
 import com.aetnox.cooking.ui.util.ViewModeManager
 import com.aetnox.cooking.ui.viewmodel.BackupUiState
@@ -166,8 +165,8 @@ enum class SettingsCategoryGroup {
 
     fun label(): String = when (this) {
         ACCOUNT -> AppLocaleManager.tr("Аккаунт и тариф", "Account & Plan")
-        APPEARANCE -> AppLocaleManager.tr("Оформление и язык", "Appearance & Language")
-        DATA_AND_AI -> AppLocaleManager.tr("Готовка, данные и ИИ", "Cooking, Data & AI")
+        APPEARANCE -> AppLocaleManager.tr("Внешний вид и язык", "Appearance & Language")
+        DATA_AND_AI -> AppLocaleManager.tr("Готовка, облако и ИИ", "Cooking, Cloud & AI")
         SYSTEM -> AppLocaleManager.tr("Система и помощь", "System & Help")
     }
 }
@@ -189,16 +188,16 @@ enum class SettingsSection(
     ABOUT_FEEDBACK(9, Icons.Default.Info, SettingsCategoryGroup.SYSTEM);
 
     fun title(): String = when (this) {
-        ACCOUNT -> AppLocaleManager.tr("Аккаунт и вход", "Account & Sign-In")
-        SUBSCRIPTION -> AppLocaleManager.tr("Подписка и квоты", "Subscription & Quotas")
+        ACCOUNT -> AppLocaleManager.tr("Аккаунт Google", "Google Account")
+        SUBSCRIPTION -> AppLocaleManager.tr("Подписка и витамины ИИ", "Plan & AI Vitamins")
         THEME_ICON -> AppLocaleManager.tr("Тема, цвета и иконка", "Theme, Colors & Icon")
-        FONTS_DISPLAY -> AppLocaleManager.tr("Шрифты и вид", "Fonts & Display")
+        FONTS_DISPLAY -> AppLocaleManager.tr("Шрифты и сетка", "Fonts & Layout")
         LANGUAGE_TRANSLATION -> AppLocaleManager.tr("Язык и перевод", "Language & Translation")
-        COOKING_HINTS -> AppLocaleManager.tr("Готовка и подсказки", "Cooking & Hints")
+        COOKING_HINTS -> AppLocaleManager.tr("Готовка и помощники", "Cooking & Assistants")
         CLOUD_JSON -> AppLocaleManager.tr("Облако и JSON", "Cloud & JSON")
         DRIVE_SYNC -> AppLocaleManager.tr("Google Диск и синк", "Google Drive & Sync")
-        AI_NETWORK_LAB -> AppLocaleManager.tr("ИИ и сеть (лаб.)", "AI & Network Lab")
-        ABOUT_FEEDBACK -> AppLocaleManager.tr("Справка и отзыв", "About & Feedback")
+        AI_NETWORK_LAB -> AppLocaleManager.tr("Свой ИИ и сеть", "Custom AI & Network")
+        ABOUT_FEEDBACK -> AppLocaleManager.tr("О приложении и отзыв", "About & Feedback")
     }
 
     companion object {
@@ -271,17 +270,10 @@ fun settingsSectionSummary(
             }
             "$voice • $assistant • $hints"
         }
-        SettingsSection.CLOUD_JSON -> {
-            val info = uiState.cloudBackupInfo
-            if (info != null && info.exists) {
-                AppLocaleManager.tr(
-                    "В облаке ${info.recipesCount} рец. • JSON импорт/экспорт",
-                    "${info.recipesCount} in cloud • JSON import/export"
-                )
-            } else {
-                AppLocaleManager.tr("Облачный бэкап, рецепты и JSON", "Cloud backup, recipes & JSON")
-            }
-        }
+        SettingsSection.CLOUD_JSON -> AppLocaleManager.tr(
+            "Рецепты из облака и JSON импорт/экспорт",
+            "Cloud recipes & JSON import/export"
+        )
         SettingsSection.DRIVE_SYNC -> {
             if (!uiState.isDriveAuthorized) {
                 AppLocaleManager.tr("Google Диск не подключён", "Google Drive not connected")
@@ -298,18 +290,27 @@ fun settingsSectionSummary(
             }
         }
         SettingsSection.AI_NETWORK_LAB -> {
+            val dnsLabel = when (dnsMode) {
+                DnsMode.OFF -> AppLocaleManager.tr("Системный", "System")
+                DnsMode.CLOUDFLARE -> "Cloudflare"
+                DnsMode.GOOGLE -> "Google"
+                DnsMode.QUAD9 -> "Quad9"
+                DnsMode.CUSTOM -> AppLocaleManager.tr("Свой DoH", "Custom DoH")
+            }
             if (aiDisabled) {
-                AppLocaleManager.tr("ИИ отключён • DNS: ${dnsMode.name}", "AI disabled • DNS: ${dnsMode.name}")
+                AppLocaleManager.tr("ИИ выкл • DNS: $dnsLabel", "AI off • DNS: $dnsLabel")
             } else {
-                AppLocaleManager.tr(
-                    "Thinking: ${thinkingMode.name} • DNS: ${dnsMode.name}",
-                    "Thinking: ${thinkingMode.name} • DNS: ${dnsMode.name}"
-                )
+                val thinkingLabel = when (thinkingMode) {
+                    AssistantThinkingMode.OFF -> AppLocaleManager.tr("Быстрый", "Fast")
+                    AssistantThinkingMode.ECO -> AppLocaleManager.tr("Эконом", "Eco")
+                    AssistantThinkingMode.FULL -> AppLocaleManager.tr("Глубокий", "Deep")
+                }
+                AppLocaleManager.tr("Gemini ($thinkingLabel) • DNS: $dnsLabel", "Gemini ($thinkingLabel) • DNS: $dnsLabel")
             }
         }
         SettingsSection.ABOUT_FEEDBACK -> {
             val vName = rememberAppVersionName(context)
-            "$vName • ${AppLocaleManager.tr("гид и отзыв", "guide & feedback")}"
+            "$vName • ${AppLocaleManager.tr("версия, статус, отзыв", "version, status, feedback")}"
         }
     }
 }
@@ -724,7 +725,7 @@ fun SettingsSectionContent(
                         )
                     }
 
-                    HorizontalDivider()
+                    AdaptiveDivider()
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = AppLocaleManager.tr("Расценки действий (витаминов ИИ):", "Action costs (AI vitamins):"),
@@ -831,38 +832,13 @@ fun SettingsSectionContent(
                         )
                     }
 
-                    Text(
-                        text = AppLocaleManager.tr("Цветовые пресеты:", "Color Presets:"),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
+                    ThemePresetVersionSelector(
+                        activeTheme = activeTheme,
+                        onSelectTheme = { ThemeManager.setTheme(context, it) }
                     )
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        val presets = listOf(
-                            AppTheme.HERBAL,
-                            AppTheme.BAKERY,
-                            AppTheme.GARDEN,
-                            AppTheme.OCEAN,
-                            AppTheme.NIGHT_CHEF,
-                            AppTheme.CHOCOLATE,
-                            AppTheme.NEON,
-                            AppTheme.CUSTOM
-                        )
-                        presets.forEach { theme ->
-                            FilterChip(
-                                selected = activeTheme == theme,
-                                onClick = { ThemeManager.setTheme(context, theme) },
-                                label = { Text(theme.label, style = MaterialTheme.typography.labelSmall) },
-                                shape = CircleShape
-                            )
-                        }
-                    }
-
                     if (activeTheme == AppTheme.CUSTOM) {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                        AdaptiveDivider(modifier = Modifier.padding(vertical = 2.dp))
                         Text(
                             text = AppLocaleManager.tr("Основной цвет палитры:", "Primary Palette Color:"),
                             style = MaterialTheme.typography.labelMedium,
@@ -923,61 +899,6 @@ fun SettingsSectionContent(
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-            }
-
-            AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = AppLocaleManager.tr("Логотип в приложении", "In-App Logo Style"),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    val currentLogoStyle = LogoManager.currentStyle.value
-                    val currentLogoColor = LogoManager.currentColorOption.value
-
-                    Text(
-                        text = AppLocaleManager.tr("Формат отображения логотипа:", "Logo display format:"),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        LogoStyle.entries.forEach { styleOption ->
-                            FilterChip(
-                                selected = currentLogoStyle == styleOption,
-                                onClick = { LogoManager.setStyle(context, styleOption) },
-                                label = { Text(styleOption.label, style = MaterialTheme.typography.labelSmall) },
-                                shape = CircleShape
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = AppLocaleManager.tr("Цветовой акцент логотипа:", "Logo color accent:"),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        LogoColorOption.entries.forEach { colOption ->
-                            FilterChip(
-                                selected = currentLogoColor == colOption,
-                                onClick = { LogoManager.setColorOption(context, colOption) },
-                                label = { Text(colOption.label, style = MaterialTheme.typography.labelSmall) },
-                                shape = CircleShape
-                            )
                         }
                     }
                 }
@@ -1148,10 +1069,14 @@ fun SettingsSectionContent(
         SettingsSection.LANGUAGE_TRANSLATION -> {
             var engineMode by remember { mutableStateOf(com.aetnox.cooking.domain.translation.HyTranslationModelManager.getEngineMode(context)) }
             var actualModelSizeBytes by remember { mutableStateOf(com.aetnox.cooking.domain.translation.HyTranslationModelManager.getActualModelSize(context)) }
-            var isDownloadingHyMt by remember { mutableStateOf(false) }
-            var downloadProgressHyMt by remember { mutableFloatStateOf(0f) }
+            var partialModelSizeBytes by remember { mutableStateOf(com.aetnox.cooking.domain.translation.HyTranslationModelManager.getPartialDownloadSize(context)) }
+            val hyDownloadState by com.aetnox.cooking.domain.translation.HyTranslationModelManager.downloadState.collectAsState()
             val modelConfig = remember { com.aetnox.cooking.domain.translation.HyTranslationModelManager.getModelConfig(context) }
-            val hyScope = rememberCoroutineScope()
+
+            LaunchedEffect(hyDownloadState) {
+                actualModelSizeBytes = com.aetnox.cooking.domain.translation.HyTranslationModelManager.getActualModelSize(context)
+                partialModelSizeBytes = com.aetnox.cooking.domain.translation.HyTranslationModelManager.getPartialDownloadSize(context)
+            }
 
             AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1284,46 +1209,95 @@ fun SettingsSectionContent(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (isDownloadingHyMt) {
-                                LinearProgressIndicator(
-                                    progress = { downloadProgressHyMt },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Text(
-                                    text = "${(downloadProgressHyMt * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                Button(
-                                    onClick = {
-                                        isDownloadingHyMt = true
-                                        downloadProgressHyMt = 0f
-                                        hyScope.launch {
-                                            val ok = com.aetnox.cooking.domain.translation.HyTranslationModelManager.downloadModel(
-                                                context = context,
-                                                configUrl = modelConfig.downloadUrl,
-                                                expectedSha256 = modelConfig.sha256,
-                                                expectedSizeBytes = modelConfig.sizeBytes,
-                                                onProgress = { p -> downloadProgressHyMt = p }
-                                            )
-                                            isDownloadingHyMt = false
-                                            actualModelSizeBytes = com.aetnox.cooking.domain.translation.HyTranslationModelManager.getActualModelSize(context)
-                                            if (!ok) {
-                                                Toast.makeText(
-                                                    context,
-                                                    AppLocaleManager.tr("Ошибка загрузки или проверки SHA-256 модели", "Failed to download or verify model SHA-256"),
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                            when (val st = hyDownloadState) {
+                                is com.aetnox.cooking.domain.translation.HyModelDownloadState.Downloading -> {
+                                    val dlMb = (st.downloadedBytes / (1024.0 * 1024.0)).toInt()
+                                    val totMb = (st.totalBytes.takeIf { it > 0L } ?: modelConfig.sizeBytes)
+                                        .let { (it / (1024.0 * 1024.0)).toInt().coerceAtLeast(1) }
+                                    LinearProgressIndicator(
+                                        progress = { st.progress },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Text(
+                                        text = AppLocaleManager.tr(
+                                            "$dlMb / $totMb МБ (${(st.progress * 100).toInt()}%) • Загрузка идёт в фоне, экран можно закрыть",
+                                            "$dlMb / $totMb MB (${(st.progress * 100).toInt()}%) • Downloading in background, safe to leave"
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            com.aetnox.cooking.domain.translation.HyTranslationModelManager.cancelBackgroundDownload(context)
+                                            partialModelSizeBytes = com.aetnox.cooking.domain.translation.HyTranslationModelManager.getPartialDownloadSize(context)
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(AppLocaleManager.tr("Приостановить загрузку", "Pause Download"))
+                                    }
+                                }
+
+                                is com.aetnox.cooking.domain.translation.HyModelDownloadState.Verifying -> {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    Text(
+                                        text = AppLocaleManager.tr(
+                                            "Проверка целостности файла (SHA-256)…",
+                                            "Verifying file integrity (SHA-256)…"
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+
+                                else -> {
+                                    if (st is com.aetnox.cooking.domain.translation.HyModelDownloadState.Error) {
+                                        Text(
+                                            text = st.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    val partialMb = (partialModelSizeBytes / (1024.0 * 1024.0)).toInt()
+                                    Button(
+                                        onClick = {
+                                            com.aetnox.cooking.domain.translation.HyTranslationModelManager.startBackgroundDownload(context)
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            if (partialModelSizeBytes > 1024L) {
+                                                AppLocaleManager.tr(
+                                                    "Продолжить загрузку ($partialMb / $expectedMb МБ)",
+                                                    "Resume Download ($partialMb / $expectedMb MB)"
+                                                )
+                                            } else {
+                                                AppLocaleManager.tr(
+                                                    "Скачать модель (~$expectedMb МБ)",
+                                                    "Download Model (~$expectedMb MB)"
+                                                )
                                             }
+                                        )
+                                    }
+                                    if (partialModelSizeBytes > 1024L) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                com.aetnox.cooking.domain.translation.HyTranslationModelManager.clearPartialDownload(context)
+                                                partialModelSizeBytes = 0L
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(AppLocaleManager.tr("Сбросить незавершённую загрузку", "Discard Partial Download"))
                                         }
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(AppLocaleManager.tr("Скачать модель (~$expectedMb МБ)", "Download Model (~$expectedMb MB)"))
+                                    }
                                 }
                             }
                         }
@@ -1510,7 +1484,7 @@ fun SettingsSectionContent(
                         )
                     }
 
-                    HorizontalDivider()
+                    AdaptiveDivider()
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1543,7 +1517,7 @@ fun SettingsSectionContent(
                         )
                     }
 
-                    HorizontalDivider()
+                    AdaptiveDivider()
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1662,7 +1636,7 @@ fun SettingsSectionContent(
                         }
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    AdaptiveDivider(modifier = Modifier.padding(vertical = 4.dp))
 
                     Text(
                         text = AppLocaleManager.tr("2. По ID рецепта в облаке:", "2. By cloud recipe ID:"),
@@ -1699,74 +1673,6 @@ fun SettingsSectionContent(
                             style = MaterialTheme.typography.bodySmall,
                             color = if (msg.startsWith("❌")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-
-            AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CloudUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = AppLocaleManager.tr("Серверный облачный бэкап", "Server Cloud Backup"),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                        IconButton(onClick = { viewModel.refreshCloudBackupStatus(context) }) {
-                            Icon(Icons.Default.Refresh, contentDescription = AppLocaleManager.tr("Проверить", "Check"))
-                        }
-                    }
-
-                    val backupInfo = uiState.cloudBackupInfo
-                    val statusLine = when {
-                        uiState.isLoadingCloudBackupStatus -> AppLocaleManager.tr("Проверка статуса облачного бэкапа...", "Checking cloud backup status...")
-                        backupInfo != null && backupInfo.exists -> AppLocaleManager.tr(
-                            "Сохранено рецептов в облаке: ${backupInfo.recipesCount}",
-                            "Recipes stored in cloud: ${backupInfo.recipesCount}"
-                        )
-                        else -> AppLocaleManager.tr("Облачный бэкап ещё не создан или статус не загружен (до 500 рецептов).", "No cloud backup found or status not checked yet (up to 500 recipes).")
-                    }
-                    Text(statusLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { viewModel.uploadCloudBackup(context) },
-                            modifier = Modifier.weight(1f),
-                            enabled = !uiState.isUploadingCloudBackup && !uiState.isRestoringCloudBackup,
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            if (uiState.isUploadingCloudBackup) {
-                                CookinLoadingIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary)
-                            } else {
-                                Text(AppLocaleManager.tr("Выгрузить", "Upload"))
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                viewModel.restoreCloudBackup(context) {
-                                    Toast.makeText(context, AppLocaleManager.tr("Облачный бэкап восстановлен!", "Cloud backup restored!"), Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            enabled = !uiState.isUploadingCloudBackup && !uiState.isRestoringCloudBackup,
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            if (uiState.isRestoringCloudBackup) {
-                                CookinLoadingIndicator(modifier = Modifier.size(16.dp))
-                            } else {
-                                Text(AppLocaleManager.tr("Восстановить", "Restore"))
-                            }
-                        }
-                    }
-
-                    uiState.cloudBackupStatusMessage?.let { msg ->
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (msg.startsWith("❌")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -1898,7 +1804,7 @@ fun SettingsSectionContent(
                         )
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    AdaptiveDivider(modifier = Modifier.padding(vertical = 2.dp))
 
                     OutlinedButton(
                         onClick = { viewModel.addSampleDemoRecipe() },
@@ -2017,7 +1923,7 @@ fun SettingsSectionContent(
                         }
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    AdaptiveDivider(modifier = Modifier.padding(vertical = 4.dp))
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
@@ -2308,7 +2214,7 @@ fun SettingsSectionContent(
                         Text(text = msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    AdaptiveDivider(modifier = Modifier.padding(vertical = 2.dp))
 
                     Text(
                         text = AppLocaleManager.tr("Уровень размышлений Gemini (Thinking)", "Gemini Thinking Depth"),
@@ -2741,7 +2647,10 @@ fun SettingsSectionContent(
                             }
                         }
 
+                        var showMochiReleaseDialog by rememberSaveable { mutableStateOf(false) }
+
                         Surface(
+                            onClick = { showMochiReleaseDialog = true },
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.primaryContainer
                         ) {
@@ -2751,6 +2660,12 @@ fun SettingsSectionContent(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+
+                        if (showMochiReleaseDialog) {
+                            com.aetnox.cooking.ui.component.MochiReleaseDialog(
+                                onDismiss = { showMochiReleaseDialog = false }
                             )
                         }
                     }

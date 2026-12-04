@@ -408,6 +408,59 @@ val NothingLightPalette = ThemePalette(
     onError = Color(0xFFFFFFFF)
 )
 
+// --- 2.0.0: Кремовый моти (молочный крем, пудровый розовый и какао) ---
+val MochiLightPalette = ThemePalette(
+    primary = Color(0xFFF3C3C9),
+    onPrimary = Color(0xFF382820),
+    primaryContainer = Color(0xFFF6D6DA),
+    onPrimaryContainer = Color(0xFF382820),
+    secondary = Color(0xFF8C6248),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFF6E2CD),
+    onSecondaryContainer = Color(0xFF382820),
+    tertiary = Color(0xFF5D8364),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFD5E6D6),
+    onTertiaryContainer = Color(0xFF233B27),
+    surface = Color(0xFFFCF8F2),
+    onSurface = Color(0xFF382820),
+    surfaceVariant = Color(0xFFEEE5DA),
+    onSurfaceVariant = Color(0xFF6B574D),
+    outline = Color(0xFF9C887E),
+    outlineVariant = Color(0xFFDDD1C5),
+    surfaceContainerLow = Color(0xFFF6F0E8),
+    surfaceContainerHigh = Color(0xFFEBE2D6),
+    surfaceContainer = Color(0xFFF3ECE2),
+    background = Color(0xFFFCF8F2),
+    onBackground = Color(0xFF382820)
+)
+
+val MochiDarkPalette = ThemePalette(
+    primary = Color(0xFFF3C3C9),
+    onPrimary = Color(0xFF382820),
+    primaryContainer = Color(0xFF5C3A3F),
+    onPrimaryContainer = Color(0xFFFBE3E6),
+    secondary = Color(0xFFE7C29E),
+    onSecondary = Color(0xFF382820),
+    secondaryContainer = Color(0xFF4E3B2C),
+    onSecondaryContainer = Color(0xFFF6E2CD),
+    tertiary = Color(0xFFA6CBA9),
+    onTertiary = Color(0xFF1B331F),
+    tertiaryContainer = Color(0xFF2D4831),
+    onTertiaryContainer = Color(0xFFD5E6D6),
+    surface = Color(0xFF1A1412),
+    onSurface = Color(0xFFF7EFE8),
+    surfaceVariant = Color(0xFF3A2E29),
+    onSurfaceVariant = Color(0xFFCBBBAE),
+    outline = Color(0xFF8C7A70),
+    outlineVariant = Color(0xFF473A34),
+    surfaceContainerLow = Color(0xFF231B18),
+    surfaceContainerHigh = Color(0xFF332823),
+    surfaceContainer = Color(0xFF2A211D),
+    background = Color(0xFF1A1412),
+    onBackground = Color(0xFFF7EFE8)
+)
+
 fun buildCustomPalette(primary: Color, secondary: Color, isDark: Boolean): ThemePalette {
     return if (isDark) {
         ThemePalette(

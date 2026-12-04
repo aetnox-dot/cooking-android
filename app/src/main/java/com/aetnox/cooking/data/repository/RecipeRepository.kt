@@ -283,30 +283,31 @@ class RecipeRepository(
         val recipeWithDetails = recipeDao.getRecipeWithDetailsByIdSync(recipeId)
             ?: return Result.failure(IllegalStateException("Recipe not found"))
 
+        val cleanTarget = com.google.mlkit.nl.translate.TranslateLanguage.fromLanguageTag(targetLang) ?: targetLang
+
+        // Мигрируем legacy-ссылки @[Название (Группа)] / @{Название} в стабильные @[#refId] до перевода,
+        // чтобы чипсы в шагах всегда синхронизировались с переведёнными ингредиентами.
+        val migratedSteps = recipeWithDetails.steps.map { step ->
+            val migratedText = com.aetnox.cooking.domain.parser.StepTokenParser.migrateStepTokensToRefIds(
+                step.instructionText,
+                recipeWithDetails.ingredients
+            )
+            if (migratedText != step.instructionText) step.copy(instructionText = migratedText) else step
+        }
+        val migratedDetails = recipeWithDetails.copy(steps = migratedSteps)
+
+        val foreignLang = com.aetnox.cooking.domain.translation.RecipeTranslator.detectRecipeForeignLanguage(
+            migratedDetails,
+            cleanTarget
+        )
+
         val engineMode = com.aetnox.cooking.domain.translation.HyTranslationModelManager.getEngineMode(context)
         val useHyMt = engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT &&
             com.aetnox.cooking.domain.translation.HyTranslationModelManager.isModelDownloaded(context)
 
-        if (!useHyMt) {
-            val fullText = buildString {
-                append(recipeWithDetails.recipe.title)
-                append(" ")
-                append(recipeWithDetails.steps.take(3).joinToString(" ") { it.instructionText })
-            }
-            val rawLang = com.aetnox.cooking.domain.translation.RecipeTranslator.identifyLanguage(fullText)
-            val sourceLang = rawLang?.let { com.google.mlkit.nl.translate.TranslateLanguage.fromLanguageTag(it) }
-                ?: return Result.failure(
-                    IllegalStateException(
-                        com.aetnox.cooking.ui.util.AppLocaleManager.tr(
-                            "Не удалось определить язык рецепта",
-                            "Could not identify recipe language"
-                        )
-                    )
-                )
-            if (sourceLang == targetLang) return Result.success(Unit)
-
-            val dlSource = com.aetnox.cooking.domain.translation.MlKitLanguageManager.downloadModel(sourceLang)
-            val dlTarget = com.aetnox.cooking.domain.translation.MlKitLanguageManager.downloadModel(targetLang)
+        if (!useHyMt && foreignLang != null) {
+            val dlSource = com.aetnox.cooking.domain.translation.MlKitLanguageManager.downloadModel(foreignLang)
+            val dlTarget = com.aetnox.cooking.domain.translation.MlKitLanguageManager.downloadModel(cleanTarget)
             if (dlSource.isFailure || dlTarget.isFailure) {
                 return Result.failure(
                     IllegalStateException(
@@ -319,45 +320,43 @@ class RecipeRepository(
             }
         }
 
-        // Мигрируем legacy-ссылки @[Название (Группа)] / @{Название} в стабильные @[#refId] до перевода,
-        // чтобы чипсы в шагах всегда синхронизировались с переведёнными ингредиентами.
-        val migratedSteps = recipeWithDetails.steps.map { step ->
-            val migratedText = com.aetnox.cooking.domain.parser.StepTokenParser.migrateStepTokensToRefIds(
-                step.instructionText,
-                recipeWithDetails.ingredients
-            )
-            if (migratedText != step.instructionText) step.copy(instructionText = migratedText) else step
-        }
-
         val batch = com.aetnox.cooking.domain.translation.RecipeTranslator.translateRecipeBatch(
             context = context,
             recipe = recipeWithDetails.recipe,
             ingredients = recipeWithDetails.ingredients,
             steps = migratedSteps,
             tags = recipeWithDetails.tags.map { it.name },
-            targetLanguage = targetLang
+            targetLanguage = cleanTarget
         )
 
         val transIngredients = recipeWithDetails.ingredients.mapIndexed { idx, ing ->
+            val transUnit = batch.ingredientUnitsEn.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: ing.unit
+            val rawSel = ing.selectedUnit.ifBlank { ing.unit }
+            val transSel = batch.ingredientSelectedUnitsEn.getOrNull(idx)?.takeIf { it.isNotBlank() }
+                ?: if (ing.selectedUnit == ing.unit || ing.selectedUnit.isBlank()) transUnit else rawSel
             ing.copy(
-                name = batch.ingredientsEn.getOrNull(idx) ?: ing.name,
+                name = batch.ingredientsEn.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: ing.name,
+                unit = transUnit,
+                selectedUnit = transSel,
                 note = batch.ingredientNotesEn.getOrNull(idx)?.ifBlank { ing.note } ?: ing.note,
                 groupName = batch.ingredientGroupsEn.getOrNull(idx)?.ifBlank { ing.groupName } ?: ing.groupName
             )
         }
         val transSteps = migratedSteps.mapIndexed { idx, step ->
-            step.copy(instructionText = batch.stepsEn.getOrNull(idx) ?: step.instructionText)
+            step.copy(instructionText = batch.stepsEn.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: step.instructionText)
         }
         val orig = recipeWithDetails.recipe
         val updatedRecipe = orig.copy(
             title = batch.titleEn.ifBlank { orig.title },
             description = batch.descriptionEn.ifBlank { orig.description },
+            yieldUnit = batch.yieldUnitEn.ifBlank { orig.yieldUnit },
             chefHeatingType = batch.chefHeatingTypeEn.ifBlank { orig.chefHeatingType },
             chefTemperature = batch.chefTemperatureEn.ifBlank { orig.chefTemperature },
             chefTiming = batch.chefTimingEn.ifBlank { orig.chefTiming },
             chefReadinessSign = batch.chefReadinessSignEn.ifBlank { orig.chefReadinessSign },
             notes = batch.notesEn.ifBlank { orig.notes },
             postCookNote = batch.postCookNoteEn.ifBlank { orig.postCookNote },
+            rawNotes = batch.rawNotesEn.ifBlank { orig.rawNotes },
             updatedAt = System.currentTimeMillis()
         )
 
@@ -397,11 +396,24 @@ class RecipeRepository(
         postCookNote: String
     ) {
         val recipeWithDetails = recipeDao.getRecipeWithDetailsByIdSync(recipeId) ?: return
-        val updated = recipeWithDetails.recipe.copy(
+        val r = recipeWithDetails.recipe
+        val chefNotes = "${r.chefHeatingType} ${r.chefTemperature} ${r.chefTiming} ${r.chefReadinessSign} $postCookNote"
+        val computedHash = com.aetnox.cooking.data.entity.RecipeContentHasher.computeHash(
+            title = r.title,
+            baseServings = r.baseServings,
+            yieldUnit = r.yieldUnit,
+            ingredients = recipeWithDetails.ingredients,
+            steps = recipeWithDetails.steps,
+            notes = r.notes,
+            chefNotes = chefNotes,
+            description = r.description
+        )
+        val updated = r.copy(
             status = status,
             rating = rating,
             postCookNote = postCookNote,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            contentHash = computedHash
         )
         recipeDao.updateRecipe(updated)
     }
@@ -765,9 +777,11 @@ class RecipeRepository(
     suspend fun ensureRecipeUploadedToCloud(item: RecipeWithDetails, isPublic: Boolean = true): String {
         val existingCloudId = item.recipe.cloudId?.ifBlank { null }
         if (!existingCloudId.isNullOrBlank()) {
+            AppLogger.d("CloudUpload", "ensureRecipeUploadedToCloud: already in cloud '${item.recipe.title}' -> $existingCloudId")
             return existingCloudId
         }
         val recipeIdToUse = item.recipe.cloudId?.takeIf { it.isNotBlank() } ?: item.recipe.recipeId
+        AppLogger.i("CloudUpload", "ensureRecipeUploadedToCloud: uploading '${item.recipe.title}' (localId=${item.recipe.id}, targetId=$recipeIdToUse, isPublic=$isPublic)")
         val jsonStr = exportSingleRecipeJson(item.recipe.id)
         val uploadRes = backendRepo?.uploadRecipe(
             recipeId = recipeIdToUse,
@@ -775,8 +789,12 @@ class RecipeRepository(
             isPublic = isPublic
         ) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
 
-        val resp = uploadRes.getOrThrow()
+        val resp = uploadRes.getOrElse { err ->
+            AppLogger.e("CloudUpload", "ensureRecipeUploadedToCloud failed for '${item.recipe.title}' (id=${item.recipe.id})", err)
+            throw err
+        }
         updateRecipeCloudInfo(item.recipe.id, resp.recipeId, resp.accessCode)
+        AppLogger.i("CloudUpload", "ensureRecipeUploadedToCloud ok '${item.recipe.title}' -> cloudId=${resp.recipeId}")
         return resp.recipeId
     }
 
@@ -835,8 +853,13 @@ class RecipeRepository(
         return backendRepo?.listPublicRecipes(page, limit) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
     }
 
-    suspend fun searchCloudRecipes(query: String, page: Int = 0): Result<com.aetnox.cooking.data.remote.model.RecipeSearchResponse> {
-        return backendRepo?.searchCloudRecipes(query, page) ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
+    suspend fun searchCloudRecipes(
+        query: String,
+        page: Int = 0,
+        forceAiTranslation: Boolean = false
+    ): Result<com.aetnox.cooking.data.remote.model.RecipeSearchResponse> {
+        return backendRepo?.searchCloudRecipes(query, page, forceAiTranslation = forceAiTranslation)
+            ?: Result.failure(IllegalStateException("Бэкенд не инициализирован"))
     }
 
     suspend fun getRecipeByAccessCode(code: String): Result<com.aetnox.cooking.data.remote.model.CloudRecipeByCodeResponse> {

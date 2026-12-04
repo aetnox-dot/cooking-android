@@ -46,6 +46,14 @@ class CookingVoiceAssistant(
 
     private var shouldKeepListening = false
 
+    // Счётчик подряд идущих ошибок распознавания — для экспоненциального backoff
+    // перезапуска (иначе ERROR_NO_MATCH/тишина гоняет цикл каждые 500 мс и ест батарею)
+    private var consecutiveErrors = 0
+
+    // Время последней исполненной команды: partial- и final-результаты приходят парой
+    // с почти одинаковым текстом — без дедупликации «дальше» срабатывало бы дважды
+    private var lastCommandAtMs = 0L
+
     // TTS is bound lazily when hands-free is enabled, never during recipe entry.
 
     private fun initTts() {
@@ -69,9 +77,11 @@ class CookingVoiceAssistant(
         stopListening()
 
         shouldKeepListening = true
+        consecutiveErrors = 0
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
+                    consecutiveErrors = 0
                     _isListening.value = true
                 }
 
@@ -85,6 +95,7 @@ class CookingVoiceAssistant(
 
                 override fun onError(error: Int) {
                     _isListening.value = false
+                    consecutiveErrors++
                     if (shouldKeepListening) {
                         restartListening()
                     }
@@ -131,11 +142,13 @@ class CookingVoiceAssistant(
     }
 
     private fun restartListening() {
+        // Backoff: 500 мс -> 1 с -> 2 с -> ... -> макс 8 с между перезапусками при ошибках
+        val delayMs = (500L shl consecutiveErrors.coerceAtMost(4)).coerceAtMost(8000L)
         Handler(Looper.getMainLooper()).postDelayed({
             if (shouldKeepListening) {
                 startRecognizer()
             }
-        }, 500L)
+        }, delayMs)
     }
 
     fun stopListening() {
@@ -185,34 +198,31 @@ class CookingVoiceAssistant(
                     text.contains("кукинг") || text.contains("cooking") || text.contains("кук ин")
 
             if (hasWakeWord) {
-                when {
+                val cmd = when {
                     text.contains("дальше") || text.contains("вперед") || text.contains("следующ") ||
-                            text.contains("next") || text.contains("forward") -> {
-                        onCommand(VoiceCommand.NEXT)
-                        return
-                    }
+                            text.contains("next") || text.contains("forward") -> VoiceCommand.NEXT
                     text.contains("назад") || text.contains("предыдущ") ||
-                            text.contains("back") || text.contains("previous") -> {
-                        onCommand(VoiceCommand.BACK)
-                        return
-                    }
+                            text.contains("back") || text.contains("previous") -> VoiceCommand.BACK
                     text.contains("озвучь") || text.contains("прочитай") || text.contains("скажи") ||
-                            text.contains("speak") || text.contains("read") -> {
-                        speakStepText()
-                        onCommand(VoiceCommand.SPEAK_STEP)
-                        return
-                    }
+                            text.contains("speak") || text.contains("read") -> VoiceCommand.SPEAK_STEP
                     text.contains("таймер") || text.contains("старт") ||
-                            text.contains("timer") || text.contains("start") -> {
-                        onCommand(VoiceCommand.TIMER)
-                        return
-                    }
+                            text.contains("timer") || text.contains("start") -> VoiceCommand.TIMER
                     text.contains("стоп") || text.contains("пауза") || text.contains("хватит") ||
-                            text.contains("stop") || text.contains("pause") -> {
-                        stopSpeaking()
-                        onCommand(VoiceCommand.STOP)
-                        return
+                            text.contains("stop") || text.contains("pause") -> VoiceCommand.STOP
+                    else -> null
+                }
+                if (cmd != null) {
+                    // Дедупликация: partial-фраза и финальный результат — одна команда
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastCommandAtMs < 800L) return
+                    lastCommandAtMs = now
+                    when (cmd) {
+                        VoiceCommand.SPEAK_STEP -> speakStepText()
+                        VoiceCommand.STOP -> stopSpeaking()
+                        else -> {}
                     }
+                    onCommand(cmd)
+                    return
                 }
             }
         }

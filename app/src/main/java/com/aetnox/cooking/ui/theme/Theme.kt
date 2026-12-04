@@ -25,6 +25,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 
 /**
+ * Группа тем в интерфейсе выбора (базовые, линейка 1.0.0, линейка 2.0.0).
+ */
+enum class ThemeVersionGroup {
+    CORE,
+    V1_0_0,
+    V2_0_0
+}
+
+/**
  * Доступные темы оформления.
  */
 enum class AppTheme(
@@ -32,10 +41,12 @@ enum class AppTheme(
     private val enLabel: String,
     private val ruDesc: String,
     private val enDesc: String,
-    val alwaysDark: Boolean = false
+    val alwaysDark: Boolean = false,
+    val versionGroup: ThemeVersionGroup = ThemeVersionGroup.V1_0_0
 ) {
-    SYSTEM("Системная (Material You)", "System (Material You)", "Подстраивается под цвета вашего телефона", "Adapts to your device colors"),
-    NOTHING("Nothing (Dot Style)", "Nothing (Dot Style)", "Черный монохром #000000, NDot шрифт и акцентный красный #D71921", "Monochrome black #000000, NDot font and #D71921 red accent", alwaysDark = true),
+    SYSTEM("Системная (Material You)", "System (Material You)", "Подстраивается под цвета вашего телефона", "Adapts to your device colors", versionGroup = ThemeVersionGroup.CORE),
+    NOTHING("Nothing (Dot Style)", "Nothing (Dot Style)", "Черный монохром #000000, NDot шрифт и акцентный красный #D71921", "Monochrome black #000000, NDot font and #D71921 red accent", alwaysDark = true, versionGroup = ThemeVersionGroup.CORE),
+    MOCHI("Кремовый моти", "Creamy Mochi", "Молочный крем, пудровый розовый и тёплое какао", "Milk cream, dusty rose and warm cocoa", versionGroup = ThemeVersionGroup.V2_0_0),
     HERBAL("Травяная кухня", "Herbal Kitchen", "Изумруд, янтарь и терракота — фирменная палитра", "Emerald, amber and terracotta signature palette"),
     BAKERY("Светлая пекарня", "Light Bakery", "Сливки, карамель и корица", "Cream, caramel and cinnamon"),
     GARDEN("Утренний сад", "Morning Garden", "Свежая зелень и прохладная роса", "Fresh greenery and cool dew"),
@@ -44,6 +55,11 @@ enum class AppTheme(
     CHOCOLATE("Шоколад и карамель", "Chocolate & Caramel", "Тёмный какао с молочной пеной", "Dark cocoa with milk foam", alwaysDark = true),
     NEON("Неоновая кухня", "Neon Kitchen", "Кибер-кухня: мятный неон и маджента", "Cyber-kitchen: mint neon and magenta", alwaysDark = true),
     CUSTOM("✨ Кастомная тема", "✨ Custom Theme", "Собственные акцентные цвета оформления", "Custom accent theme colors");
+
+    companion object {
+        fun byVersionGroup(group: ThemeVersionGroup): List<AppTheme> =
+            entries.filter { it.versionGroup == group }
+    }
 
     val label: String
         get() = com.aetnox.cooking.ui.util.AppLocaleManager.tr(ruLabel, enLabel)
@@ -54,6 +70,7 @@ enum class AppTheme(
     fun lightPalette(): ThemePalette = when (this) {
         NOTHING -> NothingLightPalette
         SYSTEM, HERBAL -> HerbalLightPalette
+        MOCHI -> MochiLightPalette
         BAKERY -> BakeryLightPalette
         GARDEN -> GardenLightPalette
         OCEAN -> OceanLightPalette
@@ -66,6 +83,7 @@ enum class AppTheme(
     fun darkPalette(): ThemePalette = when (this) {
         NOTHING -> NothingDarkPalette
         SYSTEM, HERBAL -> HerbalDarkPalette
+        MOCHI -> MochiDarkPalette
         BAKERY -> BakeryDarkPalette
         GARDEN -> GardenDarkPalette
         OCEAN -> OceanDarkPalette
@@ -184,6 +202,27 @@ object ThemeManager {
         val targetTheme = if (style == com.aetnox.cooking.data.local.AppThemeStyle.NOTHING) AppTheme.NOTHING else AppTheme.SYSTEM
         setTheme(context, targetTheme)
     }
+
+    fun isStartupDark(context: Context): Boolean {
+        val theme = read(context)
+        val systemDark = (context.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        return theme.alwaysDark || systemDark
+    }
+
+    fun resolveStartupBackgroundColor(context: Context): Color {
+        val theme = read(context)
+        val dark = isStartupDark(context)
+        return when (theme) {
+            AppTheme.SYSTEM -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (dark) dynamicDarkColorScheme(context).background else dynamicLightColorScheme(context).background
+            } else {
+                if (dark) HerbalDarkPalette.surface else HerbalLightPalette.surface
+            }
+            else -> if (dark) theme.darkPalette().surface else theme.lightPalette().surface
+        }
+    }
 }
 
 val isNothingTheme: Boolean
@@ -273,31 +312,36 @@ fun CookingTheme(content: @Composable () -> Unit) {
         }
     }
 
-    val animatedPrimary by androidx.compose.animation.animateColorAsState(rawColorScheme.primary, label = "primary")
-    val animatedBackground by androidx.compose.animation.animateColorAsState(rawColorScheme.background, label = "bg")
-    val animatedSurface by androidx.compose.animation.animateColorAsState(rawColorScheme.surface, label = "surface")
-    val animatedOnSurface by androidx.compose.animation.animateColorAsState(rawColorScheme.onSurface, label = "onSurface")
+    val animationsEnabled = rememberCookinAnimationsEnabled()
+    val colorScheme = if (animationsEnabled) {
+        val animatedPrimary by androidx.compose.animation.animateColorAsState(rawColorScheme.primary, label = "primary")
+        val animatedBackground by androidx.compose.animation.animateColorAsState(rawColorScheme.background, label = "bg")
+        val animatedSurface by androidx.compose.animation.animateColorAsState(rawColorScheme.surface, label = "surface")
+        val animatedOnSurface by androidx.compose.animation.animateColorAsState(rawColorScheme.onSurface, label = "onSurface")
 
-    val colorScheme = androidx.compose.runtime.remember(
-        rawColorScheme,
-        animatedPrimary,
-        animatedBackground,
-        animatedSurface,
-        animatedOnSurface
-    ) {
-        rawColorScheme.copy(
-            primary = animatedPrimary,
-            background = animatedBackground,
-            surface = animatedSurface,
-            onSurface = animatedOnSurface
-        )
+        androidx.compose.runtime.remember(
+            rawColorScheme,
+            animatedPrimary,
+            animatedBackground,
+            animatedSurface,
+            animatedOnSurface
+        ) {
+            rawColorScheme.copy(
+                primary = animatedPrimary,
+                background = animatedBackground,
+                surface = animatedSurface,
+                onSurface = animatedOnSurface
+            )
+        }
+    } else {
+        rawColorScheme
     }
 
     // Переопределяем семейство шрифтов для всей Typography, если выбран нестандартный шрифт
     val typography = androidx.compose.runtime.remember(theme, appFont) {
         val baseTypography = when (theme) {
             AppTheme.NOTHING -> TypographyNothing
-            AppTheme.BAKERY, AppTheme.GARDEN -> TypographyPlayful
+            AppTheme.MOCHI, AppTheme.BAKERY, AppTheme.GARDEN -> TypographyPlayful
             AppTheme.NIGHT_CHEF, AppTheme.CHOCOLATE, AppTheme.NEON -> TypographyNight
             else -> Typography
         }

@@ -122,6 +122,7 @@ fun CollectionDetailScreen(
     var isPublic by remember { mutableStateOf(true) }
     var code by remember { mutableStateOf(accessCode) }
     var collectionSlug by remember { mutableStateOf("") }
+    var showShareCollectionDialog by remember { mutableStateOf(false) }
     var recipes by remember { mutableStateOf<List<AuthorRecipeDto>>(emptyList()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isLocalCollection by remember { mutableStateOf(false) }
@@ -204,16 +205,7 @@ fun CollectionDetailScreen(
                 },
                 actions = {
                     if (!code.isNullOrBlank()) {
-                        IconButton(onClick = {
-                            val shareUrl = "https://cookin.app/c/$code"
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Cookin Collection", shareUrl))
-                            Toast.makeText(
-                                context,
-                                AppLocaleManager.tr("Ссылка скопирована: $shareUrl", "Link copied: $shareUrl"),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }) {
+                        IconButton(onClick = { showShareCollectionDialog = true }) {
                             Icon(Icons.Default.Share, contentDescription = "Share")
                         }
                     }
@@ -489,8 +481,8 @@ fun CollectionDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(bottom = 24.dp)
                         ) {
-                            gridItemsIndexed(recipes) { cookinIdx, rcp ->
-                                Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
+                            gridItemsIndexed(recipes, key = { _, it -> it.recipeId }) { cookinIdx, rcp ->
+                                Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
                                     AdaptiveCard(
                                         onClick = {
                                             scope.launch {
@@ -563,8 +555,8 @@ fun CollectionDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
-                        itemsIndexed(recipes) { cookinIdx, rcp ->
-Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
+                        itemsIndexed(recipes, key = { _, it -> it.recipeId }) { cookinIdx, rcp ->
+Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
                             AdaptiveCard(
                                 onClick = {
                                     scope.launch {
@@ -1149,6 +1141,16 @@ Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cooki
                 previewRecipeId = null
                 onNavigateToRecipe(localId.toString())
             }
+        )
+    }
+
+    if (showShareCollectionDialog && !code.isNullOrBlank()) {
+        com.aetnox.cooking.ui.component.CloudShareDialog(
+            title = title.ifBlank { AppLocaleManager.tr("Подборка", "Collection") },
+            shareUrl = com.aetnox.cooking.domain.util.CookinDeepLinkParser.buildCollectionShareUrl(code!!),
+            qrUrl = com.aetnox.cooking.domain.util.CookinDeepLinkParser.buildCollectionQrUrl(code!!),
+            accessCode = code,
+            onDismiss = { showShareCollectionDialog = false }
         )
     }
 }

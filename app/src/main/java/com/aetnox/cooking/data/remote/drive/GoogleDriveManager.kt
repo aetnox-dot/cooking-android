@@ -114,7 +114,7 @@ object GoogleDriveManager {
     }
 
     /**
-     * Список файлов в appDataFolder с фильтрацией.
+     * Список всех файлов в appDataFolder с фильтрацией и пагинацией.
      */
     suspend fun listFiles(
         context: Context,
@@ -124,53 +124,63 @@ object GoogleDriveManager {
             ?: return@withContext Result.failure(IllegalStateException("Drive access token is expired or missing"))
 
         try {
-            var url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=100&fields=files(id,name,size,modifiedTime,appProperties)"
-            if (!query.isNullOrBlank()) {
-                url += "&q=" + java.net.URLEncoder.encode(query, "UTF-8")
-            }
-
-            val request = Request.Builder()
-                .url(url)
-                .header("Authorization", "Bearer $token")
-                .get()
-                .build()
-
-            val response = httpClient.newCall(request).execute()
-            val bodyString = response.body?.string().orEmpty()
-
-            if (!response.isSuccessful) {
-                if (response.code == 401) {
-                    clearAccessToken(context)
-                }
-                if (response.code == 403 && bodyString.contains("storageQuotaExceeded")) {
-                    throw DriveStorageQuotaExceededException("Google Drive storage quota exceeded")
-                }
-                return@withContext Result.failure(IOException("Drive listFiles failed (${response.code}): $bodyString"))
-            }
-
-            val json = JSONObject(bodyString)
-            val filesArray = json.optJSONArray("files") ?: JSONArray()
             val list = mutableListOf<DriveFileItem>()
+            var pageToken: String? = null
 
-            for (i in 0 until filesArray.length()) {
-                val obj = filesArray.getJSONObject(i)
-                val appProps = mutableMapOf<String, String>()
-                val appPropsObj = obj.optJSONObject("appProperties")
-                if (appPropsObj != null) {
-                    for (k in appPropsObj.keys()) {
-                        appProps[k] = appPropsObj.optString(k)
-                    }
+            do {
+                var url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=100&fields=nextPageToken,files(id,name,size,modifiedTime,appProperties)"
+                if (!query.isNullOrBlank()) {
+                    url += "&q=" + java.net.URLEncoder.encode(query, "UTF-8")
                 }
-                list.add(
-                    DriveFileItem(
-                        id = obj.getString("id"),
-                        name = obj.getString("name"),
-                        sizeBytes = obj.optLong("size", 0L),
-                        modifiedTime = obj.optString("modifiedTime", ""),
-                        appProperties = appProps
+                if (!pageToken.isNullOrBlank()) {
+                    url += "&pageToken=" + java.net.URLEncoder.encode(pageToken, "UTF-8")
+                }
+
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Authorization", "Bearer $token")
+                    .get()
+                    .build()
+
+                val response = httpClient.newCall(request).execute()
+                val bodyString = response.body?.string().orEmpty()
+
+                if (!response.isSuccessful) {
+                    if (response.code == 401) {
+                        clearAccessToken(context)
+                    }
+                    if (response.code == 403 && bodyString.contains("storageQuotaExceeded")) {
+                        throw DriveStorageQuotaExceededException("Google Drive storage quota exceeded")
+                    }
+                    return@withContext Result.failure(IOException("Drive listFiles failed (${response.code}): $bodyString"))
+                }
+
+                val json = JSONObject(bodyString)
+                val filesArray = json.optJSONArray("files") ?: JSONArray()
+
+                for (i in 0 until filesArray.length()) {
+                    val obj = filesArray.getJSONObject(i)
+                    val appProps = mutableMapOf<String, String>()
+                    val appPropsObj = obj.optJSONObject("appProperties")
+                    if (appPropsObj != null) {
+                        for (k in appPropsObj.keys()) {
+                            appProps[k] = appPropsObj.optString(k)
+                        }
+                    }
+                    list.add(
+                        DriveFileItem(
+                            id = obj.getString("id"),
+                            name = obj.getString("name"),
+                            sizeBytes = obj.optLong("size", 0L),
+                            modifiedTime = obj.optString("modifiedTime", ""),
+                            appProperties = appProps
+                        )
                     )
-                )
-            }
+                }
+
+                pageToken = json.optString("nextPageToken", "").takeIf { it.isNotBlank() }
+            } while (pageToken != null)
+
             Result.success(list)
         } catch (e: Exception) {
             Result.failure(e)

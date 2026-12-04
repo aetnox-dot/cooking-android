@@ -1,5 +1,10 @@
 package com.aetnox.cooking.ui.component
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -89,21 +94,26 @@ fun NotificationBellButton(
             size = size,
             cornerRadius = size / 2
         )
-        if (unreadCount > 0) {
+        AnimatedVisibility(
+            visible = unreadCount > 0,
+            enter = scaleIn(initialScale = 0.4f) + fadeIn(),
+            exit = scaleOut(targetScale = 0.4f) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 2.dp, y = (-2).dp)
+        ) {
             val badgeText = if (unreadCount > 9) "9+" else unreadCount.toString()
             Surface(
                 shape = CircleShape,
-                color = NdTokens.AccentRed,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 2.dp, y = (-2).dp)
+                color = NdTokens.AccentRed
             ) {
                 Text(
                     text = badgeText,
                     style = TextStyle(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp
+                        fontSize = 9.sp,
+                        fontFeatureSettings = "tnum"
                     ),
                     color = androidx.compose.ui.graphics.Color.White,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)

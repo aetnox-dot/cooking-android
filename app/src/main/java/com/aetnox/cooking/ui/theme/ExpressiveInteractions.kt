@@ -739,12 +739,12 @@ fun Modifier.cookinDialogEntrance(): Modifier {
 }
 
 /**
- * Каскадное появление первых карточек списка. Короткий шаг (22мс, до 6 элементов),
+ * Каскадное появление первых карточек списка. Короткий шаг (18мс, до 5 элементов),
  * играет один раз на элемент (rememberSaveable), не мешает быстрому взаимодействию.
  * Для элементов вне каскада (index >= maxStaggered) и уже проигранных элементов — нулевой оверхед.
  */
 @Composable
-fun Modifier.cookinStaggeredEntrance(index: Int, maxStaggered: Int = 6): Modifier {
+fun Modifier.cookinStaggeredEntrance(index: Int, maxStaggered: Int = 5): Modifier {
     if (index >= maxStaggered) return this
     val animationsEnabled = rememberCookinAnimationsEnabled()
     if (!animationsEnabled) return this
@@ -752,15 +752,15 @@ fun Modifier.cookinStaggeredEntrance(index: Int, maxStaggered: Int = 6): Modifie
     if (played) return this
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        delay(index.coerceIn(0, maxStaggered) * 22L)
-        progress.animateTo(1f, spring(dampingRatio = 0.84f, stiffness = 460f))
+        delay(index.coerceIn(0, maxStaggered) * 18L)
+        progress.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 480f))
         played = true
     }
     return this.graphicsLayer {
         val p = progress.value
-        alpha = (p * 1.8f).coerceIn(0f, 1f)
-        translationY = (1f - p) * 14.dp.toPx()
-        val s = 0.97f + 0.03f * p
+        alpha = (p * 1.9f).coerceIn(0f, 1f)
+        translationY = (1f - p) * 8.dp.toPx()
+        val s = 0.985f + 0.015f * p
         scaleX = s
         scaleY = s
     }

@@ -16,13 +16,22 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
@@ -89,8 +98,8 @@ import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.ShoppingCart
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.outlined.Restaurant
@@ -107,6 +116,8 @@ import com.aetnox.cooking.ui.util.CookingVoiceAssistant
 import com.aetnox.cooking.ui.util.VoiceCommand
 import com.aetnox.cooking.ui.util.RecipePrintHelper
 import com.aetnox.cooking.ui.theme.NdTokens
+import com.aetnox.cooking.ui.theme.RollingNumberText
+import com.aetnox.cooking.ui.theme.expressivePress
 import com.aetnox.cooking.ui.theme.isNothingTheme
 import com.aetnox.cooking.ui.component.NDProgressBar
 import com.aetnox.cooking.ui.component.AdaptiveDivider
@@ -116,7 +127,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import com.aetnox.cooking.ui.theme.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -152,11 +162,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -182,7 +195,9 @@ import com.aetnox.cooking.domain.net.ExperimentalSettingsManager
 import com.aetnox.cooking.domain.parser.StepSegment
 import com.aetnox.cooking.domain.parser.StepTokenParser
 import com.aetnox.cooking.ui.component.CookAssistantSheet
+import com.aetnox.cooking.ui.component.DotRatingBar
 import com.aetnox.cooking.ui.component.NDTag
+import com.aetnox.cooking.ui.component.RecipeStatusChip
 import com.aetnox.cooking.ui.component.ShareAndExportRecipeDialog
 import com.aetnox.cooking.ui.component.StarRatingBar
 import com.aetnox.cooking.ui.component.StepTimerCard
@@ -478,11 +493,15 @@ fun CookModeScreen(
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     }
                                 )
-                                if (isHandsFreeEnabled && isListening) {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = isHandsFreeEnabled && isListening,
+                                    enter = scaleIn(initialScale = 0.3f) + fadeIn(),
+                                    exit = scaleOut(targetScale = 0.3f) + fadeOut(),
+                                    modifier = Modifier.align(Alignment.TopEnd)
+                                ) {
                                     Box(
                                         modifier = Modifier
                                             .size(7.dp)
-                                            .align(Alignment.TopEnd)
                                             .background(if (isNothingTheme) NdTokens.AccentRed else Color.Red, CircleShape)
                                     )
                                 }
@@ -493,7 +512,7 @@ fun CookModeScreen(
                                 Icon(Icons.Default.Translate, contentDescription = AppLocaleManager.tr("Перевести рецепт", "Translate Recipe"), tint = MaterialTheme.colorScheme.primary)
                             }
                         }
-                        if (cookAssistantEnabled) {
+                        if (cookAssistantEnabled && activeTab == CookViewTab.OVERVIEW) {
                             IconButton(onClick = { showAssistant = true }) {
                                 Icon(Icons.Outlined.SmartToy, contentDescription = AppLocaleManager.tr("ИИ-ассистент", "AI Assistant"))
                             }
@@ -588,9 +607,9 @@ fun CookModeScreen(
                                     text = { Text(if (recipe.isFavorite) AppLocaleManager.tr("В избранном", "In Favorites") else AppLocaleManager.tr("В избранное", "Add to Favorites")) },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = if (recipe.isFavorite) Icons.Default.Star else Icons.Outlined.Star,
+                                            imageVector = if (recipe.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                             contentDescription = null,
-                                            tint = if (recipe.isFavorite) Color(0xFFFFB800) else MaterialTheme.colorScheme.onSurfaceVariant
+                                            tint = if (recipe.isFavorite) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     },
                                     onClick = {
@@ -632,7 +651,11 @@ fun CookModeScreen(
             }
         },
         bottomBar = {
-            if (activeTab == CookViewTab.OVERVIEW && totalSteps > 0 && uiState.activeStepIndex == totalSteps) {
+            AnimatedVisibility(
+                visible = activeTab == CookViewTab.OVERVIEW && totalSteps > 0 && uiState.activeStepIndex == totalSteps,
+                enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+            ) {
                 Surface(
                     shadowElevation = 0.dp,
                     color = MaterialTheme.colorScheme.surface,
@@ -934,14 +957,7 @@ fun CookModeScreen(
                                             stepBarListState = stepBarListState,
                                             totalVirtualSteps = totalVirtualSteps,
                                             currentStep = currentDisplayStep,
-                                            showIngredientsButton = false,
-                                            isIngredientsOpen = showIngredientsSheetInStepMode,
-                                            servingsEnabled = recipe.servingsEnabled,
-                                            currentServings = uiState.currentServings,
-                                            yieldUnit = recipe.yieldUnit,
-                                            isCompactWidth = windowLayout.widthClass == CookinWidthClass.COMPACT,
-                                            onSelectStep = { viewModel.setActiveStepIndex(it) },
-                                            onToggleIngredients = { showIngredientsSheetInStepMode = !showIngredientsSheetInStepMode }
+                                            onSelectStep = { viewModel.setActiveStepIndex(it) }
                                         )
 
                                         Column(
@@ -1053,6 +1069,9 @@ fun CookModeScreen(
                                         CookStepBottomNavRow(
                                             currentStep = currentDisplayStep,
                                             totalSteps = totalSteps,
+                                            showAiButton = cookAssistantEnabled,
+                                            isAiOpen = showAssistant,
+                                            onToggleAi = { showAssistant = !showAssistant },
                                             onBack = { viewModel.moveStep(-1) },
                                             onAdvance = { viewModel.advanceStep() },
                                             modifier = Modifier.fillMaxWidth()
@@ -1071,14 +1090,7 @@ fun CookModeScreen(
                                     stepBarListState = stepBarListState,
                                     totalVirtualSteps = totalVirtualSteps,
                                     currentStep = currentDisplayStep,
-                                    showIngredientsButton = true,
-                                    isIngredientsOpen = showIngredientsSheetInStepMode,
-                                    servingsEnabled = recipe.servingsEnabled,
-                                    currentServings = uiState.currentServings,
-                                    yieldUnit = recipe.yieldUnit,
-                                    isCompactWidth = false,
                                     onSelectStep = { viewModel.setActiveStepIndex(it) },
-                                    onToggleIngredients = { showIngredientsSheetInStepMode = !showIngredientsSheetInStepMode },
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                                 )
 
@@ -1126,7 +1138,7 @@ fun CookModeScreen(
                                                     cardInnerPadding = 22.dp,
                                                     contentPadding = PaddingValues(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
                                                     showTimerInsideCard = false,
-                                                    centerVertically = !windowLayout.isCompactHeight,
+                                                    centerVertically = false,
                                                     strictCommandTimersOnly = strictCommandTimersOnly,
                                                     onToggleStepIngredient = { viewModel.toggleStepIngredientChecked(step.stepNumber, it) },
                                                     onStartTimer = { secs -> viewModel.startOrPauseStepTimer(context, step.stepNumber, secs) },
@@ -1196,6 +1208,9 @@ fun CookModeScreen(
                                         CookStepBottomNavRow(
                                             currentStep = currentDisplayStep,
                                             totalSteps = totalSteps,
+                                            showAiButton = cookAssistantEnabled,
+                                            isAiOpen = showAssistant,
+                                            onToggleAi = { showAssistant = !showAssistant },
                                             onBack = { viewModel.moveStep(-1) },
                                             onAdvance = { viewModel.advanceStep() },
                                             modifier = Modifier.fillMaxWidth()
@@ -1280,17 +1295,10 @@ fun CookModeScreen(
                                         stepBarListState = stepBarListState,
                                         totalVirtualSteps = totalVirtualSteps,
                                         currentStep = currentDisplayStep,
-                                        showIngredientsButton = !showLeftPrepPane && currentDisplayStep >= 1,
-                                        isIngredientsOpen = showIngredientsSheetInStepMode,
-                                        servingsEnabled = recipe.servingsEnabled,
-                                        currentServings = uiState.currentServings,
-                                        yieldUnit = recipe.yieldUnit,
-                                        isCompactWidth = windowLayout.widthClass == CookinWidthClass.COMPACT,
                                         onSelectStep = { viewModel.setActiveStepIndex(it) },
-                                        onToggleIngredients = { showIngredientsSheetInStepMode = !showIngredientsSheetInStepMode },
                                         modifier = Modifier.padding(
                                             horizontal = 16.dp,
-                                            vertical = if (windowLayout.isCompactHeight) 4.dp else 8.dp
+                                            vertical = if (windowLayout.isCompactHeight) 4.dp else 6.dp
                                         )
                                     )
 
@@ -1309,9 +1317,9 @@ fun CookModeScreen(
                                                             .fillMaxWidth()
                                                             .verticalScroll(rememberScrollState())
                                                             .heightIn(min = minH)
-                                                            .padding(horizontal = 24.dp, vertical = 16.dp),
+                                                            .padding(horizontal = 24.dp, vertical = 10.dp),
                                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                                        verticalArrangement = if (windowLayout.isCompactHeight) Arrangement.Top else Arrangement.Center
+                                                        verticalArrangement = Arrangement.Top
                                                     ) {
                                                         Column(
                                                             modifier = Modifier
@@ -1465,11 +1473,13 @@ fun CookModeScreen(
                                                 isLargeReadable = windowLayout.isMediumOrWider,
                                                 cardInnerPadding = cardPad,
                                                 contentPadding = PaddingValues(
-                                                    horizontal = if (windowLayout.isMediumOrWider) 24.dp else 16.dp,
-                                                    vertical = if (windowLayout.isCompactHeight) 8.dp else 16.dp
+                                                    start = if (windowLayout.isMediumOrWider) 24.dp else 16.dp,
+                                                    end = if (windowLayout.isMediumOrWider) 24.dp else 16.dp,
+                                                    top = if (windowLayout.isCompactHeight) 4.dp else 8.dp,
+                                                    bottom = 16.dp
                                                 ),
                                                 showTimerInsideCard = true,
-                                                centerVertically = !windowLayout.isCompactHeight,
+                                                centerVertically = false,
                                                 strictCommandTimersOnly = strictCommandTimersOnly,
                                                 onToggleStepIngredient = { ingId ->
                                                     viewModel.toggleStepIngredientChecked(currentStep.stepNumber, ingId)
@@ -1514,6 +1524,9 @@ fun CookModeScreen(
                                                 CookStepBottomNavRow(
                                                     currentStep = currentDisplayStep,
                                                     totalSteps = totalSteps,
+                                                    showAiButton = cookAssistantEnabled,
+                                                    isAiOpen = showAssistant,
+                                                    onToggleAi = { showAssistant = !showAssistant },
                                                     onBack = { viewModel.moveStep(-1) },
                                                     onAdvance = { viewModel.advanceStep() },
                                                     modifier = Modifier
@@ -1534,6 +1547,9 @@ fun CookModeScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                     CookOverviewMediaCard(
                                         recipeTitle = recipe.title,
+                                        recipeDescription = recipe.description,
+                                        recipeStatus = recipe.status,
+                                        recipeRating = recipe.rating,
                                         recipeImages = recipeImages,
                                         prepTimeMinutes = recipe.prepTimeMinutes,
                                         cookTimeMinutes = recipe.cookTimeMinutes,
@@ -1715,8 +1731,8 @@ fun CookModeScreen(
                                         contentPadding = PaddingValues(vertical = 16.dp),
                                         verticalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
-                                        renderOverviewStepsItems()
                                         renderOverviewChefAndNotesItems()
+                                        renderOverviewStepsItems()
                                     }
                                 }
                             }
@@ -1729,9 +1745,9 @@ fun CookModeScreen(
                                     verticalArrangement = Arrangement.spacedBy(16.dp)
                                 ) {
                                     renderOverviewMediaAndTagsItems()
+                                    renderOverviewChefAndNotesItems()
                                     renderOverviewPortionsAndIngredientsItems()
                                     renderOverviewStepsItems()
-                                    renderOverviewChefAndNotesItems()
                                 }
                             }
                         }
@@ -2210,13 +2226,30 @@ fun StepTextWithBadges(
                         segment.ingredientName
                     }
 
+                    val ingBg by animateColorAsState(
+                        targetValue = if (isChecked) MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)
+                        else MaterialTheme.colorScheme.primaryContainer,
+                        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "stepInlineIngBg"
+                    )
+                    val ingFg by animateColorAsState(
+                        targetValue = if (isChecked) MaterialTheme.colorScheme.outline
+                        else MaterialTheme.colorScheme.onPrimaryContainer,
+                        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "stepInlineIngFg"
+                    )
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (isChecked) MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)
-                        else MaterialTheme.colorScheme.primaryContainer,
+                        color = ingBg,
+                        border = if (isNothingTheme) BorderStroke(1.dp, if (isChecked) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
                         modifier = Modifier
                             .align(Alignment.CenterVertically)
-                            .clickable {
+                            .expressivePress(pressedScale = 0.94f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
+                            ) {
                                 matchedIngs.forEach { onToggleIngredientCheck(it.id) }
                             }
                     ) {
@@ -2225,8 +2258,7 @@ fun StepTextWithBadges(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
-                            color = if (isChecked) MaterialTheme.colorScheme.outline
-                            else MaterialTheme.colorScheme.onPrimaryContainer,
+                            color = ingFg,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
@@ -2267,9 +2299,15 @@ fun StepTextWithBadges(
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.tertiaryContainer,
+                        border = if (isNothingTheme) BorderStroke(1.dp, NdTokens.AccentRed.copy(alpha = 0.55f)) else null,
                         modifier = Modifier
                             .align(Alignment.CenterVertically)
-                            .clickable {
+                            .expressivePress(pressedScale = 0.94f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
+                            ) {
                                 val firstPhase = segment.phases.firstOrNull()
                                 if (firstPhase != null) {
                                     onStartTimer(firstPhase.durationSeconds, firstPhase.label)
@@ -2337,13 +2375,35 @@ fun IngredientChecklistItem(
     )
     val displayUnit = UnitConverter.formatUnitForDisplay(ingredient.selectedUnit)
 
+    val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Color>()
+    val cardBg by animateColorAsState(
+        targetValue = if (isChecked) MaterialTheme.colorScheme.surfaceContainerLowest else MaterialTheme.colorScheme.surface,
+        animationSpec = effectsSpec,
+        label = "ingItemBg"
+    )
+    val itemAlpha by animateFloatAsState(
+        targetValue = if (isChecked) 0.65f else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "ingItemAlpha"
+    )
+    val unitPillBg by animateColorAsState(
+        targetValue = if (isChecked) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.primaryContainer,
+        animationSpec = effectsSpec,
+        label = "ingUnitBg"
+    )
+    val unitPillFg by animateColorAsState(
+        targetValue = if (isChecked) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onPrimaryContainer,
+        animationSpec = effectsSpec,
+        label = "ingUnitFg"
+    )
+
     com.aetnox.cooking.ui.component.AdaptiveCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onToggleCheck() },
+            .graphicsLayer { alpha = itemAlpha },
+        onClick = onToggleCheck,
         colors = CardDefaults.cardColors(
-            containerColor = if (isChecked) MaterialTheme.colorScheme.surfaceContainerLowest
-            else MaterialTheme.colorScheme.surface
+            containerColor = cardBg
         )
     ) {
         Row(
@@ -2392,17 +2452,22 @@ fun IngredientChecklistItem(
                 Box {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (isChecked) MaterialTheme.colorScheme.surfaceContainerHigh
-                        else MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.clickable { showUnitMenu = true }
+                        color = unitPillBg,
+                        border = if (isNothingTheme && !isChecked) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                        modifier = Modifier
+                            .expressivePress(pressedScale = 0.94f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
+                            ) { showUnitMenu = true }
                     ) {
                         Text(
                             text = "$formattedAmount $displayUnit",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
-                            color = if (isChecked) MaterialTheme.colorScheme.outline
-                            else MaterialTheme.colorScheme.onPrimaryContainer,
+                            color = unitPillFg,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
@@ -2481,33 +2546,64 @@ fun StepCardWithBadges(
         }
     }
 
+    val stepColorSpec = MaterialTheme.motionScheme.fastEffectsSpec<Color>()
+    val stepCardBg by animateColorAsState(
+        targetValue = if (isActiveStep) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
+        animationSpec = stepColorSpec,
+        label = "overviewStepBg"
+    )
+    val stepBorderColor by animateColorAsState(
+        targetValue = if (isActiveStep) {
+            if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary
+        } else {
+            Color.Transparent
+        },
+        animationSpec = stepColorSpec,
+        label = "overviewStepBorder"
+    )
+    val stepBadgeBg by animateColorAsState(
+        targetValue = if (isActiveStep) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
+        animationSpec = stepColorSpec,
+        label = "overviewStepBadgeBg"
+    )
+    val stepBadgeFg by animateColorAsState(
+        targetValue = if (isActiveStep) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+        animationSpec = stepColorSpec,
+        label = "overviewStepBadgeFg"
+    )
+
     com.aetnox.cooking.ui.component.AdaptiveCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onSelectStep() },
-        shape = RoundedCornerShape(14.dp),
-        border = if (isActiveStep) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-        colors = CardDefaults.cardColors(
-            containerColor = if (isActiveStep) MaterialTheme.colorScheme.surfaceContainerHigh
-            else MaterialTheme.colorScheme.surface
-        )
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onSelectStep,
+        shape = RoundedCornerShape(20.dp),
+        border = if (isActiveStep) androidx.compose.foundation.BorderStroke(1.5.dp, stepBorderColor) else null,
+        colors = CardDefaults.cardColors(containerColor = stepCardBg)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
-                        .background(if (isActiveStep) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary),
+                        .background(stepBadgeBg),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = stepNumber.toString(),
-                        color = if (isActiveStep) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondary,
+                        color = stepBadgeFg,
                         fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.labelMedium
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
+                Text(
+                    text = AppLocaleManager.tr("Шаг $stepNumber", "Step $stepNumber"),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isActiveStep) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -2593,13 +2689,30 @@ fun StepCardWithBadges(
                                 segment.ingredientName
                             }
 
+                            val stepBadgeBg by animateColorAsState(
+                                targetValue = if (isChecked) MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)
+                                else MaterialTheme.colorScheme.secondaryContainer,
+                                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                                label = "overviewStepBadgeBg"
+                            )
+                            val stepBadgeFg by animateColorAsState(
+                                targetValue = if (isChecked) MaterialTheme.colorScheme.outline
+                                else MaterialTheme.colorScheme.onSecondaryContainer,
+                                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                                label = "overviewStepBadgeFg"
+                            )
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = if (isChecked) MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)
-                                else MaterialTheme.colorScheme.secondaryContainer,
+                                color = stepBadgeBg,
+                                border = if (isNothingTheme) BorderStroke(1.dp, if (isChecked) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) else null,
                                 modifier = Modifier
                                     .align(Alignment.CenterVertically)
-                                    .clickable {
+                                    .expressivePress(pressedScale = 0.94f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
+                                    ) {
                                         matchedIngs.forEach { onToggleIngredientCheck(it.id) }
                                     }
                             ) {
@@ -2608,8 +2721,7 @@ fun StepCardWithBadges(
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
-                                    color = if (isChecked) MaterialTheme.colorScheme.outline
-                                    else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    color = stepBadgeFg,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -2630,9 +2742,15 @@ fun StepCardWithBadges(
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = MaterialTheme.colorScheme.tertiaryContainer,
+                                border = if (isNothingTheme) BorderStroke(1.dp, NdTokens.AccentRed.copy(alpha = 0.55f)) else null,
                                 modifier = Modifier
                                     .align(Alignment.CenterVertically)
-                                    .clickable {
+                                    .expressivePress(pressedScale = 0.94f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
+                                    ) {
                                         val firstPhase = segment.phases.firstOrNull()
                                         if (firstPhase != null) {
                                             onStartOrPauseTimer(firstPhase.durationSeconds)
@@ -2793,83 +2911,77 @@ private fun CookStepTopBar(
     stepBarListState: androidx.compose.foundation.lazy.LazyListState,
     totalVirtualSteps: Int,
     currentStep: Int,
-    showIngredientsButton: Boolean,
-    isIngredientsOpen: Boolean,
-    servingsEnabled: Boolean,
-    currentServings: Double,
-    yieldUnit: String,
-    isCompactWidth: Boolean,
     onSelectStep: (Int) -> Unit,
-    onToggleIngredients: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    LazyRow(
+        state = stepBarListState,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier.fillMaxWidth()
     ) {
-        LazyRow(
-            state = stepBarListState,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            items(count = totalVirtualSteps, key = { it }) { stepIdx ->
-                val isSelected = currentStep == stepIdx
-                val label = if (stepIdx == 0) {
-                    AppLocaleManager.tr("Подготовка", "Preparation")
-                } else {
-                    AppLocaleManager.tr("Шаг $stepIdx", "Step $stepIdx")
-                }
-                com.aetnox.cooking.ui.component.AdaptiveFilterPill(
-                    selected = isSelected,
-                    onClick = { onSelectStep(stepIdx) },
-                    label = {
-                        Text(
-                            text = label,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1
-                        )
-                    }
-                )
+        items(count = totalVirtualSteps, key = { it }) { stepIdx ->
+            val isSelected = currentStep == stepIdx
+            val label = if (stepIdx == 0) {
+                AppLocaleManager.tr("Подготовка", "Preparation")
+            } else {
+                AppLocaleManager.tr("Шаг $stepIdx", "Step $stepIdx")
             }
-        }
-
-        AnimatedVisibility(
-            visible = showIngredientsButton,
-            enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + expandHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()),
-            exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec())
-        ) {
-            val servingsBadge = if (servingsEnabled) {
-                val countStr = UnitConverter.formatAmount(currentServings, AppLocaleManager.tr("шт", "pcs"))
-                if (isCompactWidth) {
-                    " • $countStr"
-                } else {
-                    val unitLabel = when {
-                        AppLocaleManager.isEnglish && yieldUnit == "порций" -> "serv."
-                        yieldUnit == "порций" -> AppLocaleManager.tr("порц.", "serv.")
-                        else -> yieldUnit
-                    }
-                    " • $countStr $unitLabel"
-                }
-            } else ""
             com.aetnox.cooking.ui.component.AdaptiveFilterPill(
-                selected = isIngredientsOpen,
-                onClick = onToggleIngredients,
-                modifier = Modifier.testTag("cook_ingredients_overlay_chip"),
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Restaurant,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
+                selected = isSelected,
+                onClick = { onSelectStep(stepIdx) },
                 label = {
                     Text(
-                        text = "${AppLocaleManager.tr("Ингредиенты", "Ingredients")}$servingsBadge",
-                        fontWeight = FontWeight.SemiBold,
+                        text = label,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                         maxLines = 1
                     )
                 }
+            )
+        }
+    }
+}
+
+private enum class CookAdvanceStage { START, NEXT, FINISH }
+
+@Composable
+private fun CookBottomAiButton(
+    isAiOpen: Boolean,
+    onClick: () -> Unit,
+    size: Dp = 50.dp
+) {
+    val bg by animateColorAsState(
+        targetValue = if (isAiOpen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "aiBtnBg"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (isAiOpen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "aiBtnTint"
+    )
+    val animatedSize by animateDpAsState(
+        targetValue = size,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "aiBtnSize"
+    )
+
+    Surface(
+        shape = CircleShape,
+        color = bg,
+        border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+        modifier = Modifier
+            .size(animatedSize)
+            .testTag("cook_ai_assistant_bottom_button")
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Icon(
+                imageVector = Icons.Filled.AutoAwesome,
+                contentDescription = AppLocaleManager.tr("ИИ-ассистент", "AI Assistant"),
+                tint = iconTint,
+                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -2881,69 +2993,119 @@ private fun CookStepBottomNavRow(
     totalSteps: Int,
     onBack: () -> Unit,
     onAdvance: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showAiButton: Boolean = false,
+    isAiOpen: Boolean = false,
+    onToggleAi: () -> Unit = {}
 ) {
+    val isPrep = currentStep == 0
+    val isLastStep = !isPrep && currentStep >= totalSteps
+    val advanceStage = when {
+        isPrep -> CookAdvanceStage.START
+        isLastStep -> CookAdvanceStage.FINISH
+        else -> CookAdvanceStage.NEXT
+    }
+
+    val backWeight by animateFloatAsState(
+        targetValue = if (isPrep) 0f else 1f,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "cookBackWeight"
+    )
+    val buttonHeight by animateDpAsState(
+        targetValue = if (isPrep) 52.dp else 50.dp,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "cookNavHeight"
+    )
+    val advanceContainerColor by animateColorAsState(
+        targetValue = if (isLastStep && isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "cookAdvanceColor"
+    )
+
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (currentStep == 0) {
-            Button(
-                onClick = onAdvance,
-                shape = RoundedCornerShape(16.dp),
+        if (backWeight > 0.02f) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 54.dp)
+                    .weight(backWeight)
+                    .clipToBounds()
             ) {
-                Text(
-                    text = AppLocaleManager.tr("Начать готовку", "Start cooking"),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                OutlinedButton(
+                    onClick = onBack,
+                    enabled = !isPrep,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = buttonHeight)
+                        .graphicsLayer {
+                            alpha = ((backWeight - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                        }
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = AppLocaleManager.tr("Назад", "Back"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Clip
+                    )
+                }
             }
-        } else {
-            OutlinedButton(
-                onClick = onBack,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 54.dp)
-            ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = AppLocaleManager.tr("Назад", "Back"),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            Spacer(modifier = Modifier.width(10.dp * backWeight))
+        }
 
-            val isLastStep = currentStep >= totalSteps
-            Button(
-                onClick = onAdvance,
-                shape = RoundedCornerShape(16.dp),
-                colors = if (isLastStep && isNothingTheme) {
-                    ButtonDefaults.buttonColors(containerColor = NdTokens.AccentRed)
-                } else {
-                    ButtonDefaults.buttonColors()
+        if (showAiButton) {
+            CookBottomAiButton(
+                isAiOpen = isAiOpen,
+                onClick = onToggleAi,
+                size = if (isPrep) 52.dp else 50.dp
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+        }
+
+        Button(
+            onClick = onAdvance,
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(containerColor = advanceContainerColor),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = buttonHeight)
+        ) {
+            val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.IntOffset>()
+            val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+            AnimatedContent(
+                targetState = advanceStage,
+                transitionSpec = {
+                    (slideInVertically(animationSpec = spatialSpec) { it / 3 } + fadeIn(animationSpec = effectsSpec))
+                        .togetherWith(
+                            slideOutVertically(animationSpec = spatialSpec) { -it / 3 } + fadeOut(animationSpec = effectsSpec)
+                        )
                 },
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 54.dp)
-            ) {
-                Text(
-                    text = if (!isLastStep) AppLocaleManager.tr("Вперёд", "Next") else AppLocaleManager.tr("Завершить", "Finish"),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Icon(
-                    imageVector = if (!isLastStep) Icons.AutoMirrored.Filled.ArrowForward else Icons.Outlined.CheckCircle,
-                    contentDescription = null
-                )
+                label = "cookAdvanceContent"
+            ) { stage ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = when (stage) {
+                            CookAdvanceStage.START -> AppLocaleManager.tr("Начать готовку", "Start cooking")
+                            CookAdvanceStage.NEXT -> AppLocaleManager.tr("Вперёд", "Next")
+                            CookAdvanceStage.FINISH -> AppLocaleManager.tr("Завершить", "Finish")
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.width(if (stage == CookAdvanceStage.START) 8.dp else 6.dp))
+                    Icon(
+                        imageVector = if (stage == CookAdvanceStage.FINISH) Icons.Outlined.CheckCircle else Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null
+                    )
+                }
             }
         }
     }
@@ -2962,25 +3124,32 @@ private fun CookStepHeaderCard(
     onSpeakStep: (() -> Unit)? = null
 ) {
     com.aetnox.cooking.ui.component.AdaptiveCard(
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
-        Column(modifier = Modifier.padding(if (compactSpacing) 10.dp else 14.dp)) {
+        Column(modifier = Modifier.padding(if (compactSpacing) 12.dp else 16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (currentVirtualStep == 0) {
-                        AppLocaleManager.tr("ПОДГОТОВКА ИНГРЕДИЕНТОВ", "INGREDIENTS PREPARATION")
-                    } else {
-                        AppLocaleManager.tr("ШАГ $currentVirtualStep ИЗ $totalSteps", "STEP $currentVirtualStep OF $totalSteps")
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = if (currentVirtualStep == 0) {
+                            AppLocaleManager.tr("ПОДГОТОВКА", "PREPARATION")
+                        } else {
+                            AppLocaleManager.tr("ШАГ $currentVirtualStep ИЗ $totalSteps", "STEP $currentVirtualStep OF $totalSteps")
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -3254,8 +3423,8 @@ private fun CookActiveStepScrollArea(
 
                 com.aetnox.cooking.ui.component.AdaptiveCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(26.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                 ) {
                     Column(modifier = Modifier.padding(cardInnerPadding)) {
                         StepTextWithBadges(
@@ -3310,9 +3479,10 @@ private fun CookPortionScalerCard(
 ) {
     com.aetnox.cooking.ui.component.AdaptiveCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -3321,8 +3491,8 @@ private fun CookPortionScalerCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = AppLocaleManager.tr("Порции", "Servings"),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
                     )
                     val yieldLabel = if (AppLocaleManager.isEnglish && yieldUnit == "порций") "servings" else yieldUnit
                     Text(
@@ -3332,34 +3502,55 @@ private fun CookPortionScalerCard(
                     )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onDecrement, modifier = Modifier.size(NdTokens.CompactTouch)) {
-                        Icon(Icons.Default.Remove, contentDescription = AppLocaleManager.tr("Меньше", "Less"))
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
-                            .clickable(onClick = onOpenCustomDialog)
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
-                        val yieldLabel = if (AppLocaleManager.isEnglish && yieldUnit == "порций") "servings" else yieldUnit
-                        Text(
-                            text = "${UnitConverter.formatAmount(currentServings, AppLocaleManager.tr("шт", "pcs"))} $yieldLabel",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                        IconButton(onClick = onDecrement, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Remove, contentDescription = AppLocaleManager.tr("Меньше", "Less"), modifier = Modifier.size(18.dp))
+                        }
 
-                    IconButton(onClick = onIncrement, modifier = Modifier.size(NdTokens.CompactTouch)) {
-                        Icon(Icons.Default.Add, contentDescription = AppLocaleManager.tr("Больше", "More"))
+                        Box(
+                            modifier = Modifier
+                                .expressivePress(pressedScale = 0.94f)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current,
+                                    onClick = onOpenCustomDialog
+                                )
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            val yieldLabel = if (AppLocaleManager.isEnglish && yieldUnit == "порций") "servings" else yieldUnit
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RollingNumberText(
+                                    text = UnitConverter.formatAmount(currentServings, AppLocaleManager.tr("шт", "pcs")),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = " $yieldLabel",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+
+                        IconButton(onClick = onIncrement, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Add, contentDescription = AppLocaleManager.tr("Больше", "More"), modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -3367,24 +3558,41 @@ private fun CookPortionScalerCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "${AppLocaleManager.tr("Пресеты", "Presets")}:",
+                    "${AppLocaleManager.tr("Масштаб", "Scale")}:",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                listOf(0.5 to "½x", 1.0 to "1x", 2.0 to "2x", 3.0 to "3x").forEach { (mult, label) ->
+                listOf(0.5 to "½×", 1.0 to "1×", 2.0 to "2×", 3.0 to "3×").forEach { (mult, label) ->
                     val targetServings = (baseServings * mult).coerceAtLeast(0.5)
                     val isSelected = kotlin.math.abs(currentServings - targetServings) < 0.05
+                    val presetBg by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "portionPresetBg_$label"
+                    )
+                    val presetFg by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "portionPresetFg_$label"
+                    )
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.clickable { onSelectPreset(targetServings) }
+                        shape = CircleShape,
+                        color = presetBg,
+                        border = if (isNothingTheme) BorderStroke(1.dp, if (isSelected) NdTokens.AccentRed else MaterialTheme.colorScheme.outlineVariant) else null,
+                        modifier = Modifier
+                            .expressivePress(pressedScale = 0.92f)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
+                            ) { onSelectPreset(targetServings) }
                     ) {
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            fontWeight = FontWeight.SemiBold,
+                            color = presetFg,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -3539,103 +3747,214 @@ private fun CookIngredientsOverlayBody(
 @Composable
 private fun CookOverviewMediaCard(
     recipeTitle: String,
+    recipeDescription: String = "",
+    recipeStatus: String = RecipeEntity.STATUS_PLANNED,
+    recipeRating: Int = 0,
     recipeImages: List<String>,
     prepTimeMinutes: Int,
     cookTimeMinutes: Int,
     onSelectMedia: (String) -> Unit
 ) {
     val context = LocalContext.current
-    if (recipeImages.isNotEmpty()) {
-        val heroUri = recipeImages.first()
-        val isHeroVideo = MediaViewerUtils.isVideoUri(heroUri, context)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(190.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .border(
-                        width = if (isNothingTheme) 1.dp else 0.dp,
-                        color = if (isNothingTheme) MaterialTheme.colorScheme.outlineVariant else Color.Transparent,
-                        shape = RoundedCornerShape(20.dp)
+    val totalMin = prepTimeMinutes + cookTimeMinutes
+
+    com.aetnox.cooking.ui.component.AdaptiveCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (recipeImages.isNotEmpty()) {
+                val heroUri = recipeImages.first()
+                val isHeroVideo = MediaViewerUtils.isVideoUri(heroUri, context)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(216.dp)
+                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                        .clickable { onSelectMedia(heroUri) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    AsyncImage(
+                        model = heroUri,
+                        contentDescription = recipeTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
-                    .clickable { onSelectMedia(heroUri) },
-                contentAlignment = Alignment.Center
-            ) {
-                AsyncImage(
-                    model = heroUri,
-                    contentDescription = recipeTitle,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (isHeroVideo) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .background(Color.Black.copy(alpha = 0.6f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.PlayArrow,
-                            contentDescription = AppLocaleManager.tr("Видео", "Video"),
-                            tint = Color.White
-                        )
+                    if (isHeroVideo) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .background(Color.Black.copy(alpha = 0.6f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.PlayArrow,
+                                contentDescription = AppLocaleManager.tr("Видео", "Video"),
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
                     }
                 }
             }
-            if (recipeImages.size > 1) {
-                CookStepMediaGallery(
-                    uris = recipeImages.drop(1),
-                    thumbSize = 76.dp,
-                    onSelectMedia = onSelectMedia
-                )
-            }
-        }
-    } else {
-        com.aetnox.cooking.ui.component.AdaptiveCard(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-        ) {
-            Row(
+
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Restaurant,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = recipeTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (prepTimeMinutes > 0 || cookTimeMinutes > 0) {
-                        val totalMin = prepTimeMinutes + cookTimeMinutes
-                        Text(
-                            text = "${AppLocaleManager.tr("Время", "Time")}: $totalMin ${AppLocaleManager.tr("мин", "min")}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    RecipeStatusChip(status = recipeStatus)
+                    if (recipeRating > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Box(modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)) {
+                                DotRatingBar(rating = recipeRating, dotSize = 7.dp)
+                            }
+                        }
                     }
                 }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (recipeImages.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Restaurant,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = recipeTitle,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (recipeDescription.isNotBlank()) {
+                    Text(
+                        text = recipeDescription,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (totalMin > 0) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (prepTimeMinutes > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = "${AppLocaleManager.tr("Подготовка", "Prep")}: $prepTimeMinutes ${AppLocaleManager.tr("мин", "min")}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                        if (cookTimeMinutes > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = "${AppLocaleManager.tr("Готовка", "Cook")}: $cookTimeMinutes ${AppLocaleManager.tr("мин", "min")}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Timer,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "$totalMin ${AppLocaleManager.tr("мин", "min")}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (recipeImages.size > 1) {
+                    CookStepMediaGallery(
+                        uris = recipeImages.drop(1),
+                        thumbSize = 72.dp,
+                        onSelectMedia = onSelectMedia
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun OverviewMetricTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
@@ -3651,60 +3970,136 @@ private fun CookOverviewChefAndNutritionSection(
         ) {
             com.aetnox.cooking.ui.component.AdaptiveCard(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = AppLocaleManager.tr("Шпаргалка шефа", "Chef's cheat sheet"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-
-                    if (recipe.chefHeatingType.isNotBlank()) {
-                        Text(
-                            text = "${AppLocaleManager.tr("Нагрев", "Heating")}: ${recipe.chefHeatingType}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
                         )
-                    }
-
-                    if (recipe.chefTemperature.isNotBlank()) {
                         Text(
-                            text = "${AppLocaleManager.tr("Температура", "Temperature")}: ${recipe.chefTemperature}",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = AppLocaleManager.tr("Шпаргалка шефа", "Chef's cheat sheet"),
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
 
-                    if (recipe.chefTiming.isNotBlank() || recipe.cookTimeMinutes > 0) {
-                        val timeText = recipe.chefTiming.ifBlank { "${recipe.cookTimeMinutes} ${AppLocaleManager.tr("мин", "min")}" }
-                        Text(
-                            text = "${AppLocaleManager.tr("Тайминг", "Timing")}: $timeText",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                    val tiles = buildList {
+                        if (recipe.chefHeatingType.isNotBlank()) {
+                            add(AppLocaleManager.tr("Нагрев", "Heating") to recipe.chefHeatingType)
+                        }
+                        if (recipe.chefTemperature.isNotBlank()) {
+                            add(AppLocaleManager.tr("Температура", "Temperature") to recipe.chefTemperature)
+                        }
+                        if (recipe.chefTiming.isNotBlank() || recipe.cookTimeMinutes > 0) {
+                            val timeText = recipe.chefTiming.ifBlank { "${recipe.cookTimeMinutes} ${AppLocaleManager.tr("мин", "min")}" }
+                            add(AppLocaleManager.tr("Тайминг", "Timing") to timeText)
+                        }
+                        if (recipe.prepTimeMinutes > 0) {
+                            add(AppLocaleManager.tr("Подготовка", "Prep") to "${recipe.prepTimeMinutes} ${AppLocaleManager.tr("мин", "min")}")
+                        }
                     }
 
-                    if (recipe.prepTimeMinutes > 0) {
-                        Text(
-                            text = "${AppLocaleManager.tr("Подготовка", "Prep")}: ${recipe.prepTimeMinutes} ${AppLocaleManager.tr("мин", "min")}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                    if (tiles.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            tiles.forEach { (label, value) ->
+                                OverviewMetricTile(label = label, value = value)
+                            }
+                        }
                     }
 
                     if (recipe.chefReadinessSign.isNotBlank()) {
-                        Text(
-                            text = "${AppLocaleManager.tr("Признак готовности", "Readiness sign")}: ${recipe.chefReadinessSign}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = AppLocaleManager.tr("Признак готовности", "Readiness sign"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = recipe.chefReadinessSign,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (recipe.calories != null || recipe.protein != null || recipe.fat != null || recipe.carbs != null) {
+            com.aetnox.cooking.ui.component.AdaptiveCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = AppLocaleManager.tr("Пищевая ценность (на порцию)", "Nutritional Value (per serving)"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val calWord = AppLocaleManager.tr("ккал", "kcal")
+                    val gWord = AppLocaleManager.tr("г", "g")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        recipe.calories?.let {
+                            OverviewMetricTile(
+                                label = AppLocaleManager.tr("Калории", "Calories"),
+                                value = "${it.toInt()} $calWord",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        recipe.protein?.let {
+                            OverviewMetricTile(
+                                label = AppLocaleManager.tr("Белки", "Protein"),
+                                value = "${UnitConverter.formatAmount(it, "г")}$gWord",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        recipe.fat?.let {
+                            OverviewMetricTile(
+                                label = AppLocaleManager.tr("Жиры", "Fat"),
+                                value = "${UnitConverter.formatAmount(it, "г")}$gWord",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        recipe.carbs?.let {
+                            OverviewMetricTile(
+                                label = AppLocaleManager.tr("Углеводы", "Carbs"),
+                                value = "${UnitConverter.formatAmount(it, "г")}$gWord",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -3713,6 +4108,7 @@ private fun CookOverviewChefAndNutritionSection(
         if (recipe.notes.isNotBlank()) {
             com.aetnox.cooking.ui.component.AdaptiveCard(
                 modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3730,9 +4126,31 @@ private fun CookOverviewChefAndNutritionSection(
             }
         }
 
+        if (recipe.postCookNote.isNotBlank()) {
+            com.aetnox.cooking.ui.component.AdaptiveCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = AppLocaleManager.tr("Заметка после готовки", "Post-cook note"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = recipe.postCookNote,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
         if (recipe.rawNotes.isNotBlank()) {
             com.aetnox.cooking.ui.component.AdaptiveCard(
                 modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3751,59 +4169,48 @@ private fun CookOverviewChefAndNutritionSection(
             }
         }
 
-        if (recipe.postCookNote.isNotBlank()) {
+        if (recipe.sourceUrl.isNotBlank()) {
+            val uriHandler = LocalUriHandler.current
             com.aetnox.cooking.ui.component.AdaptiveCard(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = AppLocaleManager.tr("Заметка после готовки", "Post-cook note"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = recipe.postCookNote,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        if (recipe.calories != null || recipe.protein != null || recipe.fat != null || recipe.carbs != null) {
-            com.aetnox.cooking.ui.component.AdaptiveCard(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = AppLocaleManager.tr("Пищевая ценность (на порцию)", "Nutritional Value (per serving)"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    val calWord = AppLocaleManager.tr("ккал", "kcal")
-                    val gWord = AppLocaleManager.tr("г", "g")
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        recipe.calories?.let {
-                            Text("${it.toInt()} $calWord", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                        }
-                        recipe.protein?.let {
-                            Text("${AppLocaleManager.tr("Б", "P")}: ${UnitConverter.formatAmount(it, "г")}$gWord", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        recipe.fat?.let {
-                            Text("${AppLocaleManager.tr("Ж", "F")}: ${UnitConverter.formatAmount(it, "г")}$gWord", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        recipe.carbs?.let {
-                            Text("${AppLocaleManager.tr("У", "C")}: ${UnitConverter.formatAmount(it, "г")}$gWord", style = MaterialTheme.typography.bodyMedium)
-                        }
+                onClick = {
+                    try {
+                        uriHandler.openUri(recipe.sourceUrl.trim())
+                    } catch (_: Exception) {
                     }
+                },
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = AppLocaleManager.tr("Источник рецепта", "Recipe source"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = recipe.sourceUrl,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }

@@ -91,8 +91,12 @@ object DriveBackupService {
                 for (oldBackup in sortedOldestFirst) {
                     if (currentTotalBytes + archiveSize <= maxStorageBytes) break
                     onProgress?.invoke(0.1f, "Освобождение места: удаление старой копии...")
-                    GoogleDriveManager.deleteFile(context, oldBackup.id)
-                    currentTotalBytes -= oldBackup.sizeBytes
+                    val delRes = GoogleDriveManager.deleteFile(context, oldBackup.id)
+                    // Счётчик уменьшаем только при фактическом удалении — иначе
+                    // при ошибке API архив уйдёт в переполненное хранилище
+                    if (delRes.isSuccess) {
+                        currentTotalBytes -= oldBackup.sizeBytes
+                    }
                 }
             } else if (existing.isNotEmpty()) {
                 // Сценарий А: лимит превышен, требуется решение пользователя
@@ -112,28 +116,28 @@ object DriveBackupService {
         }
 
         // Загрузка файла на Google Диск
-        return try {
-            onProgress?.invoke(0.3f, "Загрузка на Google Диск...")
-            val bytes = backupFile.readBytes()
-            val cleanFileName = "backup_${System.currentTimeMillis()}.zip"
-            val appProps = mapOf(
-                "isBackup" to "true",
-                "backupName" to backupName,
-                "mediaPreset" to preset.name,
-                "sizeBytes" to archiveSize.toString()
-            )
-            val uploadRes = GoogleDriveManager.uploadFile(
-                context = context,
-                name = cleanFileName,
-                mimeType = "application/zip",
-                bytes = bytes,
-                appProperties = appProps
-            )
-            onProgress?.invoke(1.0f, "Загрузка завершена!")
-            uploadRes
-        } catch (e: DriveStorageQuotaExceededException) {
-            // Сценарий В: закончилось место на самом Google Диске
-            Result.failure(
+        onProgress?.invoke(0.3f, "Загрузка на Google Диск...")
+        val bytes = backupFile.readBytes()
+        val cleanFileName = "backup_${System.currentTimeMillis()}.zip"
+        val appProps = mapOf(
+            "isBackup" to "true",
+            "backupName" to backupName,
+            "mediaPreset" to preset.name,
+            "sizeBytes" to archiveSize.toString()
+        )
+        val uploadRes = GoogleDriveManager.uploadFile(
+            context = context,
+            name = cleanFileName,
+            mimeType = "application/zip",
+            bytes = bytes,
+            appProperties = appProps
+        )
+        // Сценарий В: закончилось место на самом Google Диске.
+        // ВАЖНО: uploadFile НЕ пробрасывает исключение, а заворачивает его в Result.failure —
+        // поэтому детектим квоту по типу исключения внутри Result, а не через try/catch.
+        val quotaErr = uploadRes.exceptionOrNull() as? DriveStorageQuotaExceededException
+        if (quotaErr != null) {
+            return Result.failure(
                 QuotaException(
                     QuotaAlert(
                         scenario = QuotaScenario.SCENARIO_C,
@@ -142,8 +146,8 @@ object DriveBackupService {
                     )
                 )
             )
-        } catch (e: Exception) {
-            Result.failure(e)
         }
+        onProgress?.invoke(1.0f, "Загрузка завершена!")
+        return uploadRes
     }
 }

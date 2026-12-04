@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Cooking.Launcher.Default" parent="Theme.Cooking">
+        <item name="android:windowSplashScreenBackground">#141414</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+    </style>
+
+    <style name="Theme.Cooking.Launcher.Mochi" parent="Theme.Cooking.BaseDark">
+        <item name="android:windowBackground">#1A1412</item>
+        <item name="android:windowSplashScreenBackground">#1A1412</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground_mochi</item>
+    </style>
+</resources>

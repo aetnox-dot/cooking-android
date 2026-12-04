@@ -1,6 +1,7 @@
 package com.aetnox.cooking.ui.screen
 
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
@@ -36,15 +37,14 @@ import com.aetnox.cooking.ui.theme.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import com.aetnox.cooking.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.aetnox.cooking.ui.theme.OutlinedButton
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import com.aetnox.cooking.ui.theme.TextButton
 import androidx.compose.material3.TopAppBar
@@ -173,7 +173,7 @@ fun AuthorProfileScreen(
                 val collections = profileResponse?.collections ?: emptyList()
 
                 // Header info
-                Card(
+                com.aetnox.cooking.ui.component.AdaptiveCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 8.dp),
@@ -244,6 +244,18 @@ fun AuthorProfileScreen(
                         }
 
                         if (!isSelfAuthor) {
+                            @OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+                            val subColorSpec = MaterialTheme.motionScheme.fastEffectsSpec<androidx.compose.ui.graphics.Color>()
+                            val subContainerColor by animateColorAsState(
+                                targetValue = if (isFavoriteAuthor) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primary,
+                                animationSpec = subColorSpec,
+                                label = "authorSubBg"
+                            )
+                            val subContentColor by animateColorAsState(
+                                targetValue = if (isFavoriteAuthor) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimary,
+                                animationSpec = subColorSpec,
+                                label = "authorSubFg"
+                            )
                             Button(
                                 onClick = {
                                     scope.launch {
@@ -255,10 +267,10 @@ fun AuthorProfileScreen(
                                     }
                                 },
                                 shape = CircleShape,
-                                colors = if (isFavoriteAuthor) ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                ) else ButtonDefaults.buttonColors()
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = subContainerColor,
+                                    contentColor = subContentColor
+                                )
                             ) {
                                 Icon(
                                     if (isFavoriteAuthor) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
@@ -277,7 +289,7 @@ fun AuthorProfileScreen(
                 }
 
                 // 2-tab navigation
-                TabRow(
+                PrimaryTabRow(
                     selectedTabIndex = selectedTab,
                     modifier = Modifier.padding(vertical = 8.dp)
                 ) {
@@ -329,8 +341,8 @@ fun AuthorProfileScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 contentPadding = PaddingValues(bottom = 24.dp)
                             ) {
-                                itemsIndexed(recipes) { cookinIdx, rcp ->
-Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
+                                itemsIndexed(recipes, key = { _, it -> it.recipeId }) { cookinIdx, rcp ->
+Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
                                     AuthorRecipeCard(
                                         recipe = rcp,
                                         onClick = {
@@ -360,8 +372,8 @@ Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cook
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 contentPadding = PaddingValues(bottom = 24.dp)
                             ) {
-                                itemsIndexed(collections) { cookinIdx, col ->
-                                    Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
+                                itemsIndexed(collections, key = { _, it -> it.collectionId }) { cookinIdx, col ->
+                                    Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
                                         AuthorCollectionCard(
                                             collection = col,
                                             onClick = { onNavigateToCollection(col.collectionId) }
@@ -375,8 +387,8 @@ Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cook
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 contentPadding = PaddingValues(bottom = 24.dp)
                             ) {
-                                itemsIndexed(collections) { cookinIdx, col ->
-Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
+                                itemsIndexed(collections, key = { _, it -> it.collectionId }) { cookinIdx, col ->
+Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
                                     AuthorCollectionCard(
                                         collection = col,
                                         onClick = { onNavigateToCollection(col.collectionId) }

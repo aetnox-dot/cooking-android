@@ -6,12 +6,40 @@ import com.aetnox.cooking.data.entity.StepEntity
 import com.aetnox.cooking.data.entity.TagEntity
 import com.aetnox.cooking.data.relation.RecipeWithDetails
 import com.aetnox.cooking.domain.converter.UnitConverter
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
+
+object FlexibleDoubleSerializer : KSerializer<Double> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("FlexibleDouble", PrimitiveKind.DOUBLE)
+
+    override fun serialize(encoder: Encoder, value: Double) {
+        encoder.encodeDouble(value)
+    }
+
+    override fun deserialize(decoder: Decoder): Double {
+        val jsonDecoder = decoder as? JsonDecoder
+            ?: return runCatching { decoder.decodeDouble() }.getOrDefault(0.0)
+        val element = jsonDecoder.decodeJsonElement() as? JsonPrimitive ?: return 0.0
+        return element.doubleOrNull
+            ?: element.content.replace(',', '.').trim().toDoubleOrNull()
+            ?: 0.0
+    }
+}
 
 @Serializable
 data class ExportableRecipe(
     val title: String,
+    val description: String = "",
     val prepTimeMinutes: Int = 0,
     val cookTimeMinutes: Int = 0,
     val servingsEnabled: Boolean = true,
@@ -39,6 +67,7 @@ data class ExportableRecipe(
 @Serializable
 data class ExportableIngredient(
     val name: String,
+    @Serializable(with = FlexibleDoubleSerializer::class)
     val amount: Double = 0.0,
     val unit: String = "г",
     val selectedUnit: String = unit,
@@ -409,6 +438,7 @@ object RecipeExporter {
         val r = recipeWithDetails.recipe
         return ExportableRecipe(
             title = r.title,
+            description = r.description,
             prepTimeMinutes = r.prepTimeMinutes,
             cookTimeMinutes = r.cookTimeMinutes,
             servingsEnabled = r.servingsEnabled,
@@ -447,6 +477,7 @@ object RecipeExporter {
     fun exportableToRecipeWithDetails(exp: ExportableRecipe): RecipeWithDetails {
         val recipe = RecipeEntity(
             title = exp.title,
+            description = exp.description,
             prepTimeMinutes = exp.prepTimeMinutes,
             cookTimeMinutes = exp.cookTimeMinutes,
             servingsEnabled = exp.servingsEnabled,
@@ -471,6 +502,7 @@ object RecipeExporter {
         val ingredients = exp.ingredients.mapIndexed { index, ing ->
             IngredientEntity(
                 recipeId = 0,
+                refId = index + 1,
                 name = ing.name,
                 amount = ing.amount,
                 unit = ing.unit,

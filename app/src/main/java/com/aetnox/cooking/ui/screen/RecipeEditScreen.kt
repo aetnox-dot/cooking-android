@@ -6,10 +6,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,14 +63,13 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Reorder
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import com.aetnox.cooking.ui.theme.AlertDialog
 import com.aetnox.cooking.ui.theme.AssistChip
 import com.aetnox.cooking.ui.theme.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -105,6 +107,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -118,6 +121,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import com.aetnox.cooking.ui.theme.CookinCenteredScreenBox
 import com.aetnox.cooking.ui.theme.LocalCookinWindowLayout
 import com.aetnox.cooking.ui.theme.NdTokens
+import com.aetnox.cooking.ui.theme.cookinCollapseOut
+import com.aetnox.cooking.ui.theme.cookinExpandIn
+import com.aetnox.cooking.ui.theme.cookinTogglePop
+import com.aetnox.cooking.ui.theme.expressivePress
 import com.aetnox.cooking.ui.theme.isNothingTheme
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
@@ -546,7 +553,11 @@ fun RecipeEditScreen(
                     val prepMins = uiState.prepTimeMinutesStr.toIntOrNull() ?: 0
                     val cookMins = uiState.cookTimeMinutesStr.toIntOrNull() ?: 0
                     val totalMins = prepMins + cookMins
-                    if (totalMins > 0) {
+                    AnimatedVisibility(
+                        visible = totalMins > 0,
+                        enter = cookinExpandIn(),
+                        exit = cookinCollapseOut()
+                    ) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
@@ -564,9 +575,10 @@ fun RecipeEditScreen(
                     // Portions
                     com.aetnox.cooking.ui.component.AdaptiveCard(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
+                        Column(modifier = Modifier.padding(16.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -583,55 +595,76 @@ fun RecipeEditScreen(
                                 )
                             }
 
-                            if (uiState.servingsEnabled) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    com.aetnox.cooking.ui.component.AdaptiveTextField(
-                                        value = uiState.baseServingsStr,
-                                        onValueChange = { viewModel.updateBaseServings(it) },
-                                        label = { Text(AppLocaleManager.tr("Базовое кол-во", "Base count")) },
-                                        modifier = Modifier.weight(1f),
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        singleLine = true
-                                    )
-                                    com.aetnox.cooking.ui.component.AdaptiveTextField(
-                                        value = uiState.yieldUnit,
-                                        onValueChange = { viewModel.updateYieldUnit(it) },
-                                        label = { Text(AppLocaleManager.tr("Единица выхода", "Yield unit")) },
-                                        placeholder = { Text(AppLocaleManager.tr("порций, штук", "servings, pieces")) },
-                                        modifier = Modifier.weight(1f),
-                                        singleLine = true
-                                    )
+                            AnimatedVisibility(
+                                visible = uiState.servingsEnabled,
+                                enter = cookinExpandIn(),
+                                exit = cookinCollapseOut()
+                            ) {
+                                Column {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        com.aetnox.cooking.ui.component.AdaptiveTextField(
+                                            value = uiState.baseServingsStr,
+                                            onValueChange = { viewModel.updateBaseServings(it) },
+                                            label = { Text(AppLocaleManager.tr("Базовое кол-во", "Base count")) },
+                                            modifier = Modifier.weight(1f),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            singleLine = true
+                                        )
+                                        com.aetnox.cooking.ui.component.AdaptiveTextField(
+                                            value = uiState.yieldUnit,
+                                            onValueChange = { viewModel.updateYieldUnit(it) },
+                                            label = { Text(AppLocaleManager.tr("Единица выхода", "Yield unit")) },
+                                            placeholder = { Text(AppLocaleManager.tr("порций, штук", "servings, pieces")) },
+                                            modifier = Modifier.weight(1f),
+                                            singleLine = true
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
 
                     // Favorite Toggle Card
+                    val favCardBg by animateColorAsState(
+                        targetValue = if (uiState.isFavorite) {
+                            if (isNothingTheme) NdTokens.AccentRed.copy(alpha = 0.14f) else Color(0xFFE53935).copy(alpha = 0.11f)
+                        } else MaterialTheme.colorScheme.surfaceContainerLow,
+                        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "editFavBg"
+                    )
+                    val favIconTint by animateColorAsState(
+                        targetValue = if (uiState.isFavorite) {
+                            if (isNothingTheme) NdTokens.AccentRed else Color(0xFFE53935)
+                        } else MaterialTheme.colorScheme.outline,
+                        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "editFavTint"
+                    )
                     com.aetnox.cooking.ui.component.AdaptiveCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { viewModel.updateFavorite(!uiState.isFavorite) },
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (uiState.isFavorite) MaterialTheme.colorScheme.secondaryContainer
-                            else MaterialTheme.colorScheme.surfaceVariant
-                        )
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { viewModel.updateFavorite(!uiState.isFavorite) },
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = favCardBg)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .padding(16.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 Icon(
-                                    imageVector = if (uiState.isFavorite) Icons.Default.Star else Icons.Outlined.Star,
+                                    imageVector = if (uiState.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                     contentDescription = null,
-                                    tint = if (uiState.isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
+                                    tint = favIconTint,
+                                    modifier = Modifier.cookinTogglePop(uiState.isFavorite)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column {
@@ -717,23 +750,29 @@ fun RecipeEditScreen(
                             }
                         }
 
-                        if (suggestedTags.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = AppLocaleManager.tr("Похожие теги в базе:", "Matching tags in database:"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(suggestedTags, key = { it }) { tag ->
-                                    AssistChip(
-                                        onClick = {
-                                            viewModel.addTag(tag)
-                                            newTagInput = ""
-                                        },
-                                        label = { Text("+${translatedTagLabels[tag] ?: tag}") }
-                                    )
+                        AnimatedVisibility(
+                            visible = suggestedTags.isNotEmpty(),
+                            enter = cookinExpandIn(),
+                            exit = cookinCollapseOut()
+                        ) {
+                            Column {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = AppLocaleManager.tr("Похожие теги в базе:", "Matching tags in database:"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(suggestedTags, key = { it }) { tag ->
+                                        AssistChip(
+                                            onClick = {
+                                                viewModel.addTag(tag)
+                                                newTagInput = ""
+                                            },
+                                            label = { Text("+${translatedTagLabels[tag] ?: tag}") }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -919,19 +958,39 @@ fun RecipeEditScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                             ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
+                                Column(modifier = Modifier.padding(14.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = "${AppLocaleManager.tr("Шаг", "Step")} ${stepItem.stepNumber}",
-                                            fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = stepItem.stepNumber.toString(),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+                                            Text(
+                                                text = AppLocaleManager.tr("Шаг", "Step"),
+                                                fontWeight = FontWeight.SemiBold,
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                        }
 
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             IconButton(
@@ -1061,25 +1120,32 @@ fun RecipeEditScreen(
                                         visualTransformation = visualTransformation
                                     )
 
-                                    if (autocompleteCandidates.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            LazyRow(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    AnimatedVisibility(
+                                        visible = autocompleteCandidates.isNotEmpty(),
+                                        enter = cookinExpandIn(),
+                                        exit = cookinCollapseOut()
+                                    ) {
+                                        Column {
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                                                modifier = Modifier.fillMaxWidth()
                                             ) {
-                                                items(autocompleteCandidates, key = { it.refId }) { ing ->
-                                                    val label = if (ing.groupName.isNotBlank()) "${ing.name} (${ing.groupName})" else ing.name
-                                                    AssistChip(
-                                                        onClick = {
-                                                            viewModel.replaceAtQueryWithRefToken(index, ing.refId)
-                                                        },
-                                                        label = { Text("@$label") }
-                                                    )
+                                                LazyRow(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    items(autocompleteCandidates, key = { it.refId }) { ing ->
+                                                        val label = if (ing.groupName.isNotBlank()) "${ing.name} (${ing.groupName})" else ing.name
+                                                        AssistChip(
+                                                            onClick = {
+                                                                viewModel.replaceAtQueryWithRefToken(index, ing.refId)
+                                                            },
+                                                            label = { Text("@$label") }
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1135,14 +1201,21 @@ fun RecipeEditScreen(
                     // COLLAPSIBLE NUTRITION BLOCK (КБЖУ)
                     val hasNutrition = uiState.caloriesStr.isNotBlank() || uiState.proteinStr.isNotBlank() || uiState.fatStr.isNotBlank() || uiState.carbsStr.isNotBlank()
 
+                    val nutritionArrowRotation by animateFloatAsState(
+                        targetValue = if (uiState.showNutrition) 180f else 0f,
+                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                        label = "editNutritionArrow"
+                    )
                     com.aetnox.cooking.ui.component.AdaptiveCard(
                         modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
+                        Column(modifier = Modifier.padding(16.dp)) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
                                     .clickable { viewModel.toggleNutritionBlock() },
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
@@ -1169,8 +1242,9 @@ fun RecipeEditScreen(
                                     }
                                 }
                                 Icon(
-                                    if (uiState.showNutrition) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null
+                                    Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.graphicsLayer { rotationZ = nutritionArrowRotation }
                                 )
                             }
 
@@ -1245,9 +1319,10 @@ fun RecipeEditScreen(
                     // CHEF'S CHEAT SHEET FIELDS
                     com.aetnox.cooking.ui.component.AdaptiveCard(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
+                        Column(modifier = Modifier.padding(16.dp)) {
                             Text(
                                 text = AppLocaleManager.tr("Параметры готовки («Шпаргалка шефа»)", "Cooking Parameters (\"Chef's Cheat Sheet\")"),
                                 style = MaterialTheme.typography.titleMedium,
@@ -1300,9 +1375,10 @@ fun RecipeEditScreen(
                     // ATTACHED MEDIA SECTION IN VISUAL EDITOR
                     com.aetnox.cooking.ui.component.AdaptiveCard(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
+                        Column(modifier = Modifier.padding(16.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1877,10 +1953,21 @@ fun IngredientRowEdit(
                     )
 
                     // Group Badge / Button
+                    val groupBg by animateColorAsState(
+                        targetValue = if (item.groupName.isNotBlank()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        label = "ingRowGroupBg"
+                    )
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (item.groupName.isNotBlank()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.clickable { showGroupInput = !showGroupInput }
+                        color = groupBg,
+                        border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                        modifier = Modifier
+                            .expressivePress(pressedScale = 0.94f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
+                            ) { showGroupInput = !showGroupInput }
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1902,10 +1989,21 @@ fun IngredientRowEdit(
                     }
 
                     // Note Badge / Button
+                    val noteBg by animateColorAsState(
+                        targetValue = if (item.note.isNotBlank()) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        label = "ingRowNoteBg"
+                    )
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (item.note.isNotBlank()) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.clickable { showNoteInput = !showNoteInput }
+                        color = noteBg,
+                        border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                        modifier = Modifier
+                            .expressivePress(pressedScale = 0.94f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
+                            ) { showNoteInput = !showNoteInput }
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1940,44 +2038,64 @@ fun IngredientRowEdit(
                 }
             }
 
-            if (showGroupInput) {
-                Spacer(modifier = Modifier.height(4.dp))
-                com.aetnox.cooking.ui.component.AdaptiveTextField(
-                    value = item.groupName,
-                    onValueChange = { onUpdate(item.copy(groupName = it)) },
-                    placeholder = { Text(AppLocaleManager.tr("Секция (например: Для теста, Для крема, Для соуса)", "Section (e.g.: For dough, For cream, For sauce)")) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-            }
-
-            if (showNoteInput) {
-                Spacer(modifier = Modifier.height(4.dp))
-                com.aetnox.cooking.ui.component.AdaptiveTextField(
-                    value = item.note,
-                    onValueChange = { onUpdate(item.copy(note = it)) },
-                    placeholder = { Text(AppLocaleManager.tr("Примечание (например: просеять, комнатной температуры)", "Note (e.g.: sifted, room temperature)")) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-            }
-
-            if (densityInfo != null) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f)
-                ) {
-                    val tbspWord = AppLocaleManager.tr("ст. л.", "tbsp")
-                    val tspWord = AppLocaleManager.tr("ч. л.", "tsp")
-                    val cupWord = AppLocaleManager.tr("стакан", "cup")
-                    val gWord = AppLocaleManager.tr("г", "g")
-                    Text(
-                        text = "1 $tbspWord = ${densityInfo.gPerTbsp.toInt()}$gWord | 1 $tspWord = ${densityInfo.gPerTsp.toInt()}$gWord | 1 $cupWord = ${densityInfo.gPerCup.toInt()}$gWord",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            AnimatedVisibility(
+                visible = showGroupInput,
+                enter = cookinExpandIn(),
+                exit = cookinCollapseOut()
+            ) {
+                Column {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    com.aetnox.cooking.ui.component.AdaptiveTextField(
+                        value = item.groupName,
+                        onValueChange = { onUpdate(item.copy(groupName = it)) },
+                        placeholder = { Text(AppLocaleManager.tr("Секция (например: Для теста, Для крема, Для соуса)", "Section (e.g.: For dough, For cream, For sauce)")) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
                     )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showNoteInput,
+                enter = cookinExpandIn(),
+                exit = cookinCollapseOut()
+            ) {
+                Column {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    com.aetnox.cooking.ui.component.AdaptiveTextField(
+                        value = item.note,
+                        onValueChange = { onUpdate(item.copy(note = it)) },
+                        placeholder = { Text(AppLocaleManager.tr("Примечание (например: просеять, комнатной температуры)", "Note (e.g.: sifted, room temperature)")) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = densityInfo != null,
+                enter = cookinExpandIn(),
+                exit = cookinCollapseOut()
+            ) {
+                densityInfo?.let { info ->
+                    Column {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f)
+                        ) {
+                            val tbspWord = AppLocaleManager.tr("ст. л.", "tbsp")
+                            val tspWord = AppLocaleManager.tr("ч. л.", "tsp")
+                            val cupWord = AppLocaleManager.tr("стакан", "cup")
+                            val gWord = AppLocaleManager.tr("г", "g")
+                            Text(
+                                text = "1 $tbspWord = ${info.gPerTbsp.toInt()}$gWord | 1 $tspWord = ${info.gPerTsp.toInt()}$gWord | 1 $cupWord = ${info.gPerCup.toInt()}$gWord",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

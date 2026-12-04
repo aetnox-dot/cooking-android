@@ -46,6 +46,7 @@ data class BackupManifest(
 data class BackupRecipeDto(
     val recipeId: String,
     val title: String,
+    val description: String = "",
     val prepTimeMinutes: Int = 0,
     val cookTimeMinutes: Int = 0,
     val servingsEnabled: Boolean = true,
@@ -87,7 +88,8 @@ data class BackupIngredientDto(
     val gramsPerUnit: Double? = null,
     val note: String = "",
     val groupName: String = "",
-    val orderIndex: Int = 0
+    val orderIndex: Int = 0,
+    val refId: Int = 0
 )
 
 @Serializable
@@ -187,10 +189,10 @@ object BackupArchiveManager {
                 uris.forEach { u ->
                     val size = runCatching {
                         val uri = Uri.parse(u)
-                        if (uri.scheme == "file") {
-                            File(uri.path ?: "").length()
-                        } else {
-                            context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 200_000L
+                        when {
+                            uri.scheme == "file" -> File(uri.path ?: "").length()
+                            uri.scheme == null && u.startsWith("/") -> File(u).length()
+                            else -> context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 200_000L
                         }
                     }.getOrDefault(200_000L)
                     originalTotalBytes += if (size > 0) size else 200_000L
@@ -291,7 +293,11 @@ object BackupArchiveManager {
                             val archivePath = "media/${hash}.$ext"
                             mediaMap[uriStr] = archivePath
                             mediaFiles[archivePath] = processed.bytes
+                        } else {
+                            com.aetnox.cooking.ui.util.AppLogger.w("BackupArchive", "Фото недоступно и пропущено при упаковке: $uriStr")
                         }
+                    }.onFailure { err ->
+                        com.aetnox.cooking.ui.util.AppLogger.w("BackupArchive", "Ошибка обработки фото ($uriStr): ${err.message}")
                     }
                 }
                 val p = 0.2f + (index.toFloat() / (allImageUris.size.coerceAtLeast(1))) * 0.5f
@@ -690,8 +696,11 @@ object BackupArchiveManager {
     ): ProcessedMedia? {
         val uri = Uri.parse(uriString)
         val input = runCatching {
-            if (uri.scheme == "file") File(uri.path ?: "").inputStream()
-            else context.contentResolver.openInputStream(uri)
+            when {
+                uri.scheme == "file" -> File(uri.path ?: "").takeIf { it.exists() }?.inputStream()
+                uri.scheme == null && uriString.startsWith("/") -> File(uriString).takeIf { it.exists() }?.inputStream()
+                else -> context.contentResolver.openInputStream(uri)
+            }
         }.getOrNull() ?: return null
 
         if (preset == MediaBackupPreset.ORIGINAL) {

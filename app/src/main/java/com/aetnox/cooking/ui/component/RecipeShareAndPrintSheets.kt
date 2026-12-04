@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentCopy
@@ -37,27 +38,25 @@ import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,7 +73,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.aetnox.cooking.data.entity.RecipeEntity
 import com.aetnox.cooking.data.relation.RecipeWithDetails
@@ -88,14 +86,24 @@ import com.aetnox.cooking.domain.converter.UnitConverter
 import com.aetnox.cooking.domain.exporter.RecipeExporter
 import com.aetnox.cooking.domain.exporter.RecipeTextFormatOptions
 import com.aetnox.cooking.domain.exporter.RecipeTextStyle
+import com.aetnox.cooking.domain.translation.HyTranslationModelManager
 import com.aetnox.cooking.domain.translation.MlKitLanguageManager
+import com.aetnox.cooking.domain.translation.RecipeTranslator
 import com.aetnox.cooking.domain.translation.UploadLangStatus
 import com.aetnox.cooking.ui.theme.AlertDialog
 import com.aetnox.cooking.ui.theme.Button
+import com.aetnox.cooking.ui.theme.Checkbox
 import com.aetnox.cooking.ui.theme.CookinLoadingIndicator
+import com.aetnox.cooking.ui.theme.CookinTabTransition
+import com.aetnox.cooking.ui.theme.Dialog
+import com.aetnox.cooking.ui.theme.IconButton
 import com.aetnox.cooking.ui.theme.NdTokens
+import com.aetnox.cooking.ui.theme.OutlinedButton
+import com.aetnox.cooking.ui.theme.Switch
+import com.aetnox.cooking.ui.theme.TextButton
 import com.aetnox.cooking.ui.theme.isNothingTheme
 import com.aetnox.cooking.ui.util.AppLocaleManager
+import com.aetnox.cooking.ui.util.AppLogger
 import com.aetnox.cooking.ui.util.CartManager
 import com.aetnox.cooking.ui.util.PrintOptions
 import com.aetnox.cooking.ui.util.PrintRecipeItem
@@ -199,8 +207,99 @@ fun ShareAndExportRecipeDialog(
     var isCurrentlyPublic by remember { mutableStateOf(true) }
     var isCheckingCloudStatus by remember { mutableStateOf(false) }
     var showDeleteCloudConfirm by remember { mutableStateOf(false) }
+    var showCloudShareDialog by remember { mutableStateOf(false) }
     var needsLangModel by remember { mutableStateOf<String?>(null) }
     var isDownloadingModel by remember { mutableStateOf(false) }
+    var aiRetryPromptMessage by remember { mutableStateOf<String?>(null) }
+    var aiRetryIsUpdate by remember { mutableStateOf(false) }
+    var needsAiSetup by remember { mutableStateOf(false) }
+    var waitingHyAutoRetry by remember { mutableStateOf(false) }
+    val hyDownloadState by HyTranslationModelManager.downloadState.collectAsState()
+    val isDownloadingHyAi = hyDownloadState is com.aetnox.cooking.domain.translation.HyModelDownloadState.Downloading ||
+        hyDownloadState is com.aetnox.cooking.domain.translation.HyModelDownloadState.Verifying
+    val hyAiDownloadProgress = (hyDownloadState as? com.aetnox.cooking.domain.translation.HyModelDownloadState.Downloading)?.progress ?: 0f
+
+    fun launchCloudUpload(isUpdate: Boolean, useAi: Boolean) {
+        scope.launch {
+            isUploading = true
+            val currentR = liveRecipe.recipe
+            val targetId = if (isUpdate) (currentR.cloudId?.ifBlank { null } ?: currentR.recipeId) else currentR.recipeId
+            val isPub = if (isUpdate) isCurrentlyPublic else !isPrivateUpload
+            val payload = RecipeExporter.exportSingleRecipeToJson(liveRecipe, prettyPrint = false)
+            AppLogger.i("CloudUpload", "ShareDialog ${if (isUpdate) "update" else "upload"} start: '${currentR.title}' (id=${currentR.id}, targetId=$targetId, isPublic=$isPub, useAi=$useAi)")
+            val repo = BackendRepository(context.applicationContext)
+            val res = repo.uploadRecipe(
+                recipeId = targetId,
+                payloadJson = payload,
+                isPublic = isPub,
+                preferAiTranslation = useAi
+            )
+            res.onSuccess { resp ->
+                AppLogger.i("CloudUpload", "ShareDialog ${if (isUpdate) "update" else "upload"} ok: '${currentR.title}' -> ${resp.recipeId} (code=${resp.accessCode})")
+                aiRetryPromptMessage = null
+                needsAiSetup = false
+                needsLangModel = null
+                repository.updateRecipeCloudInfo(currentR.id, resp.recipeId, resp.accessCode)
+                if (!isUpdate) {
+                    runCatching { repo.getUserStatus(forceRefresh = true) }
+                    isCurrentlyPublic = !isPrivateUpload
+                    val copyValue = resp.accessCode ?: resp.recipeId
+                    clipboard.setText(AnnotatedString(copyValue))
+                }
+                liveRecipe = liveRecipe.copy(
+                    recipe = currentR.copy(
+                        cloudId = resp.recipeId,
+                        cloudAccessCode = resp.accessCode
+                    )
+                )
+                onCloudUpdated()
+                Toast.makeText(
+                    context,
+                    if (isUpdate) {
+                        AppLocaleManager.tr("Версия в облаке обновлена!", "Cloud version updated!")
+                    } else if (resp.accessCode != null) {
+                        AppLocaleManager.tr("Загружено! Код доступа скопирован: ${resp.accessCode}", "Uploaded! Access code copied: ${resp.accessCode}")
+                    } else {
+                        AppLocaleManager.tr("Рецепт опубликован! ID скопирован: ${resp.recipeId}", "Recipe published! ID copied: ${resp.recipeId}")
+                    },
+                    Toast.LENGTH_LONG
+                ).show()
+            }.onFailure { err ->
+                AppLogger.e("CloudUpload", "ShareDialog ${if (isUpdate) "update" else "upload"} failed: '${currentR.title}' (id=${currentR.id}, targetId=$targetId, useAi=$useAi)", err)
+                val apiErr = err as? ApiException
+                if (isUpdate && apiErr?.httpCode == 404) {
+                    repository.handleRecipe404(targetId)
+                    liveRecipe = liveRecipe.copy(recipe = currentR.copy(cloudId = null, cloudAccessCode = null))
+                    onCloudUpdated()
+                }
+                if (!useAi && (apiErr?.errorCode == "ENGLISH_SEARCH_INDEX_REQUIRED" || apiErr?.errorCode == "MLKIT_PACK_REQUIRED")) {
+                    aiRetryIsUpdate = isUpdate
+                    needsAiSetup = false
+                    aiRetryPromptMessage = apiErr.message
+                        ?: AppLocaleManager.tr(
+                            "Локальный переводчик не смог перевести всё на английский.",
+                            "Local translator could not translate everything into English."
+                        )
+                } else if (apiErr?.errorCode == "AI_TRANSLATION_UNAVAILABLE") {
+                    aiRetryIsUpdate = isUpdate
+                    needsAiSetup = true
+                    aiRetryPromptMessage = apiErr.message
+                        ?: AppLocaleManager.tr(
+                            "ИИ-переводчик пока не настроен на устройстве.",
+                            "Client AI translator is not configured yet."
+                        )
+                } else {
+                    val prefix = if (isUpdate) {
+                        AppLocaleManager.tr("Ошибка обновления: ", "Update error: ")
+                    } else {
+                        AppLocaleManager.tr("Ошибка загрузки: ", "Upload error: ")
+                    }
+                    Toast.makeText(context, prefix + (err.localizedMessage ?: ""), Toast.LENGTH_LONG).show()
+                }
+            }
+            isUploading = false
+        }
+    }
 
     LaunchedEffect(selectedTab, liveRecipe.recipe.id) {
         if (selectedTab == 2) {
@@ -303,7 +402,7 @@ fun ShareAndExportRecipeDialog(
                     )
                 }
 
-                HorizontalDivider()
+                AdaptiveDivider()
 
                 // Body
                 Box(
@@ -312,7 +411,11 @@ fun ShareAndExportRecipeDialog(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                 ) {
-                    when (selectedTab) {
+                    CookinTabTransition(
+                        targetTab = selectedTab,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { currentTab ->
+                    when (currentTab) {
                         0 -> {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (recipe.servingsEnabled) {
@@ -709,15 +812,26 @@ fun ShareAndExportRecipeDialog(
                                                     }
                                                 )
                                             }
+
+                                            OutlinedButton(
+                                                onClick = { showCloudShareDialog = true },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                shape = CircleShape
+                                            ) {
+                                                Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(AppLocaleManager.tr("Поделиться (ссылка / QR)", "Share (Link / QR)"))
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                    }
                 }
 
-                HorizontalDivider()
+                AdaptiveDivider()
 
                 // Action Bar per tab
                 when (selectedTab) {
@@ -842,8 +956,9 @@ fun ShareAndExportRecipeDialog(
 
                     else -> {
                         val currentCloudId = recipe.cloudId?.ifBlank { null }
+                        val hasClientAi = RecipeTranslator.hasClientAiTranslator(context)
                         val canCloudOperate = !session?.sessionToken.isNullOrBlank() &&
-                            needsLangModel == null &&
+                            (needsLangModel == null || hasClientAi) &&
                             startupState.isOnline &&
                             AppStartupManager.maintenanceBlockReason("cloud_publish") == null &&
                             !isUploading
@@ -851,47 +966,7 @@ fun ShareAndExportRecipeDialog(
                         if (currentCloudId == null) {
                             Button(
                                 onClick = {
-                                    scope.launch {
-                                        isUploading = true
-                                        val payload = RecipeExporter.exportSingleRecipeToJson(liveRecipe, prettyPrint = false)
-                                        val targetId = recipe.recipeId
-                                        val repo = BackendRepository(context.applicationContext)
-                                        val res = repo.uploadRecipe(
-                                            recipeId = targetId,
-                                            payloadJson = payload,
-                                            isPublic = !isPrivateUpload
-                                        )
-                                        res.onSuccess { resp ->
-                                            repository.updateRecipeCloudInfo(recipe.id, resp.recipeId, resp.accessCode)
-                                            runCatching { repo.getUserStatus(forceRefresh = true) }
-                                            liveRecipe = liveRecipe.copy(
-                                                recipe = recipe.copy(
-                                                    cloudId = resp.recipeId,
-                                                    cloudAccessCode = resp.accessCode
-                                                )
-                                            )
-                                            isCurrentlyPublic = !isPrivateUpload
-                                            val copyValue = resp.accessCode ?: resp.recipeId
-                                            clipboard.setText(AnnotatedString(copyValue))
-                                            onCloudUpdated()
-                                            Toast.makeText(
-                                                context,
-                                                if (resp.accessCode != null) {
-                                                    AppLocaleManager.tr("Загружено! Код доступа скопирован: ${resp.accessCode}", "Uploaded! Access code copied: ${resp.accessCode}")
-                                                } else {
-                                                    AppLocaleManager.tr("Рецепт опубликован! ID скопирован: ${resp.recipeId}", "Recipe published! ID copied: ${resp.recipeId}")
-                                                },
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                        }.onFailure { err ->
-                                            Toast.makeText(
-                                                context,
-                                                AppLocaleManager.tr("Ошибка загрузки: ", "Upload error: ") + (err.localizedMessage ?: ""),
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                        }
-                                        isUploading = false
-                                    }
+                                    launchCloudUpload(isUpdate = false, useAi = needsLangModel != null && hasClientAi)
                                 },
                                 enabled = canCloudOperate,
                                 modifier = Modifier.fillMaxWidth(),
@@ -929,37 +1004,7 @@ fun ShareAndExportRecipeDialog(
                                 }
                                 Button(
                                     onClick = {
-                                        scope.launch {
-                                            isUploading = true
-                                            val payload = RecipeExporter.exportSingleRecipeToJson(liveRecipe, prettyPrint = false)
-                                            val repo = BackendRepository(context.applicationContext)
-                                            val res = repo.uploadRecipe(
-                                                recipeId = currentCloudId,
-                                                payloadJson = payload,
-                                                isPublic = isCurrentlyPublic
-                                            )
-                                            res.onSuccess { resp ->
-                                                repository.updateRecipeCloudInfo(recipe.id, resp.recipeId, resp.accessCode)
-                                                onCloudUpdated()
-                                                Toast.makeText(
-                                                    context,
-                                                    AppLocaleManager.tr("Версия в облаке обновлена!", "Cloud version updated!"),
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }.onFailure { err ->
-                                                if (err is ApiException && err.httpCode == 404) {
-                                                    repository.handleRecipe404(currentCloudId)
-                                                    liveRecipe = liveRecipe.copy(recipe = recipe.copy(cloudId = null, cloudAccessCode = null))
-                                                    onCloudUpdated()
-                                                }
-                                                Toast.makeText(
-                                                    context,
-                                                    AppLocaleManager.tr("Ошибка обновления: ", "Update error: ") + (err.localizedMessage ?: ""),
-                                                    Toast.LENGTH_LONG
-                                                ).show()
-                                            }
-                                            isUploading = false
-                                        }
+                                        launchCloudUpload(isUpdate = true, useAi = needsLangModel != null && hasClientAi)
                                     },
                                     enabled = canCloudOperate,
                                     modifier = Modifier.weight(1f),
@@ -979,6 +1024,17 @@ fun ShareAndExportRecipeDialog(
                 }
             }
         }
+    }
+
+    if (showCloudShareDialog && !recipe.cloudId.isNullOrBlank()) {
+        val target = recipe.cloudAccessCode?.takeIf { it.isNotBlank() } ?: recipe.cloudId!!
+        CloudShareDialog(
+            title = recipe.title,
+            shareUrl = com.aetnox.cooking.domain.util.CookinDeepLinkParser.buildRecipeShareUrl(target),
+            qrUrl = com.aetnox.cooking.domain.util.CookinDeepLinkParser.buildRecipeQrUrl(target),
+            accessCode = recipe.cloudAccessCode,
+            onDismiss = { showCloudShareDialog = false }
+        )
     }
 
     if (showDeleteCloudConfirm) {
@@ -1028,6 +1084,161 @@ fun ShareAndExportRecipeDialog(
             dismissButton = {
                 TextButton(onClick = { showDeleteCloudConfirm = false }) {
                     Text(AppLocaleManager.tr("Отмена", "Cancel"))
+                }
+            }
+        )
+    }
+
+    LaunchedEffect(hyDownloadState, waitingHyAutoRetry) {
+        if (waitingHyAutoRetry && hyDownloadState is com.aetnox.cooking.domain.translation.HyModelDownloadState.Completed) {
+            waitingHyAutoRetry = false
+            needsAiSetup = false
+            aiRetryPromptMessage = null
+            Toast.makeText(
+                context,
+                AppLocaleManager.tr("ИИ-модель скачана, повторяем выгрузку!", "AI model downloaded, retrying upload!"),
+                Toast.LENGTH_SHORT
+            ).show()
+            launchCloudUpload(isUpdate = aiRetryIsUpdate, useAi = true)
+        } else if (waitingHyAutoRetry && hyDownloadState is com.aetnox.cooking.domain.translation.HyModelDownloadState.Error) {
+            waitingHyAutoRetry = false
+        }
+    }
+
+    if (aiRetryPromptMessage != null) {
+        val hyModelConfig = remember { HyTranslationModelManager.getModelConfig(context) }
+        val hasAnyAi = RecipeTranslator.hasClientAiTranslator(context)
+        AlertDialog(
+            onDismissRequest = {
+                if (!isUploading) {
+                    aiRetryPromptMessage = null
+                    needsAiSetup = false
+                    waitingHyAutoRetry = false
+                }
+            },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = if (needsAiSetup || !hasAnyAi) {
+                            AppLocaleManager.tr("Нужен клиентский ИИ", "Client AI Translator")
+                        } else {
+                            AppLocaleManager.tr("Повторить через ИИ?", "Retry with AI?")
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = aiRetryPromptMessage ?: "",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (needsAiSetup || !hasAnyAi) {
+                        Text(
+                            text = AppLocaleManager.tr(
+                                "Вы можете скачать локальную ИИ-модель HY-MT (~${(hyModelConfig.sizeBytes / (1024 * 1024)).coerceAtLeast(1)} МБ) прямо сейчас или указать ключ Gemini API в Настройках → ИИ и сеть (лаб.).",
+                                "You can download the local HY-MT AI model (~${(hyModelConfig.sizeBytes / (1024 * 1024)).coerceAtLeast(1)} MB) right here or add a Gemini API key in Settings → AI & Network (Lab)."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            text = AppLocaleManager.tr(
+                                "Клиентский ИИ аккуратно переведёт редкие названия и теги (например, «Медовик» или «Профитроли») и сразу повторит выгрузку.",
+                                "Client AI will translate tricky dish names and tags and immediately retry uploading."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (isDownloadingHyAi) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (hyDownloadState is com.aetnox.cooking.domain.translation.HyModelDownloadState.Verifying) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                Text(
+                                    text = AppLocaleManager.tr("Проверка SHA-256…", "Verifying SHA-256…"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    progress = { hyAiDownloadProgress },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    text = AppLocaleManager.tr(
+                                        "Скачивание ИИ-модели: ${(hyAiDownloadProgress * 100).toInt()}% (можно закрыть — продолжится в фоне)",
+                                        "Downloading AI model: ${(hyAiDownloadProgress * 100).toInt()}% (safe to close — continues in background)"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    } else if (hyDownloadState is com.aetnox.cooking.domain.translation.HyModelDownloadState.Error) {
+                        Text(
+                            text = (hyDownloadState as com.aetnox.cooking.domain.translation.HyModelDownloadState.Error).message,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (hasAnyAi && !needsAiSetup) {
+                    Button(
+                        onClick = {
+                            aiRetryPromptMessage = null
+                            launchCloudUpload(isUpdate = aiRetryIsUpdate, useAi = true)
+                        },
+                        enabled = !isUploading,
+                        shape = CircleShape
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(AppLocaleManager.tr("Повторить через ИИ", "Retry with AI"))
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            waitingHyAutoRetry = true
+                            HyTranslationModelManager.startBackgroundDownload(context)
+                        },
+                        enabled = !isDownloadingHyAi,
+                        shape = CircleShape
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (isDownloadingHyAi) AppLocaleManager.tr("Скачивание...", "Downloading...")
+                            else if (HyTranslationModelManager.getPartialDownloadSize(context) > 1024L) AppLocaleManager.tr("Продолжить загрузку", "Resume download")
+                            else AppLocaleManager.tr("Скачать ИИ-модель", "Download AI model")
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        aiRetryPromptMessage = null
+                        needsAiSetup = false
+                        waitingHyAutoRetry = false
+                    }
+                ) {
+                    Text(
+                        if (isDownloadingHyAi) AppLocaleManager.tr("Свернуть", "Hide")
+                        else AppLocaleManager.tr("Отмена", "Cancel")
+                    )
                 }
             }
         )
@@ -1101,6 +1312,93 @@ fun MultiRecipeBatchDialog(
     var batchPrivateUpload by remember { mutableStateOf(false) }
     var isBatchUploading by remember { mutableStateOf(false) }
     var batchProgressText by remember { mutableStateOf<String?>(null) }
+    var failedAiItems by remember { mutableStateOf<List<PrintRecipeItem>>(emptyList()) }
+    var batchNeedsAiSetup by remember { mutableStateOf(false) }
+    var waitingBatchHyRetry by remember { mutableStateOf(false) }
+    val batchHyState by HyTranslationModelManager.downloadState.collectAsState()
+    val isBatchDownloadingHy = batchHyState is com.aetnox.cooking.domain.translation.HyModelDownloadState.Downloading ||
+        batchHyState is com.aetnox.cooking.domain.translation.HyModelDownloadState.Verifying
+    val batchHyProgress = (batchHyState as? com.aetnox.cooking.domain.translation.HyModelDownloadState.Downloading)?.progress ?: 0f
+
+    fun runBatchUpload(itemsToUpload: List<PrintRecipeItem>, useAi: Boolean) {
+        scope.launch {
+            isBatchUploading = true
+            batchNeedsAiSetup = false
+            val repo = BackendRepository(context.applicationContext)
+            var okCount = 0
+            var failCount = 0
+            val failedTitles = mutableListOf<String>()
+            val nextFailedAi = mutableListOf<PrintRecipeItem>()
+            var hitAiUnavailable = false
+            val total = itemsToUpload.size
+            AppLogger.i("CloudUpload", "Batch upload start: total=$total, isPublic=${!batchPrivateUpload}, useAi=$useAi")
+            itemsToUpload.forEachIndexed { idx, item ->
+                val details = item.recipeWithDetails
+                val r = details.recipe
+                batchProgressText = AppLocaleManager.tr(
+                    if (useAi) "ИИ-выгрузка ${idx + 1} из $total: ${r.title}" else "Выгрузка ${idx + 1} из $total: ${r.title}",
+                    if (useAi) "AI upload ${idx + 1} of $total: ${r.title}" else "Uploading ${idx + 1} of $total: ${r.title}"
+                )
+                val payload = RecipeExporter.exportSingleRecipeToJson(details, prettyPrint = false)
+                if (!useAi) {
+                    val langCheck = MlKitLanguageManager.checkRecipeUploadLanguageReady(
+                        context = context.applicationContext,
+                        title = r.title,
+                        tags = details.tags.map { it.name },
+                        ingredientNames = details.ingredients.map { it.name }
+                    )
+                    if (langCheck is UploadLangStatus.NeedsEnModel) {
+                        AppLogger.i("CloudUpload", "Batch [${idx + 1}/$total] '${r.title}': downloading ML Kit model '${langCheck.detectedLang}'")
+                        MlKitLanguageManager.downloadModel(langCheck.detectedLang).onFailure { dlErr ->
+                            AppLogger.e("CloudUpload", "Batch [${idx + 1}/$total] '${r.title}': failed to download model '${langCheck.detectedLang}'", dlErr)
+                        }
+                        MlKitLanguageManager.downloadModel("en")
+                    }
+                }
+                val targetId = r.cloudId?.ifBlank { null } ?: r.recipeId
+                AppLogger.d("CloudUpload", "Batch [${idx + 1}/$total] '${r.title}' (localId=${r.id}, targetId=$targetId, ing=${details.ingredients.size}, steps=${details.steps.size}, tags=${details.tags.size}, useAi=$useAi)")
+                val res = repo.uploadRecipe(
+                    recipeId = targetId,
+                    payloadJson = payload,
+                    isPublic = !batchPrivateUpload,
+                    preferAiTranslation = useAi
+                )
+                res.onSuccess { resp ->
+                    AppLogger.i("CloudUpload", "Batch [${idx + 1}/$total] ok: '${r.title}' -> ${resp.recipeId}")
+                    repository.updateRecipeCloudInfo(r.id, resp.recipeId, resp.accessCode)
+                    okCount++
+                }.onFailure { err ->
+                    failCount++
+                    val apiErr = err as? ApiException
+                    val codeTag = apiErr?.let { "${it.httpCode}/${it.errorCode}" } ?: err.javaClass.simpleName
+                    AppLogger.e("CloudUpload", "Batch [${idx + 1}/$total] failed: '${r.title}' (localId=${r.id}, targetId=$targetId, err=$codeTag)", err)
+                    failedTitles.add("${r.title} (${err.localizedMessage ?: codeTag})")
+                    if (apiErr?.errorCode == "ENGLISH_SEARCH_INDEX_REQUIRED" || apiErr?.errorCode == "MLKIT_PACK_REQUIRED") {
+                        nextFailedAi.add(item)
+                    } else if (apiErr?.errorCode == "AI_TRANSLATION_UNAVAILABLE") {
+                        nextFailedAi.add(item)
+                        hitAiUnavailable = true
+                    }
+                }
+            }
+            AppLogger.i("CloudUpload", "Batch upload finished: ok=$okCount, failed=$failCount, aiRetryCandidates=${nextFailedAi.size}")
+            failedAiItems = nextFailedAi
+            batchNeedsAiSetup = hitAiUnavailable
+            runCatching { repo.getUserStatus(forceRefresh = true) }
+            onCloudUpdated()
+            isBatchUploading = false
+            batchProgressText = if (failCount == 0) {
+                AppLocaleManager.tr("Выгружено рецептов: $okCount", "Uploaded recipes: $okCount")
+            } else {
+                val detailsSummary = failedTitles.take(3).joinToString("; ")
+                val tail = if (failedTitles.size > 3) " ..." else ""
+                AppLocaleManager.tr(
+                    "Выгружено: $okCount, ошибок: $failCount ($detailsSummary$tail)",
+                    "Uploaded: $okCount, failed: $failCount ($detailsSummary$tail)"
+                )
+            }
+        }
+    }
 
     val saveBatchJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -1684,63 +1982,15 @@ fun MultiRecipeBatchDialog(
                         }
                         Button(
                             onClick = {
-                                scope.launch {
-                                    isBatchUploading = true
-                                    val repo = BackendRepository(context.applicationContext)
-                                    var okCount = 0
-                                    var failCount = 0
-                                    var lastError = ""
-                                    val total = selectedItems.size
-                                    selectedItems.forEachIndexed { idx, item ->
-                                        val details = item.recipeWithDetails
-                                        val r = details.recipe
-                                        batchProgressText = AppLocaleManager.tr(
-                                            "Выгрузка ${idx + 1} из $total: ${r.title}",
-                                            "Uploading ${idx + 1} of $total: ${r.title}"
-                                        )
-                                        val payload = RecipeExporter.exportSingleRecipeToJson(details, prettyPrint = false)
-                                        val langCheck = MlKitLanguageManager.checkRecipeUploadLanguageReady(
-                                            context = context.applicationContext,
-                                            title = r.title,
-                                            tags = details.tags.map { it.name },
-                                            ingredientNames = details.ingredients.map { it.name }
-                                        )
-                                        if (langCheck is UploadLangStatus.NeedsEnModel) {
-                                            MlKitLanguageManager.downloadModel(langCheck.detectedLang)
-                                            MlKitLanguageManager.downloadModel("en")
-                                        }
-                                        val targetId = r.cloudId?.ifBlank { null } ?: r.recipeId
-                                        val res = repo.uploadRecipe(
-                                            recipeId = targetId,
-                                            payloadJson = payload,
-                                            isPublic = !batchPrivateUpload
-                                        )
-                                        res.onSuccess { resp ->
-                                            repository.updateRecipeCloudInfo(r.id, resp.recipeId, resp.accessCode)
-                                            okCount++
-                                        }.onFailure { err ->
-                                            failCount++
-                                            lastError = err.localizedMessage ?: ""
-                                        }
-                                    }
-                                    runCatching { repo.getUserStatus(forceRefresh = true) }
-                                    onCloudUpdated()
-                                    isBatchUploading = false
-                                    batchProgressText = if (failCount == 0) {
-                                        AppLocaleManager.tr("Выгружено рецептов: $okCount", "Uploaded recipes: $okCount")
-                                    } else {
-                                        AppLocaleManager.tr(
-                                            "Выгружено: $okCount, ошибок: $failCount ($lastError)",
-                                            "Uploaded: $okCount, failed: $failCount ($lastError)"
-                                        )
-                                    }
-                                }
+                                failedAiItems = emptyList()
+                                runBatchUpload(selectedItems, useAi = false)
                             },
                             enabled = selectedItems.isNotEmpty() &&
                                 hasSession &&
                                 startupState.isOnline &&
                                 publishMaint == null &&
-                                !isBatchUploading,
+                                !isBatchUploading &&
+                                !isBatchDownloadingHy,
                             modifier = Modifier.fillMaxWidth(),
                             shape = CircleShape
                         ) {
@@ -1755,6 +2005,89 @@ fun MultiRecipeBatchDialog(
                                         "Upload selected (${selectedItems.size})"
                                     )
                                 )
+                            }
+                        }
+
+                        LaunchedEffect(batchHyState, waitingBatchHyRetry) {
+                            if (waitingBatchHyRetry && batchHyState is com.aetnox.cooking.domain.translation.HyModelDownloadState.Completed) {
+                                waitingBatchHyRetry = false
+                                batchNeedsAiSetup = false
+                                if (failedAiItems.isNotEmpty() && !isBatchUploading) {
+                                    runBatchUpload(failedAiItems, useAi = true)
+                                }
+                            } else if (waitingBatchHyRetry && batchHyState is com.aetnox.cooking.domain.translation.HyModelDownloadState.Error) {
+                                waitingBatchHyRetry = false
+                            }
+                        }
+                        if (failedAiItems.isNotEmpty() && !isBatchUploading) {
+                            val hasClientAi = RecipeTranslator.hasClientAiTranslator(context)
+                            val hyModelConfig = remember { HyTranslationModelManager.getModelConfig(context) }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (batchNeedsAiSetup || !hasClientAi) {
+                                            AppLocaleManager.tr(
+                                                "Для ${failedAiItems.size} рец. не хватило словаря ML Kit. Скачайте локальную ИИ-модель (~${(hyModelConfig.sizeBytes / (1024 * 1024)).coerceAtLeast(1)} МБ) или задайте ключ Gemini API в Настройках.",
+                                                "ML Kit couldn't translate ${failedAiItems.size} recipe(s). Download local HY-MT AI (~${(hyModelConfig.sizeBytes / (1024 * 1024)).coerceAtLeast(1)} MB) or set a Gemini API key in Settings."
+                                            )
+                                        } else {
+                                            AppLocaleManager.tr(
+                                                "Локальный переводчик не справился с ${failedAiItems.size} рец. Повторить через клиентский ИИ?",
+                                                "Local translator failed on ${failedAiItems.size} recipe(s). Retry with client AI?"
+                                            )
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    if (isBatchDownloadingHy) {
+                                        LinearProgressIndicator(
+                                            progress = { batchHyProgress },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Text(
+                                            text = AppLocaleManager.tr(
+                                                "Скачивание ИИ-модели: ${(batchHyProgress * 100).toInt()}%",
+                                                "Downloading AI model: ${(batchHyProgress * 100).toInt()}%"
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    NDPill(
+                                        text = if (hasClientAi && !batchNeedsAiSetup) {
+                                            AppLocaleManager.tr(
+                                                "Повторить через ИИ (${failedAiItems.size})",
+                                                "Retry with AI (${failedAiItems.size})"
+                                            )
+                                        } else if (isBatchDownloadingHy) {
+                                            AppLocaleManager.tr("Скачивание...", "Downloading...")
+                                        } else {
+                                            AppLocaleManager.tr(
+                                                "Скачать ИИ-модель и повторить",
+                                                "Download AI model & retry"
+                                            )
+                                        },
+                                        icon = if (hasClientAi && !batchNeedsAiSetup) Icons.Default.AutoAwesome else Icons.Default.Download,
+                                        filled = true,
+                                        small = true,
+                                        enabled = !isBatchDownloadingHy,
+                                        onClick = {
+                                            if (hasClientAi && !batchNeedsAiSetup) {
+                                                runBatchUpload(failedAiItems, useAi = true)
+                                            } else {
+                                                waitingBatchHyRetry = true
+                                                HyTranslationModelManager.startBackgroundDownload(context)
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }

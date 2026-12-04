@@ -41,7 +41,24 @@ class ThemeTest {
     @Test
     fun testAppIconVariantAliases() {
         assertEquals("com.aetnox.cooking.MainActivityAliasDefault", AppIconVariant.DEFAULT.aliasName)
+        assertEquals("com.aetnox.cooking.MainActivityAliasMochi", AppIconVariant.MOCHI.aliasName)
+        assertEquals("com.aetnox.cooking.MainActivityAliasNeon", AppIconVariant.NEON.aliasName)
+        assertEquals("com.aetnox.cooking.MainActivityAliasNightChef", AppIconVariant.NIGHT_CHEF.aliasName)
         assertEquals("com.aetnox.cooking.MainActivityAliasNothing", AppIconVariant.NOTHING.aliasName)
+        assertEquals(5, AppIconVariant.entries.size)
+    }
+
+    @Test
+    fun testThemeVersionGroupingAndMochiPalette() {
+        val core = AppTheme.byVersionGroup(ThemeVersionGroup.CORE)
+        val v2 = AppTheme.byVersionGroup(ThemeVersionGroup.V2_0_0)
+        val v1 = AppTheme.byVersionGroup(ThemeVersionGroup.V1_0_0)
+
+        assertEquals(listOf(AppTheme.SYSTEM, AppTheme.NOTHING), core)
+        assertEquals(listOf(AppTheme.MOCHI), v2)
+        assertTrue(AppTheme.HERBAL in v1 && AppTheme.CUSTOM in v1)
+        assertEquals(MochiLightPalette, AppTheme.MOCHI.lightPalette())
+        assertEquals(MochiDarkPalette, AppTheme.MOCHI.darkPalette())
     }
 
     @Test

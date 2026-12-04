@@ -178,7 +178,13 @@ interface RecipeDao {
         )
 
         val localId = if (recipeToSave.id == 0L) {
-            insertRecipe(recipeToSave)
+            val existingId = getRecipeWithDetailsByGlobalIdSync(rcpId)?.recipe?.id
+            if (existingId != null && existingId > 0L) {
+                updateRecipe(recipeToSave.copy(id = existingId))
+                existingId
+            } else {
+                insertRecipe(recipeToSave)
+            }
         } else {
             updateRecipe(recipeToSave)
             recipeToSave.id
@@ -262,9 +268,24 @@ interface RecipeDao {
         deleteRecipeTagCrossRefsAll()
         deleteRecipesAll()
         deleteTagsAll()
+        // «Полная замена базы» обязана чистить и социальные таблицы — иначе после
+        // восстановления бэкапа остаются старые подборки с висячими ссылками
+        // на удалённые рецепты и дубли избранных авторов
+        deleteLocalCollectionCrossRefsAll()
+        deleteLocalCollectionsAll()
+        deleteFavoriteAuthorsAll()
     }
     @Query("DELETE FROM tags")
     suspend fun deleteTagsAll()
+
+    @Query("DELETE FROM local_collections")
+    suspend fun deleteLocalCollectionsAll()
+
+    @Query("DELETE FROM local_collection_recipe_cross_ref")
+    suspend fun deleteLocalCollectionCrossRefsAll()
+
+    @Query("DELETE FROM favorite_authors")
+    suspend fun deleteFavoriteAuthorsAll()
 
     @Query("DELETE FROM ingredients")
     suspend fun deleteIngredientsAll()

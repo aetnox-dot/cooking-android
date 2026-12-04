@@ -270,7 +270,10 @@ object ActiveCookingManager {
             )
             AppLogger.d("TIMER", "Timer paused for recipeId=$recipeId, step=$stepNumber")
         } else {
-            val nextSecs = if (timer.isFinished || timer.secondsRemaining <= 0) timer.totalSeconds else timer.secondsRemaining
+            // Рестарт завершённого таймера — с НОВОЙ длительностью (durationSeconds),
+            // а не со старым timer.totalSeconds: иначе рестарт после смены длительности
+            // таймера запустит его на прежнее время.
+            val nextSecs = if (timer.isFinished || timer.secondsRemaining <= 0) durationSeconds else timer.secondsRemaining
             currentTimers[stepNumber] = timer.copy(
                 totalSeconds = durationSeconds,
                 secondsRemaining = nextSecs,

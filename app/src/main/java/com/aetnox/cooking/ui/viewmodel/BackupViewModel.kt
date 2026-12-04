@@ -10,6 +10,7 @@ import com.aetnox.cooking.data.remote.SessionManager
 import com.aetnox.cooking.data.remote.UserSessionData
 import com.aetnox.cooking.data.repository.RecipeRepository
 import com.aetnox.cooking.ui.util.AppLocaleManager
+import com.aetnox.cooking.ui.util.AppLogger
 import com.aetnox.cooking.domain.ai.GeminiApiService
 import com.aetnox.cooking.domain.ai.GeminiSettingsManager
 import com.aetnox.cooking.domain.net.DnsTester
@@ -579,6 +580,7 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                     ?: throw IllegalStateException(AppLocaleManager.tr("Рецепт не найден", "Recipe not found"))
 
                 val cloudId = recipeWithDetails.recipe.cloudId?.takeIf { it.isNotBlank() } ?: recipeWithDetails.recipe.recipeId
+                AppLogger.i("CloudUpload", "BackupVM upload start: '${recipeWithDetails.recipe.title}' (localId=$recipeId, cloudId=$cloudId, isPublic=$isPublic)")
                 val repo = BackendRepository(context.applicationContext)
 
                 val result = repo.uploadRecipe(
@@ -588,15 +590,18 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                 )
 
                 result.onSuccess { resp ->
+                    AppLogger.i("CloudUpload", "BackupVM upload ok: '${recipeWithDetails.recipe.title}' -> ${resp.recipeId}")
                     repository.updateRecipeCloudInfo(recipeId, cloudId, resp.accessCode)
                     viewModelScope.launch {
                         repo.getUserStatus(forceRefresh = true)
                     }
                     onResult(Result.success(cloudId))
                 }.onFailure { err ->
+                    AppLogger.e("CloudUpload", "BackupVM upload failed: '${recipeWithDetails.recipe.title}' (localId=$recipeId, cloudId=$cloudId)", err)
                     onResult(Result.failure(err))
                 }
             } catch (e: Exception) {
+                AppLogger.e("CloudUpload", "BackupVM upload exception (localId=$recipeId)", e)
                 onResult(Result.failure(e))
             }
         }

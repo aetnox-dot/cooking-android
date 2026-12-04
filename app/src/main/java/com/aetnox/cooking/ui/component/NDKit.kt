@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,6 +32,13 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -383,6 +391,7 @@ fun NDSquareIcon(
         color = surfaceColor,
         border = BorderStroke(1.dp, (if (accent) accentColor else MaterialTheme.colorScheme.outlineVariant).copy(alpha = alpha)),
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .size(size)
             .graphicsLayer { this.alpha = alpha }
             .then(press.modifier)
@@ -391,6 +400,7 @@ fun NDSquareIcon(
                 interactionSource = interactionSource,
                 indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current,
                 enabled = enabled,
+                role = Role.Button,
                 onClick = {
                     haptic.performHapticFeedback(CookinHaptic.Tap)
                     onClick()
@@ -456,38 +466,48 @@ fun NDCheckbox(
     val haptic = LocalHapticFeedback.current
     Box(
         modifier = modifier
-            .size(22.dp)
-            .border(
-                BorderStroke(1.dp, if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                RoundedCornerShape(6.dp)
-            )
-            .background(
-                if (checked) MaterialTheme.colorScheme.primary else Color.Transparent,
-                RoundedCornerShape(6.dp)
-            )
+            .minimumInteractiveComponentSize()
+            .semantics {
+                role = Role.Checkbox
+                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+            }
             .mechanicalClickable(hapticType = null) {
                 haptic.performHapticFeedback(if (checked) CookinHaptic.ToggleOff else CookinHaptic.ToggleOn)
                 onCheckedChange()
             },
         contentAlignment = Alignment.Center
     ) {
-        androidx.compose.animation.AnimatedVisibility(
-            visible = checked,
-            enter = androidx.compose.animation.scaleIn(
-                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 700f),
-                initialScale = 0.2f
-            ) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(90)),
-            exit = androidx.compose.animation.scaleOut(
-                animationSpec = androidx.compose.animation.core.tween(90),
-                targetScale = 0.4f
-            ) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90))
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .border(
+                    BorderStroke(1.dp, if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                    RoundedCornerShape(6.dp)
+                )
+                .background(
+                    if (checked) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    RoundedCornerShape(6.dp)
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = Icons.Filled.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(14.dp)
-            )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = checked,
+                enter = androidx.compose.animation.scaleIn(
+                    animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 700f),
+                    initialScale = 0.2f
+                ) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(90)),
+                exit = androidx.compose.animation.scaleOut(
+                    animationSpec = androidx.compose.animation.core.tween(90),
+                    targetScale = 0.4f
+                ) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90))
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
         }
     }
 }
@@ -618,12 +638,12 @@ fun CookinBottomNav(
         // Плавающая капсульная панель-контейнер (в Nothing тени строго 0dp)
         Surface(
             shape = CircleShape,
-            color = if (isNothing) Color(0xFF141414) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-            border = BorderStroke(1.dp, if (isNothing) Color(0xFF262626) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+            color = if (isNothing) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isNothing) 0.9f else 0.6f)),
             shadowElevation = if (isNothing) 0.dp else 6.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
+                .heightIn(min = 60.dp)
         ) {}
 
         // Движущийся индикатор выделения (обводка вокруг пункта, подстраивается под текст)
@@ -681,8 +701,9 @@ fun CookinBottomNav(
                     verticalArrangement = Arrangement.Center,
                     modifier = Modifier
                         .weight(1f)
-                        .height(64.dp)
+                        .heightIn(min = 64.dp)
                         .then(if (item.testTag.isNotBlank()) Modifier.testTag(item.testTag) else Modifier)
+                        .semantics { selected = active }
                         .graphicsLayer {
                             val pressScale = 1f - 0.06f * pressProgress.value
                             val s = pressScale * activeScale
@@ -691,7 +712,8 @@ fun CookinBottomNav(
                         }
                         .clickable(
                             interactionSource = interactionSource,
-                            indication = null
+                            indication = if (isNothing) null else androidx.compose.foundation.LocalIndication.current,
+                            role = Role.Tab
                         ) {
                             haptic.performHapticFeedback(CookinHaptic.Tap)
                             onSelect(index)
@@ -714,7 +736,8 @@ fun CookinBottomNav(
                             )
                         },
                         color = contentColor,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -795,10 +818,10 @@ fun CookinNavRail(
         ) {
             Surface(
                 shape = RoundedCornerShape(36.dp),
-                color = if (isNothing) Color(0xFF141414) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                color = if (isNothing) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
                 border = BorderStroke(
                     1.dp,
-                    if (isNothing) Color(0xFF262626) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isNothing) 0.9f else 0.6f)
                 ),
                 shadowElevation = if (isNothing) 0.dp else 6.dp,
                 modifier = Modifier.matchParentSize()
@@ -855,6 +878,7 @@ fun CookinNavRail(
                             .fillMaxWidth()
                             .height(segmentHeight)
                             .then(if (item.testTag.isNotBlank()) Modifier.testTag(item.testTag) else Modifier)
+                            .semantics { selected = active }
                             .graphicsLayer {
                                 val pressScale = 1f - 0.06f * pressProgress.value
                                 val s = pressScale * activeScale
@@ -863,7 +887,8 @@ fun CookinNavRail(
                             }
                             .clickable(
                                 interactionSource = interactionSource,
-                                indication = null
+                                indication = if (isNothing) null else androidx.compose.foundation.LocalIndication.current,
+                                role = Role.Tab
                             ) {
                                 haptic.performHapticFeedback(CookinHaptic.Tap)
                                 onSelect(index)
@@ -979,6 +1004,7 @@ fun AdaptiveCard(
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AdaptiveFilterPill(
     selected: Boolean,
@@ -991,14 +1017,27 @@ fun AdaptiveFilterPill(
 ) {
     val isNothingOS = ThemeManager.currentTheme.value == AppTheme.NOTHING
     if (isNothingOS) {
-        val bg = if (selected) NdTokens.AccentRed else Color.Transparent
-        val fg = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
-        val border = if (selected) BorderStroke(1.dp, NdTokens.AccentRed) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f))
+        val colorSpec = MaterialTheme.motionScheme.fastEffectsSpec<Color>()
+        val bg by animateColorAsState(
+            targetValue = if (selected) NdTokens.AccentRed else Color.Transparent,
+            animationSpec = colorSpec,
+            label = "ndPillBg"
+        )
+        val fg by animateColorAsState(
+            targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+            animationSpec = colorSpec,
+            label = "ndPillFg"
+        )
+        val borderColor by animateColorAsState(
+            targetValue = if (selected) NdTokens.AccentRed else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f),
+            animationSpec = colorSpec,
+            label = "ndPillBorder"
+        )
 
         Surface(
             shape = shape ?: CircleShape,
             color = bg,
-            border = border,
+            border = BorderStroke(1.dp, borderColor),
             modifier = modifier
                 .mechanicalClickable(
                     enabled = enabled,
@@ -1011,10 +1050,13 @@ fun AdaptiveFilterPill(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (leadingIcon != null) {
-                    leadingIcon()
+                    CompositionLocalProvider(LocalContentColor provides fg) {
+                        leadingIcon()
+                    }
                     Spacer(modifier = Modifier.width(6.dp))
                 }
                 androidx.compose.runtime.CompositionLocalProvider(
+                    LocalContentColor provides fg,
                     androidx.compose.material3.LocalTextStyle provides NDLabelStyle.copy(color = fg)
                 ) {
                     label()
@@ -1054,8 +1096,7 @@ fun AdaptiveTextField(
 ) {
     val isNothingOS = ThemeManager.currentTheme.value == AppTheme.NOTHING
     val actualShape = if (isNothingOS) CircleShape else shape
-    val currentFont = MaterialTheme.typography.bodyLarge.fontFamily
-    val textStyle = TextStyle(fontFamily = currentFont, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+    val textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
 
     OutlinedTextField(
         value = value,
@@ -1106,8 +1147,7 @@ fun AdaptiveTextField(
 ) {
     val isNothingOS = ThemeManager.currentTheme.value == AppTheme.NOTHING
     val actualShape = if (isNothingOS) RoundedCornerShape(16.dp) else shape
-    val currentFont = MaterialTheme.typography.bodyLarge.fontFamily
-    val textStyle = TextStyle(fontFamily = currentFont, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+    val textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
 
     OutlinedTextField(
         value = value,
@@ -1226,6 +1266,7 @@ fun EmptyStateView(
     onButtonClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val nothing = isNothingTheme
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1233,24 +1274,36 @@ fun EmptyStateView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.outline,
-            modifier = Modifier.size(48.dp)
-        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = if (nothing) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+            modifier = Modifier.size(72.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (nothing) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
         if (!description.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
         }
         if (!buttonText.isNullOrBlank() && onButtonClick != null) {

@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 enum class SortMode(private val ruLabel: String, private val enLabel: String) {
     RECENT("По дате обновления", "By date updated"),
     TITLE("По названию (А-Я)", "By title (A-Z)"),
-    FAVORITE("Сначала избранные ⭐", "Favorites first ⭐"),
+    FAVORITE("Сначала избранные ❤️", "Favorites first ❤️"),
     TIME_ASC("По времени (быстрые)", "By time (fastest)"),
     CALORIES("По калориям", "By calories");
 
@@ -71,6 +71,7 @@ private data class FilterOptions(
     val selectedCollectionId: String? = null
 )
 
+@androidx.compose.runtime.Immutable
 data class RecipeItemUiModel(
     val recipeWithDetails: RecipeWithDetails,
     val coverUri: String?,
@@ -309,8 +310,10 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
         val aiSearchMap = args[8] as Map<String, Any?>
 
         val collectionRecipeIds = if (filters.selectedCollectionId != null) {
+            // cross-refs хранят глобальные recipeId (rcp_*) — сравниваем с recipe.recipeId,
+            // а не с локальным числовым id
             collectionCrossRefs.filter { it.collectionId == filters.selectedCollectionId }
-                .mapNotNull { it.recipeId.toLongOrNull() }.toSet()
+                .map { it.recipeId }.toSet()
         } else null
 
         val counts = mutableMapOf<String?, Int>()
@@ -322,7 +325,16 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
 
         val filtered = allRecipes.filter { item ->
             val recipe = item.recipe
-            val matchesTitle = filters.searchQuery.isBlank() || recipe.title.contains(filters.searchQuery, ignoreCase = true)
+            val queryTrimmed = filters.searchQuery.trim()
+            val matchesSearch = if (queryTrimmed.isBlank()) {
+                true
+            } else if (queryTrimmed.startsWith("#")) {
+                val tagTerm = queryTrimmed.removePrefix("#").trim()
+                tagTerm.isBlank() || item.tags.any { it.name.contains(tagTerm, ignoreCase = true) }
+            } else {
+                recipe.title.contains(queryTrimmed, ignoreCase = true) ||
+                    item.tags.any { it.name.contains(queryTrimmed, ignoreCase = true) }
+            }
             val matchesStatus = filters.statusFilter == null || recipe.status == filters.statusFilter
 
             val totalTime = recipe.prepTimeMinutes + recipe.cookTimeMinutes
@@ -342,9 +354,9 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
                 item.tags.any { it.name.equals(selectedTag, ignoreCase = true) }
             }
 
-            val matchesCollection = collectionRecipeIds == null || collectionRecipeIds.contains(recipe.id)
+            val matchesCollection = collectionRecipeIds == null || collectionRecipeIds.contains(recipe.recipeId)
 
-            matchesCollection && matchesTitle && matchesStatus && matchesTime && matchesFavorite && matchesCalories && matchesIngredient && matchesTags
+            matchesCollection && matchesSearch && matchesStatus && matchesTime && matchesFavorite && matchesCalories && matchesIngredient && matchesTags
         }.sortedWith { a, b ->
             when (filters.sortMode) {
                 SortMode.RECENT -> b.recipe.updatedAt.compareTo(a.recipe.updatedAt)
@@ -839,6 +851,7 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
                     ?: throw IllegalStateException(AppLocaleManager.tr("Рецепт не найден", "Recipe not found"))
 
                 val cloudId = item.recipe.cloudId?.takeIf { it.isNotBlank() } ?: item.recipe.recipeId
+                AppLogger.i("CloudUpload", "RecipeListVM upload start: '${item.recipe.title}' (localId=$recipeId, cloudId=$cloudId, isPublic=$isPublic)")
                 val repo = BackendRepository(context.applicationContext)
 
                 val result = repo.uploadRecipe(
@@ -848,15 +861,18 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
                 )
 
                 result.onSuccess { resp ->
+                    AppLogger.i("CloudUpload", "RecipeListVM upload ok: '${item.recipe.title}' -> ${resp.recipeId} (code=${resp.accessCode})")
                     repository.updateRecipeCloudInfo(recipeId, resp.recipeId, resp.accessCode)
                     onSuccess(resp.recipeId, resp.accessCode)
                 }.onFailure { err ->
+                    AppLogger.e("CloudUpload", "RecipeListVM upload failed: '${item.recipe.title}' (localId=$recipeId, cloudId=$cloudId)", err)
                     if (err is com.aetnox.cooking.data.remote.ApiException && err.httpCode == 404) {
                         repository.handleRecipe404(cloudId)
                     }
                     onError(err.localizedMessage ?: AppLocaleManager.tr("Ошибка загрузки в облако", "Cloud upload error"))
                 }
             } catch (e: Exception) {
+                AppLogger.e("CloudUpload", "RecipeListVM upload prepare exception (localId=$recipeId)", e)
                 onError(e.localizedMessage ?: AppLocaleManager.tr("Ошибка подготовки рецепта", "Recipe preparation error"))
             }
         }
@@ -1078,7 +1094,11 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
                 title = name,
                 description = descText
             )
-            val rcpGlobalIds = localIds.map { "rcp_$it" }
+            // cross-refs хранят ГЛОБАЛЬНЫЕ recipeId (rcp_*), а не локальные числовые id —
+            // иначе ссылки не резолвятся и подборка отображается пустой.
+            val rcpGlobalIds = localIds.mapNotNull { localId ->
+                repository.getRecipeByIdSync(localId)?.recipe?.recipeId
+            }
             repository.saveLocalCollection(colEntity, rcpGlobalIds)
 
             onSaved(name)
@@ -1194,7 +1214,8 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
                                     mode = searchIntentMode,
                                     scope = scope,
                                     messages = currentMessages,
-                                    cloudIds = installedCloudIds
+                                    cloudIds = installedCloudIds,
+                                    searchQueryEn = searchQueryEn
                                 )
                                 if (planResult.isSuccess) {
                                     planResponse = planResult.getOrThrow()

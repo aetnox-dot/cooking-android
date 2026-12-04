@@ -149,8 +149,8 @@ fun FavoriteAuthorsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        gridItemsIndexed(favoriteAuthors) { cookinIdx, author ->
-                            Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
+                        gridItemsIndexed(favoriteAuthors, key = { _, it -> it.authorSlug }) { cookinIdx, author ->
+                            Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
                                 FavoriteAuthorItem(
                                     author = author,
                                     onClick = { onNavigateToAuthor(author.authorSlug) },
@@ -171,8 +171,8 @@ fun FavoriteAuthorsScreen(
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        itemsIndexed(favoriteAuthors) { cookinIdx, author ->
-Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
+                        itemsIndexed(favoriteAuthors, key = { _, it -> it.authorSlug }) { cookinIdx, author ->
+Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
                             FavoriteAuthorItem(
                                 author = author,
                                 onClick = { onNavigateToAuthor(author.authorSlug) },

@@ -11,6 +11,7 @@ import com.aetnox.cooking.ui.theme.NdTokens
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -94,13 +95,14 @@ var toUnit by rememberSaveable { mutableStateOf("tbsp") }
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = if (isNothingTheme) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -154,7 +156,7 @@ var toUnit by rememberSaveable { mutableStateOf("tbsp") }
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(
+                AdaptiveTextField(
                     value = amountInput,
                     onValueChange = { amountInput = it },
                     label = { Text(AppLocaleManager.tr("Количество", "Amount")) },
@@ -239,7 +241,7 @@ var toUnit by rememberSaveable { mutableStateOf("tbsp") }
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    Text(
+                    com.aetnox.cooking.ui.theme.RollingNumberText(
                         text = "$formattedResult $displayToUnit",
                         style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.Bold,

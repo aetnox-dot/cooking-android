@@ -86,6 +86,11 @@ class RecipeEditViewModel(
     private val _uiState = MutableStateFlow(RecipeEditUiState())
     val uiState: StateFlow<RecipeEditUiState> = _uiState.asStateFlow()
 
+    // Оригинальная сущность редактируемого рецепта: источник служебных полей
+    // (глобальный recipeId, облачные связи, корзина, createdAt, хеши синка),
+    // которые редактор не показывает и не должен терять при сохранении.
+    private var originalRecipe: RecipeEntity? = null
+
     init {
         viewModelScope.launch {
             repository.allTags.collect { dbTags ->
@@ -104,6 +109,7 @@ class RecipeEditViewModel(
         viewModelScope.launch {
             val item = repository.getRecipeByIdSync(id)
             if (item != null) {
+                originalRecipe = item.recipe
                 val r = item.recipe
                 val ingUi = item.ingredients.mapIndexed { idx, ing ->
                     IngredientUiItem(
@@ -253,7 +259,10 @@ class RecipeEditViewModel(
             )
         }
         _uiState.value = _uiState.value.copy(
+            isQuickDraft = false,
+            rawNotes = "",
             title = r.title,
+            description = r.description.ifBlank { _uiState.value.description },
             prepTimeMinutesStr = if (r.prepTimeMinutes > 0) r.prepTimeMinutes.toString() else "",
             cookTimeMinutesStr = if (r.cookTimeMinutes > 0) r.cookTimeMinutes.toString() else "",
             baseServingsStr = if (r.baseServings > 0) UnitConverter.formatAmount(r.baseServings, AppLocaleManager.tr("порций", "servings")) else "4",
@@ -584,6 +593,7 @@ class RecipeEditViewModel(
 
         _uiState.value = _uiState.value.copy(
             isQuickDraft = false,
+            rawNotes = "",
             title = r.title,
             prepTimeMinutesStr = if (r.prepTimeMinutes > 0) r.prepTimeMinutes.toString() else "",
             cookTimeMinutesStr = if (r.cookTimeMinutes > 0) r.cookTimeMinutes.toString() else "",
@@ -621,7 +631,7 @@ class RecipeEditViewModel(
 
             val imagesJson = kotlinx.serialization.json.Json.encodeToString(state.imageUris)
 
-            val recipe = RecipeEntity(
+            var recipe = RecipeEntity(
                 id = state.recipeId,
                 title = recipeTitle,
                 description = state.description.trim(),
@@ -648,6 +658,20 @@ class RecipeEditViewModel(
                 carbs = state.carbsStr.toDoubleOrNull(),
                 updatedAt = System.currentTimeMillis()
             )
+
+            // При редактировании сохраняем служебную идентичность из оригинала:
+            // иначе теряется глобальный recipeId (ломаются синк и ссылки в подборках),
+            // облачная связь, корзина, дата создания и хеш синка.
+            originalRecipe?.takeIf { state.recipeId > 0 }?.let { original ->
+                recipe = recipe.copy(
+                    recipeId = original.recipeId,
+                    cloudId = original.cloudId,
+                    cloudAccessCode = original.cloudAccessCode,
+                    isInCart = original.isInCart,
+                    createdAt = original.createdAt,
+                    lastSyncedHash = original.lastSyncedHash
+                )
+            }
 
             val ingredients = state.ingredients.mapIndexed { idx, item ->
                 val (ingAmount, extraNote) = RecipeImportParser.parseSafeAmount(item.amountStr)

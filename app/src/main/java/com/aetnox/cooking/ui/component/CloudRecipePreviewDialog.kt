@@ -1,11 +1,15 @@
 package com.aetnox.cooking.ui.component
 
-import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,24 +24,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RestaurantMenu
-import androidx.compose.material.icons.filled.Star
-import com.aetnox.cooking.ui.theme.AlertDialog
-import com.aetnox.cooking.ui.theme.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Icon
-import com.aetnox.cooking.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import com.aetnox.cooking.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -51,14 +49,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.aetnox.cooking.ui.theme.Dialog
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.aetnox.cooking.data.entity.RecipeEntity
+import com.aetnox.cooking.data.local.AppSettingsManager
 import com.aetnox.cooking.data.relation.RecipeWithDetails
 import com.aetnox.cooking.data.remote.ApiException
 import com.aetnox.cooking.data.remote.SessionManager
@@ -66,14 +64,27 @@ import com.aetnox.cooking.data.remote.UserSessionData
 import com.aetnox.cooking.data.remote.model.CloudRecipeResponse
 import com.aetnox.cooking.data.repository.RecipeRepository
 import com.aetnox.cooking.domain.exporter.RecipeExporter
+import com.aetnox.cooking.domain.parser.StepTokenParser
+import com.aetnox.cooking.domain.translation.RecipeTranslator
+import com.aetnox.cooking.domain.util.CookinDeepLinkParser
+import com.aetnox.cooking.ui.theme.Button
+import com.aetnox.cooking.ui.theme.CookinLoadingIndicator
+import com.aetnox.cooking.ui.theme.Dialog
+import com.aetnox.cooking.ui.theme.IconButton
 import com.aetnox.cooking.ui.theme.LocalCookinWindowLayout
 import com.aetnox.cooking.ui.theme.NdTokens
+import com.aetnox.cooking.ui.theme.TextButton
+import com.aetnox.cooking.ui.theme.cookinCollapseOut
+import com.aetnox.cooking.ui.theme.cookinExpandIn
+import com.aetnox.cooking.ui.theme.expressivePress
 import com.aetnox.cooking.ui.theme.isNothingTheme
 import com.aetnox.cooking.ui.util.AppLocaleManager
+import com.aetnox.cooking.ui.util.AppLogger
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
+import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CloudRecipePreviewDialog(
     recipeId: String,
@@ -86,7 +97,9 @@ fun CloudRecipePreviewDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val windowLayout = LocalCookinWindowLayout.current
+    val isNothing = isNothingTheme
     val userSession by SessionManager.getSessionFlow(context).collectAsState(initial = UserSessionData())
+    val appSettings by AppSettingsManager.getSettingsFlow(context).collectAsState(initial = null)
 
     var isLoading by remember { mutableStateOf(true) }
     var cloudData by remember { mutableStateOf<CloudRecipeResponse?>(null) }
@@ -94,35 +107,139 @@ fun CloudRecipePreviewDialog(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSavingToLibrary by remember { mutableStateOf(false) }
     var localMatchId by remember { mutableStateOf<Long?>(null) }
+    var showShareDialog by remember { mutableStateOf(false) }
 
-    // Rating state
+    var translatedRecipe by remember { mutableStateOf<RecipeWithDetails?>(null) }
+    var showTranslated by remember { mutableStateOf(false) }
+    var isTranslatingPreview by remember { mutableStateOf(false) }
+    var translatedByAi by remember { mutableStateOf(false) }
+    var previewTranslateError by remember { mutableStateOf<String?>(null) }
+
+    val targetPreviewLang = remember(appSettings?.readingLanguage, AppLocaleManager.isEnglish) {
+        val raw = appSettings?.readingLanguage.orEmpty()
+        if (raw.isBlank() || raw == "system") {
+            Locale.getDefault().language.ifBlank { if (AppLocaleManager.isEnglish) "en" else "ru" }
+        } else {
+            raw
+        }
+    }
+
+    fun runPreviewTranslation(forceAi: Boolean) {
+        val src = parsedRecipe ?: return
+        scope.launch {
+            isTranslatingPreview = true
+            previewTranslateError = null
+            AppLogger.i("CloudPreview", "Translating preview recipe '${src.recipe.title}' to '$targetPreviewLang' (forceAi=$forceAi)")
+            val res = RecipeTranslator.translatePreviewRecipe(
+                context = context.applicationContext,
+                source = src,
+                targetLanguage = targetPreviewLang,
+                forceAi = forceAi
+            )
+            res.onSuccess { translated ->
+                if (translated == src) {
+                    Toast.makeText(
+                        context,
+                        AppLocaleManager.tr("Рецепт уже на выбранном языке", "Recipe is already in the selected language"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    translatedRecipe = translated
+                    showTranslated = true
+                    translatedByAi = forceAi
+                }
+            }.onFailure { err ->
+                AppLogger.e("CloudPreview", "Preview translate failed (forceAi=$forceAi)", err)
+                previewTranslateError = err.localizedMessage
+                    ?: AppLocaleManager.tr("Не удалось перевести рецепт", "Failed to translate recipe")
+            }
+            isTranslatingPreview = false
+        }
+    }
+
     var currentRatingAvg by remember { mutableDoubleStateOf(0.0) }
     var currentRatingCount by remember { mutableIntStateOf(0) }
     var currentMyRating by remember { mutableStateOf<Int?>(null) }
-    var showGoogleAuthPrompt by remember { mutableStateOf(false) }
 
     val ratingsCache by repository.cloudRatings.collectAsState()
 
     LaunchedEffect(recipeId) {
         isLoading = true
         errorMessage = null
+        translatedRecipe = null
+        showTranslated = false
+        translatedByAi = false
+        previewTranslateError = null
 
-        // Check local match
-        val local = repository.getRecipeByAnyId(recipeId)
-        if (local != null) {
-            localMatchId = local.recipe.id
+        val localInitial = repository.getRecipeByAnyId(recipeId)
+        if (localInitial != null) {
+            localMatchId = localInitial.recipe.id
         }
 
-        // Fetch from backend
-        val res = repository.getCloudRecipe(recipeId)
-        res.onSuccess { data ->
+        val cleanInput = recipeId.trim()
+        val tryCodeFirst = CookinDeepLinkParser.looksLikeAccessCode(cleanInput)
+
+        var resolvedRes: Result<CloudRecipeResponse>? = null
+        if (tryCodeFirst) {
+            val byCode = repository.getRecipeByAccessCode(cleanInput)
+            if (byCode.isSuccess) {
+                val r = byCode.getOrThrow()
+                resolvedRes = Result.success(
+                    CloudRecipeResponse(
+                        recipeId = r.recipeId,
+                        title = r.title,
+                        payloadJson = r.payloadJson,
+                        authorSlug = r.authorSlug,
+                        myRating = r.myRating,
+                        ratingAvg = r.ratingAvg,
+                        ratingCount = r.ratingCount,
+                        accessCode = r.accessCode ?: cleanInput
+                    )
+                )
+            }
+        }
+
+        if (resolvedRes == null) {
+            val byId = repository.getCloudRecipe(cleanInput)
+            if (byId.isSuccess || tryCodeFirst) {
+                resolvedRes = byId
+            } else {
+                // Фолбэк: если формат был неоднозначным, пробуем как код доступа
+                val fallbackCode = repository.getRecipeByAccessCode(cleanInput)
+                resolvedRes = if (fallbackCode.isSuccess) {
+                    val r = fallbackCode.getOrThrow()
+                    Result.success(
+                        CloudRecipeResponse(
+                            recipeId = r.recipeId,
+                            title = r.title,
+                            payloadJson = r.payloadJson,
+                            authorSlug = r.authorSlug,
+                            myRating = r.myRating,
+                            ratingAvg = r.ratingAvg,
+                            ratingCount = r.ratingCount,
+                            accessCode = r.accessCode ?: cleanInput
+                        )
+                    )
+                } else {
+                    byId
+                }
+            }
+        }
+
+        resolvedRes.onSuccess { data ->
             cloudData = data
             currentRatingAvg = data.ratingAvg
             currentRatingCount = data.ratingCount
             currentMyRating = data.myRating
 
-            // Check if rating is cached
-            ratingsCache[recipeId]?.let { cached ->
+            // Кладём рейтинг в кэш сразу, чтобы CloudRatingCard не дублировал запрос GET /recipes/{id}
+            repository.updateRatingCache(data.recipeId, data.ratingAvg, data.ratingCount, data.myRating)
+
+            if (localMatchId == null) {
+                localMatchId = repository.getRecipeByAnyId(data.recipeId)?.recipe?.id
+            }
+
+            ratingsCache[data.recipeId]?.let { cached ->
                 currentRatingAvg = cached.ratingAvg
                 currentRatingCount = cached.ratingCount
                 currentMyRating = cached.myRating
@@ -130,13 +247,16 @@ fun CloudRecipePreviewDialog(
 
             try {
                 parsedRecipe = RecipeExporter.importSingleRecipeFromJson(data.payloadJson)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 errorMessage = AppLocaleManager.tr("Ошибка обработки данных рецепта", "Failed to parse recipe data")
             }
         }.onFailure { err ->
             if (err is ApiException && err.httpCode == 404) {
-                repository.handleRecipe404(recipeId)
-                errorMessage = AppLocaleManager.tr("Рецепт не найден на сервере (возможно, был удалён автором)", "Recipe not found on server (may have been deleted)")
+                repository.handleRecipe404(cleanInput)
+                errorMessage = AppLocaleManager.tr(
+                    "Рецепт не найден на сервере (возможно, был удалён автором)",
+                    "Recipe not found on server (may have been deleted)"
+                )
             } else {
                 errorMessage = err.localizedMessage ?: AppLocaleManager.tr("Не удалось загрузить рецепт", "Failed to load recipe")
             }
@@ -144,14 +264,18 @@ fun CloudRecipePreviewDialog(
         isLoading = false
     }
 
-    // Keep rating in sync with repository rating cache
-    LaunchedEffect(ratingsCache) {
-        ratingsCache[recipeId]?.let { cached ->
+    val effectiveCloudId = cloudData?.recipeId ?: recipeId
+    LaunchedEffect(ratingsCache, effectiveCloudId) {
+        ratingsCache[effectiveCloudId]?.let { cached ->
             currentRatingAvg = cached.ratingAvg
             currentRatingCount = cached.ratingCount
             currentMyRating = cached.myRating
         }
     }
+
+    val borderStroke = if (isNothing) {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+    } else null
 
     Dialog(
         onDismissRequest = { if (!isSavingToLibrary) onDismiss() },
@@ -160,68 +284,156 @@ fun CloudRecipePreviewDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .widthIn(max = 600.dp)
-                .heightIn(max = (windowLayout.heightDp * 0.88f).coerceAtMost(720.dp)),
+                .widthIn(max = 620.dp)
+                .heightIn(max = (windowLayout.heightDp * 0.90f).coerceAtMost(780.dp)),
             shape = RoundedCornerShape(NdTokens.CardRadius),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
+            border = borderStroke,
+            tonalElevation = if (isNothing) 0.dp else 6.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(20.dp)
             ) {
-                // Header
+                // Шапка диалога
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = AppLocaleManager.tr("ПРЕДПРОСМОТР РЕЦЕПТА", "RECIPE PREVIEW"),
+                        text = AppLocaleManager.tr("ОБЛАЧНЫЙ РЕЦЕПТ", "CLOUD RECIPE"),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(28.dp)
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Close")
+                        if (!isLoading && errorMessage == null && parsedRecipe != null) {
+                            val translatePillBg by animateColorAsState(
+                                targetValue = if (showTranslated && translatedRecipe != null) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                label = "previewTranslateBg"
+                            )
+                            val translatePillFg by animateColorAsState(
+                                targetValue = if (showTranslated && translatedRecipe != null) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                label = "previewTranslateFg"
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = translatePillBg,
+                                border = if (isNothing) {
+                                    BorderStroke(
+                                        1.dp,
+                                        if (showTranslated && translatedRecipe != null) NdTokens.AccentRed
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                } else null,
+                                modifier = Modifier
+                                    .expressivePress(pressedScale = 0.94f)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = !isTranslatingPreview) {
+                                        if (translatedRecipe != null) {
+                                            showTranslated = !showTranslated
+                                        } else {
+                                            runPreviewTranslation(forceAi = false)
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    if (isTranslatingPreview) {
+                                        CookinLoadingIndicator(modifier = Modifier.size(14.dp), color = translatePillFg)
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Translate,
+                                            contentDescription = null,
+                                            tint = translatePillFg,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = when {
+                                            isTranslatingPreview -> AppLocaleManager.tr("Перевод...", "Translating...")
+                                            showTranslated && translatedRecipe != null -> AppLocaleManager.tr("Оригинал", "Original")
+                                            else -> AppLocaleManager.tr("Перевести", "Translate")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = translatePillFg
+                                    )
+                                }
+                            }
+                        }
+                        if (!isLoading && errorMessage == null && cloudData != null) {
+                            IconButton(
+                                onClick = { showShareDialog = true },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = AppLocaleManager.tr("Поделиться", "Share"),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 if (isLoading) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(240.dp),
+                            .height(260.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        com.aetnox.cooking.ui.theme.CookinLoadingIndicator(modifier = Modifier.size(36.dp))
+                        CookinLoadingIndicator(modifier = Modifier.size(36.dp))
                     }
                 } else if (errorMessage != null) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 32.dp),
+                            .padding(vertical = 36.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
                             text = errorMessage ?: "",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            textAlign = TextAlign.Center
                         )
                     }
                 } else {
-                    val recipe = parsedRecipe?.recipe
-                    val ingredients = parsedRecipe?.ingredients ?: emptyList()
-                    val steps = parsedRecipe?.steps ?: emptyList()
+                    val displayRecipe = if (showTranslated && translatedRecipe != null) translatedRecipe else parsedRecipe
+                    val recipe = displayRecipe?.recipe
+                    val ingredients = displayRecipe?.ingredients ?: emptyList()
+                    val steps = displayRecipe?.steps ?: emptyList()
+                    val tags = displayRecipe?.tags ?: emptyList()
                     val authorSlug = cloudData?.authorSlug
                     val isSelf = userSession.isSelfAuthor(authorSlug)
+                    val hasClientAi = remember { RecipeTranslator.hasClientAiTranslator(context) }
 
                     Column(
                         modifier = Modifier
@@ -229,43 +441,239 @@ fun CloudRecipePreviewDialog(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Title
-                        Text(
-                            text = cloudData?.title ?: recipe?.title ?: "",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        // Author
-                        if (!authorSlug.isNullOrBlank()) {
-                            Row(
-                                modifier = Modifier
-                                    .clickable {
-                                        onDismiss()
-                                        onNavigateToAuthor(authorSlug)
-                                    }
-                                    .padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        AnimatedVisibility(
+                            visible = previewTranslateError != null,
+                            enter = cookinExpandIn(),
+                            exit = cookinCollapseOut()
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Person,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = previewTranslateError ?: "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (hasClientAi && !isTranslatingPreview) {
+                                        TextButton(onClick = { runPreviewTranslation(forceAi = true) }) {
+                                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(AppLocaleManager.tr("Через ИИ", "Via AI"))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = showTranslated && translatedRecipe != null,
+                            enter = cookinExpandIn(),
+                            exit = cookinCollapseOut()
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                border = if (isNothing) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (translatedByAi) {
+                                            AppLocaleManager.tr("Переведено через ИИ (без сохранения)", "Translated via AI (preview only)")
+                                        } else {
+                                            AppLocaleManager.tr("Переведено локально (без сохранения)", "Translated locally (preview only)")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (hasClientAi && !translatedByAi && !isTranslatingPreview) {
+                                        TextButton(onClick = { runPreviewTranslation(forceAi = true) }) {
+                                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = AppLocaleManager.tr("Через ИИ", "Use AI"),
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Заголовок и статус сохранения
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (localMatchId != null) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = AppLocaleManager.tr("Уже в вашей книге", "Already in your book"),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = if (showTranslated && translatedRecipe != null) {
+                                    recipe?.title ?: ""
+                                } else {
+                                    cloudData?.title?.takeIf { it.isNotBlank() } ?: recipe?.title ?: ""
+                                },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+
+                            if (!recipe?.description.isNullOrBlank()) {
                                 Text(
-                                    text = "@$authorSlug",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    text = recipe?.description ?: "",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 20.sp
                                 )
                             }
                         }
 
-                        // Rating Section (Part 4)
+                        // Автор
+                        if (!authorSlug.isNullOrBlank()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        onDismiss()
+                                        onNavigateToAuthor(authorSlug)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "@$authorSlug",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+
+                        // Мета-параметры (время, порции, КБЖУ)
+                        val prepMin = recipe?.prepTimeMinutes ?: 0
+                        val cookMin = recipe?.cookTimeMinutes ?: 0
+                        val totalMin = prepMin + cookMin
+                        val hasServings = (recipe?.baseServings ?: 0.0) > 0.0
+                        val hasCalories = recipe?.calories != null || recipe?.protein != null || recipe?.fat != null || recipe?.carbs != null
+
+                        if (totalMin > 0 || hasServings || hasCalories) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (totalMin > 0) {
+                                    val timeLabel = if (prepMin > 0 && cookMin > 0) {
+                                        AppLocaleManager.tr(
+                                            "⏱ $totalMin мин (подг. $prepMin + гот. $cookMin)",
+                                            "⏱ $totalMin min (prep $prepMin + cook $cookMin)"
+                                        )
+                                    } else {
+                                        "⏱ $totalMin ${AppLocaleManager.tr("мин", "min")}"
+                                    }
+                                    PreviewMetaChip(text = timeLabel, isNothing = isNothing)
+                                }
+
+                                if (hasServings && recipe != null) {
+                                    val servFormatted = formatPreviewAmount(recipe.baseServings)
+                                    PreviewMetaChip(
+                                        text = "🍽 $servFormatted ${recipe.yieldUnit}".trim(),
+                                        isNothing = isNothing
+                                    )
+                                }
+
+                                if (hasCalories) {
+                                    val kbjuParts = buildList {
+                                        recipe.calories?.let {
+                                            add("${formatPreviewAmount(it)} ${AppLocaleManager.tr("ккал", "kcal")}")
+                                        }
+                                        recipe.protein?.let { add("${AppLocaleManager.tr("Б", "P")} ${formatPreviewAmount(it)}") }
+                                        recipe.fat?.let { add("${AppLocaleManager.tr("Ж", "F")} ${formatPreviewAmount(it)}") }
+                                        recipe.carbs?.let { add("${AppLocaleManager.tr("У", "C")} ${formatPreviewAmount(it)}") }
+                                    }
+                                    if (kbjuParts.isNotEmpty()) {
+                                        PreviewMetaChip(
+                                            text = "🔥 ${kbjuParts.joinToString(" · ")}",
+                                            isNothing = isNothing
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Теги
+                        if (tags.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                tags.forEach { tag ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                        )
+                                    ) {
+                                        Text(
+                                            text = "#${tag.name}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Рейтинг
                         CloudRatingCard(
-                            cloudId = recipeId,
+                            cloudId = effectiveCloudId,
                             repository = repository,
                             authorSlug = authorSlug,
                             initialRatingAvg = currentRatingAvg,
@@ -275,135 +683,187 @@ fun CloudRecipePreviewDialog(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        // Time & Servings info
-                        val totalMin = (recipe?.prepTimeMinutes ?: 0) + (recipe?.cookTimeMinutes ?: 0)
-                        if (totalMin > 0 || (recipe?.baseServings ?: 0.0) > 0.0) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                if (totalMin > 0) {
-                                    Text(
-                                        text = "⏱ $totalMin ${AppLocaleManager.tr("мин", "min")}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                                if ((recipe?.baseServings ?: 0.0) > 0.0) {
-                                    val servText = if (recipe?.baseServings?.let { it % 1.0 == 0.0 } == true)
-                                        "${recipe.baseServings.toInt()} ${recipe.yieldUnit}"
-                                    else
-                                        "${recipe?.baseServings} ${recipe?.yieldUnit}"
-                                    Text(
-                                        text = "🍽 $servText",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
+                        AdaptiveDivider(modifier = Modifier.padding(vertical = 2.dp))
 
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                        // Ingredients
+                        // Ингредиенты (с поддержкой групп и заметок)
                         Text(
-                            text = AppLocaleManager.tr("Ингредиенты (${ingredients.size}):", "Ingredients (${ingredients.size}):"),
+                            text = AppLocaleManager.tr("Ингредиенты (${ingredients.size})", "Ingredients (${ingredients.size})"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
 
-                        ingredients.forEach { ing ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "• ${ing.name}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                val amountStr = if (ing.amount > 0) {
-                                    val amt = if (ing.amount % 1.0 == 0.0) ing.amount.toInt().toString() else ing.amount.toString()
-                                    "$amt ${ing.unit}"
-                                } else ""
-                                if (amountStr.isNotBlank()) {
+                        val groupedIngredients = remember(ingredients) {
+                            ingredients.groupBy { it.groupName.trim() }
+                        }
+                        val hasNamedGroups = groupedIngredients.keys.any { it.isNotBlank() }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            groupedIngredients.forEach { (groupName, groupItems) ->
+                                if (hasNamedGroups) {
                                     Text(
-                                        text = amountStr,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        text = groupName.ifBlank {
+                                            AppLocaleManager.tr("Основное", "Main")
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(top = 4.dp)
                                     )
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(NdTokens.InnerRadius),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = if (isNothing) {
+                                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                                    } else null
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        groupItems.forEachIndexed { idx, ing ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                                    Text(
+                                                        text = ing.name,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    if (ing.note.isNotBlank()) {
+                                                        Text(
+                                                            text = ing.note,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                                val displayUnit = ing.selectedUnit.ifBlank { ing.unit }
+                                                val amountStr = if (ing.amount > 0) {
+                                                    "${formatPreviewAmount(ing.amount)} $displayUnit".trim()
+                                                } else ""
+                                                if (amountStr.isNotBlank()) {
+                                                    Text(
+                                                        text = amountStr,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                            if (idx < groupItems.lastIndex) {
+                                                AdaptiveDivider()
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        AdaptiveDivider(modifier = Modifier.padding(vertical = 2.dp))
 
-                        // Steps
+                        // Шаги приготовления (с резолвом @[#N] и читаемыми таймерами)
                         Text(
-                            text = AppLocaleManager.tr("Шаги приготовления (${steps.size}):", "Preparation Steps (${steps.size}):"),
+                            text = AppLocaleManager.tr("Шаги приготовления (${steps.size})", "Preparation Steps (${steps.size})"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
 
-                        steps.sortedBy { it.stepNumber }.forEach { step ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
+                        val isEnglish = AppLocaleManager.isEnglish
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            steps.sortedBy { it.stepNumber }.forEach { step ->
+                                val readableStep = remember(step.instructionText, ingredients, isEnglish) {
+                                    StepTokenParser.formatForPlainText(
+                                        text = step.instructionText,
+                                        isEnglish = isEnglish,
+                                        ingredients = ingredients
+                                    )
+                                }
                                 Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(24.dp)
+                                    shape = RoundedCornerShape(NdTokens.InnerRadius),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = if (isNothing) {
+                                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                                    } else null
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = step.stepNumber.toString(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+                                        }
                                         Text(
-                                            text = step.stepNumber.toString(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            text = readableStep,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            lineHeight = 21.sp,
+                                            modifier = Modifier.weight(1f)
                                         )
                                     }
                                 }
-                                Text(
-                                    text = com.aetnox.cooking.domain.parser.StepTokenParser.cleanText(step.instructionText),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f)
-                                )
                             }
                         }
 
-                        // Chef notes if present
-                        if (!recipe?.notes.isNullOrBlank() || !recipe?.chefHeatingType.isNullOrBlank()) {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                            Text(
-                                text = AppLocaleManager.tr("Заметки шефа:", "Chef's Notes:"),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (!recipe?.notes.isNullOrBlank()) {
-                                Text(
-                                    text = recipe?.notes ?: "",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                        // Шпаргалка шефа (все 4 поля: нагрев, температура, тайминг, признак готовности)
+                        if (recipe != null) {
+                            ChefSheetCard(recipe = recipe)
                         }
 
-                        // Google Translation Attribution
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = AppLocaleManager.tr("Переведено с помощью Google", "Translated by Google"),
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        )
+                        // Заметки автора рецепта
+                        if (!recipe?.notes.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(NdTokens.InnerRadius),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = if (isNothing) {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                                } else null
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = AppLocaleManager.tr("Заметки", "Notes"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = recipe?.notes ?: "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        lineHeight = 19.sp
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Bottom actions
+                // Нижние кнопки
                 if (!isLoading && errorMessage == null && cloudData != null) {
                     val isAlreadyLocal = localMatchId != null
                     Row(
@@ -477,7 +937,7 @@ fun CloudRecipePreviewDialog(
                                 shape = CircleShape
                             ) {
                                 if (isSavingToLibrary) {
-                                    com.aetnox.cooking.ui.theme.CookinLoadingIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary)
+                                    CookinLoadingIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(AppLocaleManager.tr("Сохранение...", "Saving..."))
                                 } else {
@@ -493,38 +953,42 @@ fun CloudRecipePreviewDialog(
         }
     }
 
-    if (showGoogleAuthPrompt) {
-        AlertDialog(
-            onDismissRequest = { showGoogleAuthPrompt = false },
-            title = {
-                Text(
-                    text = AppLocaleManager.tr("Требуется вход через Google", "Google Sign In Required"),
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = AppLocaleManager.tr(
-                        "Чтобы оценивать облачные рецепты и защитить рейтинг от накрутки, войдите через Google-аккаунт.",
-                        "To rate cloud recipes and prevent rating spam, please sign in with your Google account."
-                    )
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showGoogleAuthPrompt = false
-                        onGoogleSignInRequest?.invoke()
-                    }
-                ) {
-                    Text(AppLocaleManager.tr("Войти через Google", "Sign in with Google"))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showGoogleAuthPrompt = false }) {
-                    Text(AppLocaleManager.tr("Позже", "Later"))
-                }
-            }
+    if (showShareDialog && cloudData != null) {
+        val data = cloudData!!
+        val shareTarget = data.accessCode?.takeIf { it.isNotBlank() } ?: data.recipeId
+        CloudShareDialog(
+            title = data.title.ifBlank { parsedRecipe?.recipe?.title ?: "" },
+            shareUrl = CookinDeepLinkParser.buildRecipeShareUrl(shareTarget),
+            qrUrl = CookinDeepLinkParser.buildRecipeQrUrl(shareTarget),
+            accessCode = data.accessCode,
+            subtitle = data.authorSlug?.takeIf { it.isNotBlank() }?.let { "@$it" },
+            onDismiss = { showShareDialog = false }
         )
     }
+}
+
+@Composable
+private fun PreviewMetaChip(text: String, isNothing: Boolean) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = if (isNothing) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+        } else null
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
+    }
+}
+
+private fun formatPreviewAmount(value: Double): String {
+    if (value % 1.0 == 0.0) return value.toInt().toString()
+    val rounded = String.format(Locale.US, "%.2f", value)
+        .trimEnd('0')
+        .trimEnd('.')
+    return rounded
 }

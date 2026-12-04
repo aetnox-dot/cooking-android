@@ -300,7 +300,9 @@ object RecipeImportParser {
         if (numMatch != null) {
             val amountStr = numMatch.value
             val (amount, extraNote) = parseSafeAmount(amountStr)
-            val name = clean.replace(amountStr, "").trim()
+            // Вырезаем ТОЛЬКО найденное вхождение числа (по диапазону), а не все
+            // вхождения в строке — иначе «2 луковицы, 2 зубчика» потеряет обе двойки
+            val name = clean.removeRange(numMatch.range).trim()
             return IngredientEntity(
                 recipeId = 0,
                 name = name.ifBlank { clean },

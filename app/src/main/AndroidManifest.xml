@@ -7,8 +7,11 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
+        android:name=".CookingApplication"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -27,6 +30,28 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+
+            <!-- Verified Android App Links for Cookin' (cooking.aetnox.workers.dev) -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="cooking.aetnox.workers.dev" android:pathPrefix="/r/" />
+                <data android:scheme="https" android:host="cooking.aetnox.workers.dev" android:pathPrefix="/recipe/" />
+                <data android:scheme="https" android:host="cooking.aetnox.workers.dev" android:pathPrefix="/c/" />
+                <data android:scheme="https" android:host="cooking.aetnox.workers.dev" android:pathPrefix="/u/" />
+                <data android:scheme="http" android:host="cooking.aetnox.workers.dev" android:pathPrefix="/r/" />
+                <data android:scheme="http" android:host="cooking.aetnox.workers.dev" android:pathPrefix="/recipe/" />
+                <data android:scheme="http" android:host="cooking.aetnox.workers.dev" android:pathPrefix="/c/" />
+                <data android:scheme="http" android:host="cooking.aetnox.workers.dev" android:pathPrefix="/u/" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="cookin" />
             </intent-filter>
 
             <!-- Intent filter for receiving/opening shared recipe JSON files -->
@@ -50,6 +75,7 @@
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
             android:label="@string/app_name"
+            android:theme="@style/Theme.Cooking.Launcher.Default"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -64,6 +90,7 @@
             android:icon="@mipmap/ic_launcher_neon"
             android:roundIcon="@mipmap/ic_launcher_neon_round"
             android:label="@string/app_name"
+            android:theme="@style/Theme.Cooking.Launcher.Neon"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -78,6 +105,7 @@
             android:icon="@mipmap/ic_launcher_night_chef"
             android:roundIcon="@mipmap/ic_launcher_night_chef_round"
             android:label="@string/app_name"
+            android:theme="@style/Theme.Cooking.Launcher.NightChef"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -92,6 +120,22 @@
             android:icon="@mipmap/ic_launcher_nothing"
             android:roundIcon="@mipmap/ic_launcher_nothing_round"
             android:label="@string/app_name"
+            android:theme="@style/Theme.Cooking.Launcher.Nothing"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".MainActivityAliasMochi"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_mochi"
+            android:roundIcon="@mipmap/ic_launcher_mochi_round"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.Cooking.Launcher.Mochi"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -112,6 +156,11 @@
         <receiver
             android:name=".ui.util.NotificationActionReceiver"
             android:exported="false" />
+
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
     </application>
 
 </manifest>

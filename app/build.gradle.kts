@@ -12,6 +12,10 @@ val localProperties = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 val localGeminiApiKey = localProperties.getProperty("GEMINI_API_KEY", "").replace("\"", "\\\"")
+val googleWebClientId = localProperties.getProperty(
+    "GOOGLE_WEB_CLIENT_ID",
+    "602114875689-81b051g5uv7b7srmsms5j6p54al1uccj.apps.googleusercontent.com"
+).replace("\"", "\\\"")
 
 android {
     namespace = "com.aetnox.cooking"
@@ -21,10 +25,10 @@ android {
         applicationId = "com.aetnox.cooking"
         minSdk = 30
         targetSdk = 36
-        versionCode = 10900
-        versionName = "v1.9.0-rc"
+        versionCode = 20000
+        versionName = "2.0.0 Mochi-rc"
 
-        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"602114875689-81b051g5uv7b7srmsms5j6p54al1uccj.apps.googleusercontent.com\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
         buildConfigField("String", "GEMINI_API_KEY", "\"$localGeminiApiKey\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -47,14 +51,14 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"602114875689-81b051g5uv7b7srmsms5j6p54al1uccj.apps.googleusercontent.com\"")
-        buildConfigField("String", "GEMINI_API_KEY", "\"$localGeminiApiKey\"")
+            buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
+            buildConfigField("String", "GEMINI_API_KEY", "\"$localGeminiApiKey\"")
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"602114875689-81b051g5uv7b7srmsms5j6p54al1uccj.apps.googleusercontent.com\"")
-        buildConfigField("String", "GEMINI_API_KEY", "\"$localGeminiApiKey\"")
+            buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
+            buildConfigField("String", "GEMINI_API_KEY", "\"$localGeminiApiKey\"")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt")
             )
@@ -91,6 +95,7 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.coil.compose)
     implementation(libs.kotlinx.serialization.json)
+    implementation("com.google.zxing:core:3.5.3")
 
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")

@@ -4,8 +4,12 @@ import android.content.Context
 import com.aetnox.cooking.data.entity.IngredientEntity
 import com.aetnox.cooking.data.entity.RecipeEntity
 import com.aetnox.cooking.data.entity.StepEntity
+import com.aetnox.cooking.data.entity.TagEntity
 import com.aetnox.cooking.data.local.TagTranslationCache
+import com.aetnox.cooking.data.relation.RecipeWithDetails
 import com.aetnox.cooking.data.remote.model.RecipeSearchIndexDto
+import com.aetnox.cooking.domain.ai.GeminiApiService
+import com.aetnox.cooking.ui.util.AppLogger
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
@@ -32,7 +36,11 @@ data class TranslatedRecipeResult(
     val chefTimingEn: String = "",
     val chefReadinessSignEn: String = "",
     val notesEn: String = "",
-    val postCookNoteEn: String = ""
+    val postCookNoteEn: String = "",
+    val yieldUnitEn: String = "",
+    val ingredientUnitsEn: List<String> = emptyList(),
+    val ingredientSelectedUnitsEn: List<String> = emptyList(),
+    val rawNotesEn: String = ""
 )
 
 object RecipeTranslator {
@@ -42,13 +50,31 @@ object RecipeTranslator {
     private val hashRegex = Regex("""#\[(.*?)\]""")
     private val ingGroupRegex = Regex("""^(.*?)\s*\((.*?)\)$""")
     private val refTokenRegex = Regex("""@\[#(\d+)(?:\|([^\]]*))?\]""")
-    private val unitOrNumberRegex = Regex("""(?<![\p{L}\p{N}_])\d+(?:[.,]\d+)?\s*(?:кг|г|мг|л|мл|шт|ст\.?\s*л\.?|ч\.?\s*л\.?|°[CF]|min|sec|h|kg|g|ml|l|pcs|tbsp|tsp)?(?![\p{L}\p{N}_])""", RegexOption.IGNORE_CASE)
+    private val unitOrNumberRegex = Regex("""(?<![\p{L}\p{N}_])\d+(?:[.,]\d+)?\s*(?:ст\.?\s*л\.?|ч\.?\s*л\.?|мин\.?|сек\.?|кг|мг|мл|шт\.?|г|л|ч\.?|°[CF]|tbsp|tsp|cups|cup|pcs|pc|min|sec|kg|mg|ml|l|g|h)?(?![\p{L}\p{N}_])""", RegexOption.IGNORE_CASE)
+    private val quantityPartsRegex = Regex("""^\s*(\d+(?:[.,]\d+)?)\s*(.*)$""")
     private val placeholderRegex = Regex("""(?:_{1,2}|\[)\s*[tт][oо][kк](?:[eе][nн])?[_\s]?(\d+)\s*(?:_{1,2}|\])""", RegexOption.IGNORE_CASE)
     private val orphanedPlaceholderRegex = Regex("""\s*_{1,2}[tт][oо][kк](?:[eе][nн])?_\d+_{1,2}\s*""", RegexOption.IGNORE_CASE)
-    private val hyKeyIndexedRegex = Regex("""^[ISGMCN]\d+$""")
-    private val hySingleKeys = setOf("T", "D", "CH", "CT", "CM", "CR", "NT", "PN")
+    private val hyKeyIndexedRegex = Regex("""^[ISGMCNU]\d+$""")
+    private val hySingleKeys = setOf("T", "D", "YU", "CH", "CT", "CM", "CR", "NT", "PN", "RN")
     private val nonEnglishLetterRegex = Regex("""(?![A-Za-z])\p{L}""")
+    private val cyrillicRegex = Regex("""[\u0400-\u04FF]""")
+    private val asciiLetterRegex = Regex("""[A-Za-z]""")
+    private val asciiWordRegex = Regex("""[A-Za-z]{2,}""")
     private val json = Json { ignoreUnknownKeys = true }
+    private val searchQueryCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    class AiTranslationUnavailableException(message: String) : Exception(message)
+
+    data class SearchQueryTranslationResult(
+        val original: String,
+        val translated: String,
+        val didTranslate: Boolean,
+        val needsAiRetry: Boolean
+    )
+
+    fun hasClientAiTranslator(context: Context): Boolean {
+        return GeminiApiService.isDirectKeyConfigured(context) || HyTranslationModelManager.isModelDownloaded(context)
+    }
 
     fun hasNonEnglishLetters(text: String): Boolean = nonEnglishLetterRegex.containsMatchIn(text)
 
@@ -77,6 +103,175 @@ object RecipeTranslator {
         return lowercase().replaceFirstChar { it.uppercase() }
     }
 
+    /**
+     * Переводит Title Case ("Classic Honey Cake") в обычный регистр предложения ("Classic honey cake"),
+     * чтобы ML Kit не воспринимал слова названия как имена собственные и не оставлял их без перевода.
+     */
+    internal fun String.toTitleTranslationFallbackCase(): String {
+        val trimmed = trim()
+        if (trimmed.isEmpty()) return this
+        val lower = trimmed.lowercase(java.util.Locale.ROOT)
+        return lower.replaceFirstChar { ch ->
+            if (ch.isLowerCase()) ch.titlecase(java.util.Locale.ROOT) else ch.toString()
+        }
+    }
+
+    /**
+     * Проверяет, остался ли текст фактически непереведённым после попытки ML Kit.
+     */
+    internal fun needsFurtherTranslation(
+        candidate: String,
+        original: String,
+        targetLanguage: String
+    ): Boolean {
+        val cleanCand = candidate.trim()
+        val cleanOrig = original.trim()
+        if (cleanCand.isBlank()) return true
+        if (cleanCand.equals(cleanOrig, ignoreCase = true)) return true
+        val cleanTarget = TranslateLanguage.fromLanguageTag(targetLanguage) ?: targetLanguage.lowercase().trim()
+        return when (cleanTarget) {
+            TranslateLanguage.RUSSIAN -> asciiWordRegex.containsMatchIn(cleanCand) && !cyrillicRegex.containsMatchIn(cleanCand)
+            TranslateLanguage.ENGLISH -> hasNonEnglishLetters(cleanCand)
+            else -> false
+        }
+    }
+
+    /**
+     * Быстрый детерминированный перевод стандартных кулинарных единиц и единиц выхода (RU ↔ EN).
+     * Возвращает `null`, если единица нестандартная и требует текстового перевода.
+     */
+    internal fun translateCulinaryUnit(rawUnit: String, targetLanguage: String): String? {
+        val clean = rawUnit.trim()
+        if (clean.isEmpty()) return ""
+        val target = TranslateLanguage.fromLanguageTag(targetLanguage) ?: targetLanguage.lowercase().trim()
+        val lower = clean.lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ")
+
+        data class UnitPair(val ru: String, val en: String, val aliases: Set<String>)
+        val table = listOf(
+            UnitPair("г", "g", setOf("г", "гр", "г.", "гр.", "грамм", "грамма", "граммов", "g", "gr", "gram", "grams")),
+            UnitPair("кг", "kg", setOf("кг", "кг.", "килограмм", "килограмма", "килограммов", "kg", "kilo", "kilogram", "kilograms")),
+            UnitPair("мг", "mg", setOf("мг", "мг.", "миллиграмм", "mg", "milligram", "milligrams")),
+            UnitPair("мл", "ml", setOf("мл", "мл.", "миллилитр", "миллилитра", "миллилитров", "ml", "milliliter", "milliliters", "millilitre", "millilitres")),
+            UnitPair("л", "l", setOf("л", "л.", "литр", "литра", "литров", "l", "liter", "liters", "litre", "litres")),
+            UnitPair("ст. л.", "tbsp", setOf("ст. л.", "ст.л.", "ст л", "ст.л", "столовая ложка", "столовые ложки", "столовых ложек", "tbsp", "tbsp.", "tablespoon", "tablespoons")),
+            UnitPair("ч. л.", "tsp", setOf("ч. л.", "ч.л.", "ч л", "ч.л", "чайная ложка", "чайные ложки", "чайных ложек", "tsp", "tsp.", "teaspoon", "teaspoons")),
+            UnitPair("стакан", "cup", setOf("стакан", "стакана", "стаканов", "ст.", "cup", "cups")),
+            UnitPair("шт.", "pcs", setOf("шт", "шт.", "штука", "штуки", "штук", "pc", "pcs", "pc.", "pcs.", "piece", "pieces")),
+            UnitPair("щепотка", "pinch", setOf("щепотка", "щепотки", "щепоток", "щеп.", "pinch", "pinches")),
+            UnitPair("зубчик", "clove", setOf("зубчик", "зубчика", "зубчиков", "зубч.", "clove", "cloves")),
+            UnitPair("пучок", "bunch", setOf("пучок", "пучка", "пучков", "пуч.", "bunch", "bunches")),
+            UnitPair("ломтик", "slice", setOf("ломтик", "ломтика", "ломтиков", "кусочек", "кусочка", "кусочков", "slice", "slices")),
+            UnitPair("порций", "servings", setOf("порция", "порции", "порций", "порц.", "serving", "servings", "portion", "portions")),
+            UnitPair("банка", "can", setOf("банка", "банки", "банок", "can", "cans", "jar", "jars")),
+            UnitPair("упаковка", "pack", setOf("упаковка", "упаковки", "упаковок", "пачка", "пачки", "пачек", "pack", "packs", "package", "packages", "pkg")),
+            UnitPair("лист", "sheet", setOf("лист", "листа", "листьев", "листик", "sheet", "sheets", "leaf", "leaves")),
+            UnitPair("капля", "drop", setOf("капля", "капли", "капель", "drop", "drops")),
+            UnitPair("горсть", "handful", setOf("горсть", "горсти", "handful", "handfuls")),
+            UnitPair("мин", "min", setOf("мин", "мин.", "минута", "минуты", "минут", "min", "min.", "mins", "minute", "minutes")),
+            UnitPair("сек", "sec", setOf("сек", "сек.", "секунда", "секунды", "секунд", "sec", "sec.", "secs", "second", "seconds")),
+            UnitPair("ч", "h", setOf("ч", "ч.", "час", "часа", "часов", "h", "hr", "hrs", "hour", "hours"))
+        )
+
+        val match = table.firstOrNull { lower in it.aliases } ?: return null
+        return when (target) {
+            TranslateLanguage.RUSSIAN -> match.ru
+            TranslateLanguage.ENGLISH -> match.en
+            else -> match.en
+        }
+    }
+
+    internal fun translateProtectedQuantityToken(token: String, targetLanguage: String): String {
+        if (targetLanguage.isBlank()) return token
+        val m = quantityPartsRegex.matchEntire(token) ?: return token
+        val num = m.groupValues[1]
+        val suffix = m.groupValues[2].trim()
+        if (suffix.isEmpty()) return num
+        if (suffix.startsWith("°")) return "$num$suffix"
+        val mapped = translateCulinaryUnit(suffix, targetLanguage) ?: suffix
+        return "$num $mapped"
+    }
+
+    /**
+     * Определяет исходный язык конкретного фрагмента текста. Возвращает `null`, если перевод
+     * в [targetLanguage] не нужен (фрагмент пустой, без букв, или уже на целевом языке).
+     */
+    internal suspend fun detectFieldSourceLanguage(text: String, targetLanguage: String): String? {
+        val trimmed = text.trim()
+        if (trimmed.isBlank() || trimmed.none { it.isLetter() }) return null
+        val cleanTarget = TranslateLanguage.fromLanguageTag(targetLanguage) ?: targetLanguage.lowercase().trim()
+
+        if (cleanTarget == TranslateLanguage.ENGLISH) {
+            if (!hasNonEnglishLetters(trimmed)) return null
+            if (cyrillicRegex.containsMatchIn(trimmed)) return TranslateLanguage.RUSSIAN
+            val detected = identifyLanguage(trimmed)?.let { TranslateLanguage.fromLanguageTag(it) }
+                ?: TranslateLanguage.RUSSIAN
+            return detected.takeIf { it != cleanTarget }
+        }
+
+        if (cleanTarget == TranslateLanguage.RUSSIAN) {
+            val hasCyr = cyrillicRegex.containsMatchIn(trimmed)
+            val hasLat = asciiLetterRegex.containsMatchIn(trimmed)
+            val hasLatWord = asciiWordRegex.containsMatchIn(trimmed)
+            if (hasCyr && !hasLatWord) return null
+            if (hasLat) {
+                if (!hasCyr) {
+                    val detected = identifyLanguage(trimmed)?.let { TranslateLanguage.fromLanguageTag(it) }
+                    return if (detected == null || detected == TranslateLanguage.RUSSIAN) {
+                        TranslateLanguage.ENGLISH
+                    } else {
+                        detected
+                    }
+                }
+                return TranslateLanguage.ENGLISH
+            }
+            val detected = identifyLanguage(trimmed)?.let { TranslateLanguage.fromLanguageTag(it) }
+            return detected?.takeIf { it != cleanTarget }
+        }
+
+        val detected = identifyLanguage(trimmed)?.let { TranslateLanguage.fromLanguageTag(it) }
+            ?: if (cyrillicRegex.containsMatchIn(trimmed)) TranslateLanguage.RUSSIAN else TranslateLanguage.ENGLISH
+        return detected.takeIf { it != cleanTarget }
+    }
+
+    /**
+     * Проверяет ВСЕ поля рецепта (включая смешанные переводы после облака) и возвращает
+     * первый обнаруженный язык, отличный от [targetLanguage], либо `null` если всё уже на нужном языке.
+     */
+    suspend fun detectRecipeForeignLanguage(
+        recipeWithDetails: RecipeWithDetails,
+        targetLanguage: String
+    ): String? {
+        val r = recipeWithDetails.recipe
+        val candidates = buildList {
+            add(r.title)
+            add(r.description)
+            add(r.yieldUnit)
+            recipeWithDetails.ingredients.forEach { ing ->
+                add(ing.name)
+                add(ing.note)
+                add(ing.groupName)
+                add(ing.unit)
+            }
+            recipeWithDetails.tags.forEach { add(it.name) }
+            recipeWithDetails.steps.forEach { step ->
+                add(maskProtectedTokens(step.instructionText).first)
+            }
+            extractTimerLabels(recipeWithDetails.steps).forEach { add(it) }
+            add(r.chefHeatingType)
+            add(r.chefTemperature)
+            add(r.chefTiming)
+            add(r.chefReadinessSign)
+            add(r.notes)
+            add(r.postCookNote)
+            add(r.rawNotes)
+        }
+        for (item in candidates) {
+            val lang = detectFieldSourceLanguage(item, targetLanguage)
+            if (lang != null) return lang
+        }
+        return null
+    }
+
     suspend fun detectSourceLanguage(steps: List<StepEntity>, fallbackText: String = ""): String {
         val sample = steps.take(3).joinToString(" ") { it.instructionText }.ifBlank { fallbackText }
         if (sample.isBlank()) return TranslateLanguage.RUSSIAN
@@ -90,26 +285,30 @@ object RecipeTranslator {
         ingredients: List<IngredientEntity>,
         steps: List<StepEntity>,
         tags: List<String>,
-        targetLanguage: String = TranslateLanguage.ENGLISH
+        targetLanguage: String = TranslateLanguage.ENGLISH,
+        forceHyMt: Boolean = false
     ): TranslatedRecipeResult = withContext(Dispatchers.Default) {
+        val cleanTarget = TranslateLanguage.fromLanguageTag(targetLanguage) ?: targetLanguage
         val mode = HyTranslationModelManager.getEngineMode(context)
-        if (mode == TranslationEngineMode.QUALITY_HY_MT && HyTranslationModelManager.isModelDownloaded(context)) {
+        if ((forceHyMt || mode == TranslationEngineMode.QUALITY_HY_MT) && HyTranslationModelManager.isModelDownloaded(context)) {
             if (recipe.contentHash.isNotBlank()) {
-                HyTranslationModelManager.getCachedTranslation(context, recipe.contentHash, targetLanguage)?.let { cachedJson ->
+                HyTranslationModelManager.getCachedTranslation(context, recipe.contentHash, cleanTarget)?.let { cachedJson ->
                     runCatching { json.decodeFromString<TranslatedRecipeResult>(cachedJson) }.getOrNull()?.let {
                         return@withContext it
                     }
                 }
             }
             val hyResult = runCatching {
-                translateWithHyMt(context, recipe, ingredients, steps, tags, targetLanguage)
+                translateWithHyMt(context, recipe, ingredients, steps, tags, cleanTarget)
+            }.onFailure { err ->
+                AppLogger.w("Translator", "HY-MT batch failed for '${recipe.title}'", err)
             }.getOrNull()
             if (hyResult != null) {
                 if (recipe.contentHash.isNotBlank()) {
                     HyTranslationModelManager.putCachedTranslation(
                         context,
                         recipe.contentHash,
-                        targetLanguage,
+                        cleanTarget,
                         json.encodeToString(hyResult)
                     )
                 }
@@ -117,47 +316,165 @@ object RecipeTranslator {
             }
         }
 
-        val sourceLanguage = detectSourceLanguage(steps, recipe.title)
-        if (sourceLanguage == targetLanguage) {
-            return@withContext TranslatedRecipeResult(
-                titleEn = recipe.title,
-                descriptionEn = recipe.description,
-                ingredientsEn = ingredients.map { it.name },
-                stepsEn = steps.map { it.instructionText },
-                tagsEn = tags,
-                ingredientNotesEn = ingredients.map { it.note },
-                ingredientGroupsEn = ingredients.map { it.groupName },
-                chefHeatingTypeEn = recipe.chefHeatingType,
-                chefTemperatureEn = recipe.chefTemperature,
-                chefTimingEn = recipe.chefTiming,
-                chefReadinessSignEn = recipe.chefReadinessSign,
-                notesEn = recipe.notes,
-                postCookNoteEn = recipe.postCookNote
-            )
-        }
-
-        val options = TranslatorOptions.Builder()
-            .setSourceLanguage(sourceLanguage)
-            .setTargetLanguage(targetLanguage)
-            .build()
-        val client = Translation.getClient(options)
+        val clients = mutableMapOf<String, Translator>()
+        val failedLangs = mutableSetOf<String>()
         TagTranslationCache.load(context)
 
-        try {
-            client.downloadModelIfNeeded().await()
-            suspend fun trField(raw: String): String {
-                if (raw.isBlank()) return ""
-                return runCatching { client.translate(raw.toSentenceCaseIfAllCaps()).await() }
-                    .getOrDefault(raw)
+        suspend fun getClientFor(srcLang: String): Translator? {
+            if (srcLang == cleanTarget || srcLang in failedLangs) return null
+            clients[srcLang]?.let { return it }
+            val opts = TranslatorOptions.Builder()
+                .setSourceLanguage(srcLang)
+                .setTargetLanguage(cleanTarget)
+                .build()
+            val c = Translation.getClient(opts)
+            return try {
+                c.downloadModelIfNeeded().await()
+                clients[srcLang] = c
+                c
+            } catch (e: Exception) {
+                AppLogger.w("Translator", "ML Kit downloadModelIfNeeded failed for '$srcLang->$cleanTarget'", e)
+                c.close()
+                failedLangs.add(srcLang)
+                null
+            }
+        }
+
+        suspend fun trSmart(raw: String): String {
+            if (raw.isBlank()) return ""
+            val srcLang = detectFieldSourceLanguage(raw, cleanTarget) ?: return raw
+            val client = getClientFor(srcLang) ?: return raw
+            return runCatching { client.translate(raw.toSentenceCaseIfAllCaps()).await().trim() }
+                .onFailure { AppLogger.w("Translator", "ML Kit translate failed ($srcLang->$cleanTarget) for '$raw'", it) }
+                .getOrDefault(raw)
+        }
+
+        suspend fun trUnitSmart(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return ""
+            translateCulinaryUnit(trimmed, cleanTarget)?.let { return it }
+            return trSmart(trimmed).ifBlank { trimmed }
+        }
+
+        suspend fun translateTitleCandidate(client: Translator, input: String, srcLang: String): String? {
+            return runCatching { client.translate(input).await().trim() }
+                .onFailure { AppLogger.w("Translator", "ML Kit title translate failed ($srcLang->$cleanTarget) for '$input'", it) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+        }
+
+        suspend fun trTitle(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return ""
+            val srcLang = detectFieldSourceLanguage(trimmed, cleanTarget) ?: return trimmed
+
+            val primaryClient = getClientFor(srcLang)
+            var best: String? = null
+            if (primaryClient != null) {
+                val baseInput = trimmed.toSentenceCaseIfAllCaps()
+                val attempt1 = translateTitleCandidate(primaryClient, baseInput, srcLang)
+                if (attempt1 != null) {
+                    best = attempt1
+                    if (!needsFurtherTranslation(attempt1, trimmed, cleanTarget)) {
+                        AppLogger.d("Translator", "Title translate ($srcLang->$cleanTarget): '$trimmed' -> '$attempt1'")
+                        return attempt1
+                    }
+                }
+
+                val fallbackCase = trimmed.toTitleTranslationFallbackCase()
+                if (fallbackCase != baseInput) {
+                    val attempt2 = translateTitleCandidate(primaryClient, fallbackCase, srcLang)
+                    if (attempt2 != null) {
+                        if (best == null || !needsFurtherTranslation(attempt2, trimmed, cleanTarget)) {
+                            best = attempt2
+                        }
+                        if (!needsFurtherTranslation(attempt2, trimmed, cleanTarget)) {
+                            AppLogger.d("Translator", "Title translate sentence-case ($srcLang->$cleanTarget): '$trimmed' -> '$attempt2'")
+                            return attempt2
+                        }
+                    }
+                }
             }
 
-            val titleTrans = trField(recipe.title).ifBlank { recipe.title }
-            val descTrans = trField(recipe.description)
+            // На коротких латинских названиях (1-3 слова) identifyLanguage нередко ошибается (fr/it/cy/pl вместо en).
+            // Если перевод не сработал, пробуем явно через английский клиент.
+            if (cleanTarget != TranslateLanguage.ENGLISH &&
+                srcLang != TranslateLanguage.ENGLISH &&
+                asciiLetterRegex.containsMatchIn(trimmed)
+            ) {
+                val enClient = getClientFor(TranslateLanguage.ENGLISH)
+                if (enClient != null) {
+                    val enInput = trimmed.toSentenceCaseIfAllCaps()
+                    val enAttempt1 = translateTitleCandidate(enClient, enInput, TranslateLanguage.ENGLISH)
+                    if (enAttempt1 != null && !needsFurtherTranslation(enAttempt1, trimmed, cleanTarget)) {
+                        AppLogger.d("Translator", "Title translate EN-fallback ($srcLang->en->$cleanTarget): '$trimmed' -> '$enAttempt1'")
+                        return enAttempt1
+                    }
+                    val enFallbackCase = trimmed.toTitleTranslationFallbackCase()
+                    if (enFallbackCase != enInput) {
+                        val enAttempt2 = translateTitleCandidate(enClient, enFallbackCase, TranslateLanguage.ENGLISH)
+                        if (enAttempt2 != null && !needsFurtherTranslation(enAttempt2, trimmed, cleanTarget)) {
+                            AppLogger.d("Translator", "Title translate EN-sentence-fallback: '$trimmed' -> '$enAttempt2'")
+                            return enAttempt2
+                        }
+                    }
+                    if (best == null) best = enAttempt1
+                }
+            }
 
-            val ingredientsTrans = ingredients.map { ing -> trField(ing.name).ifBlank { ing.name } }
-            val ingredientNotesTrans = ingredients.map { ing -> trField(ing.note) }
+            // Для смешанных названий (например "Торт Red Velvet" при переводе на RU) переводим латинские фрагменты отдельно.
+            if (cleanTarget == TranslateLanguage.RUSSIAN &&
+                cyrillicRegex.containsMatchIn(trimmed) &&
+                asciiWordRegex.containsMatchIn(trimmed)
+            ) {
+                val enClient = getClientFor(TranslateLanguage.ENGLISH)
+                if (enClient != null) {
+                    val latinRuns = Regex("[A-Za-z][A-Za-z0-9'\\- ]*[A-Za-z0-9]").findAll(trimmed).toList()
+                    if (latinRuns.isNotEmpty()) {
+                        var patched = trimmed
+                        for (match in latinRuns.reversed()) {
+                            val chunk = match.value.trim()
+                            val chunkTrans = translateTitleCandidate(
+                                enClient,
+                                chunk.toTitleTranslationFallbackCase(),
+                                TranslateLanguage.ENGLISH
+                            )
+                            if (!chunkTrans.isNullOrBlank() && !chunkTrans.equals(chunk, ignoreCase = true)) {
+                                patched = patched.replaceRange(match.range, chunkTrans)
+                            }
+                        }
+                        if (!patched.equals(trimmed, ignoreCase = true)) {
+                            AppLogger.d("Translator", "Title mixed-fragment translate: '$trimmed' -> '$patched'")
+                            return patched
+                        }
+                    }
+                }
+            }
+
+            val finalOut = best ?: trimmed
+            if (needsFurtherTranslation(finalOut, trimmed, cleanTarget)) {
+                AppLogger.w("Translator", "Title remained untranslated ($srcLang->$cleanTarget): '$trimmed' -> '$finalOut'")
+            } else {
+                AppLogger.d("Translator", "Title translate ($srcLang->$cleanTarget): '$trimmed' -> '$finalOut'")
+            }
+            return finalOut
+        }
+
+        try {
+            val titleTrans = trTitle(recipe.title).ifBlank { recipe.title }
+            val descTrans = trSmart(recipe.description)
+            val yieldUnitTrans = trUnitSmart(recipe.yieldUnit).ifBlank { recipe.yieldUnit }
+
+            val ingredientsTrans = ingredients.map { ing -> trSmart(ing.name).ifBlank { ing.name } }
+            val ingredientNotesTrans = ingredients.map { ing -> trSmart(ing.note) }
+            val ingredientUnitsTrans = ingredients.map { ing -> trUnitSmart(ing.unit).ifBlank { ing.unit } }
+            val ingredientSelectedUnitsTrans = ingredients.map { ing ->
+                val sel = ing.selectedUnit.ifBlank { ing.unit }
+                trUnitSmart(sel).ifBlank { sel }
+            }
+
             val uniqueGroups = ingredients.mapNotNull { it.groupName.trim().takeIf { g -> g.isNotEmpty() } }.distinct()
-            val groupMap = uniqueGroups.associateWith { trField(it) }
+            val groupMap = uniqueGroups.associateWith { trSmart(it) }
             val ingredientGroupsTrans = ingredients.map { ing ->
                 val g = ing.groupName.trim()
                 if (g.isEmpty()) "" else (groupMap[g] ?: ing.groupName)
@@ -171,23 +488,48 @@ object RecipeTranslator {
             val legacyIngMap = buildLegacyIngredientMap(ingredients, ingredientsTrans)
 
             val timerLabels = extractTimerLabels(steps)
-            val timerLabelMap = timerLabels.associateWith { label -> trField(label).ifBlank { label } }
+            val timerLabelMap = timerLabels.associateWith { label -> trSmart(label).ifBlank { label } }
 
             val stepsTrans = steps.map { step ->
-                translateStepWithClient(
-                    client = client,
-                    stepText = step.instructionText,
-                    sourceLang = sourceLanguage,
-                    targetLang = targetLanguage,
-                    ingredientTranslations = ingRefMap,
-                    legacyIngredientTranslations = legacyIngMap,
-                    legacyGroupTranslations = groupMap.mapKeys { it.key.lowercase() },
-                    timerLabelTranslations = timerLabelMap
-                )
+                if (step.instructionText.isBlank()) {
+                    step.instructionText
+                } else {
+                    val (masked, map) = maskProtectedTokens(step.instructionText)
+                    val srcLang = detectFieldSourceLanguage(masked, cleanTarget)
+                    val translatedMasked = if (srcLang != null) {
+                        val client = getClientFor(srcLang)
+                        if (client != null) {
+                            runCatching { client.translate(masked).await() }.getOrDefault(masked)
+                        } else masked
+                    } else masked
+
+                    unmaskProtectedTokens(
+                        text = translatedMasked,
+                        map = map,
+                        ingredientTranslations = ingRefMap,
+                        legacyIngredientTranslations = legacyIngMap,
+                        legacyGroupTranslations = groupMap.mapKeys { it.key.lowercase() },
+                        timerLabelTranslations = timerLabelMap,
+                        targetLanguage = cleanTarget
+                    )
+                }
             }
 
-            val tagsTrans = tags.map { tag ->
-                translateTagWithClient(context, client, tag, sourceLanguage, targetLanguage)
+            val tagsTrans = tags.map { rawTag ->
+                val trimmed = rawTag.trim()
+                if (trimmed.isBlank()) {
+                    trimmed
+                } else {
+                    val srcLang = detectFieldSourceLanguage(trimmed, cleanTarget)
+                    if (srcLang == null) {
+                        trimmed
+                    } else {
+                        val client = getClientFor(srcLang)
+                        if (client != null) {
+                            translateTagWithClient(context, client, trimmed, srcLang, cleanTarget)
+                        } else trimmed
+                    }
+                }
             }
 
             TranslatedRecipeResult(
@@ -198,15 +540,19 @@ object RecipeTranslator {
                 tagsEn = tagsTrans,
                 ingredientNotesEn = ingredientNotesTrans,
                 ingredientGroupsEn = ingredientGroupsTrans,
-                chefHeatingTypeEn = trField(recipe.chefHeatingType),
-                chefTemperatureEn = trField(recipe.chefTemperature),
-                chefTimingEn = trField(recipe.chefTiming),
-                chefReadinessSignEn = trField(recipe.chefReadinessSign),
-                notesEn = trField(recipe.notes),
-                postCookNoteEn = trField(recipe.postCookNote)
+                chefHeatingTypeEn = trSmart(recipe.chefHeatingType),
+                chefTemperatureEn = trSmart(recipe.chefTemperature),
+                chefTimingEn = trSmart(recipe.chefTiming),
+                chefReadinessSignEn = trSmart(recipe.chefReadinessSign),
+                notesEn = trSmart(recipe.notes),
+                postCookNoteEn = trSmart(recipe.postCookNote),
+                yieldUnitEn = yieldUnitTrans,
+                ingredientUnitsEn = ingredientUnitsTrans,
+                ingredientSelectedUnitsEn = ingredientSelectedUnitsTrans,
+                rawNotesEn = trSmart(recipe.rawNotes)
             )
         } finally {
-            client.close()
+            clients.values.forEach { runCatching { it.close() } }
         }
     }
 
@@ -236,13 +582,15 @@ object RecipeTranslator {
         title: String,
         description: String,
         ingredientNames: List<String>,
-        tags: List<String>
+        tags: List<String>,
+        forceAiFallback: Boolean = false
     ): RecipeSearchIndexDto = withContext(Dispatchers.Default) {
         val needsTranslation = hasNonEnglishLetters(title) ||
             tags.any { hasNonEnglishLetters(it) } ||
             ingredientNames.any { hasNonEnglishLetters(it) }
 
         if (!needsTranslation) {
+            AppLogger.d("Translator", "Cloud EN translation skipped (already EN) for '$title'")
             return@withContext RecipeSearchIndexDto(
                 titleEn = title.trim().take(200),
                 tagsEn = tags.map { it.trim() }.filter { it.isNotBlank() },
@@ -251,8 +599,53 @@ object RecipeTranslator {
             )
         }
 
+        val hyDownloaded = HyTranslationModelManager.isModelDownloaded(context)
+
+        if (forceAiFallback) {
+            val hasGeminiKey = GeminiApiService.isDirectKeyConfigured(context)
+            if (!hasGeminiKey && !hyDownloaded) {
+                throw AiTranslationUnavailableException(
+                    com.aetnox.cooking.ui.util.AppLocaleManager.tr(
+                        "ИИ-переводчик недоступен: скачайте локальную ИИ-модель HY-MT или укажите ключ Gemini API в Настройках.",
+                        "AI translation is unavailable: download the local HY-MT AI model or configure a Gemini API key in Settings."
+                    )
+                )
+            }
+            if (hasGeminiKey) {
+                AppLogger.i("Translator", "Cloud EN AI translation via direct Gemini API for '$title'")
+                val geminiRes = runCatching {
+                    GeminiApiService.translateRecipeIndexToEnglish(
+                        context = context,
+                        title = title,
+                        description = description,
+                        ingredientNames = ingredientNames,
+                        tags = tags
+                    )
+                }
+                geminiRes.onSuccess { dto ->
+                    AppLogger.i("Translator", "Gemini cloud EN translation finished for '$title' -> '${dto.titleEn}'")
+                    TagTranslationCache.load(context)
+                    val srcLang = if (cyrillicRegex.containsMatchIn((listOf(title) + tags).joinToString(" "))) {
+                        TranslateLanguage.RUSSIAN
+                    } else {
+                        java.util.Locale.getDefault().language.ifBlank { TranslateLanguage.RUSSIAN }
+                    }
+                    tags.zip(dto.tagsEn).forEach { (orig, en) ->
+                        if (orig.isNotBlank() && en.isNotBlank() && !hasNonEnglishLetters(en)) {
+                            TagTranslationCache.addTranslation(context, en.lowercase().trim(), srcLang, orig.lowercase().trim())
+                        }
+                    }
+                    return@withContext dto
+                }.onFailure { err ->
+                    AppLogger.w("Translator", "Gemini cloud EN translation failed for '$title'", err)
+                    if (!hyDownloaded) throw err
+                }
+            }
+        }
+
         val mode = HyTranslationModelManager.getEngineMode(context)
-        if (mode == TranslationEngineMode.QUALITY_HY_MT && HyTranslationModelManager.isModelDownloaded(context)) {
+        if ((forceAiFallback || mode == TranslationEngineMode.QUALITY_HY_MT) && hyDownloaded) {
+            AppLogger.d("Translator", "Cloud EN translation via HY-MT (force=$forceAiFallback) for '$title'")
             val hyResult = runCatching {
                 translateWithHyMt(
                     context = context,
@@ -262,6 +655,8 @@ object RecipeTranslator {
                     tags = tags,
                     targetLanguage = TranslateLanguage.ENGLISH
                 )
+            }.onFailure { err ->
+                AppLogger.w("Translator", "HY-MT cloud translation failed for '$title', falling back to ML Kit", err)
             }.getOrNull()
             if (hyResult != null) {
                 val hyTitle = if (hasNonEnglishLetters(title)) hyResult.titleEn.trim() else title.trim()
@@ -276,12 +671,15 @@ object RecipeTranslator {
                     hyTags.none { hasNonEnglishLetters(it) } &&
                     hyIngs.none { hasNonEnglishLetters(it) }
                 if (hyOk) {
+                    AppLogger.i("Translator", "HY-MT cloud translation ok for '$title' -> '$hyTitle'")
                     return@withContext RecipeSearchIndexDto(
                         titleEn = hyTitle.take(200),
                         tagsEn = hyTags,
                         ingredientsEn = hyIngs,
                         descriptionEn = hyResult.descriptionEn.trim().take(300)
                     )
+                } else {
+                    AppLogger.w("Translator", "HY-MT cloud translation incomplete for '$title' (hyTitle='$hyTitle'), falling back to ML Kit")
                 }
             }
         }
@@ -296,6 +694,7 @@ object RecipeTranslator {
             ?.takeIf { it != TranslateLanguage.ENGLISH }
             ?: TranslateLanguage.RUSSIAN
 
+        AppLogger.d("Translator", "Cloud EN translation via ML Kit for '$title': detected='$detected', sourceLang='$sourceLanguage'")
         val options = TranslatorOptions.Builder()
             .setSourceLanguage(sourceLanguage)
             .setTargetLanguage(TranslateLanguage.ENGLISH)
@@ -309,6 +708,9 @@ object RecipeTranslator {
                 val trimmed = raw.trim()
                 if (trimmed.isBlank() || !hasNonEnglishLetters(trimmed)) return trimmed
                 return runCatching { client.translate(trimmed.toSentenceCaseIfAllCaps()).await().trim() }
+                    .onFailure { err ->
+                        AppLogger.w("Translator", "ML Kit translate field failed for '$trimmed' ($sourceLanguage->en)", err)
+                    }
                     .getOrDefault(trimmed)
             }
 
@@ -335,7 +737,7 @@ object RecipeTranslator {
         }
     }
 
-    private fun translateWithHyMt(
+    private suspend fun translateWithHyMt(
         context: Context,
         recipe: RecipeEntity,
         ingredients: List<IngredientEntity>,
@@ -347,59 +749,89 @@ object RecipeTranslator {
         val modelPath = HyTranslationModelManager.getModelFile(context).absolutePath
 
         val lines = mutableListOf<String>()
-        lines.add("T: ${recipe.title.toSentenceCaseIfAllCaps()}")
-        if (recipe.description.isNotBlank()) {
-            lines.add("D: ${recipe.description.toSentenceCaseIfAllCaps()}")
+        suspend fun addIfForeign(key: String, text: String, sentenceCase: Boolean = true): Boolean {
+            if (text.isBlank()) return false
+            if (detectFieldSourceLanguage(text, targetLanguage) == null) return false
+            val prepared = if (sentenceCase) text.toSentenceCaseIfAllCaps() else text
+            lines.add("$key: $prepared")
+            return true
         }
+
+        val sentTitle = addIfForeign("T", recipe.title)
+        if (recipe.description.isNotBlank()) addIfForeign("D", recipe.description)
+        val yieldMapped = translateCulinaryUnit(recipe.yieldUnit, targetLanguage)
+        val sentYieldUnit = if (yieldMapped == null && recipe.yieldUnit.isNotBlank()) {
+            addIfForeign("YU", recipe.yieldUnit, sentenceCase = false)
+        } else false
+
         ingredients.forEachIndexed { idx, ing ->
-            lines.add("I$idx: ${ing.name.toSentenceCaseIfAllCaps()}")
-            if (ing.note.isNotBlank()) {
-                lines.add("N$idx: ${ing.note.toSentenceCaseIfAllCaps()}")
+            addIfForeign("I$idx", ing.name)
+            if (ing.note.isNotBlank()) addIfForeign("N$idx", ing.note)
+            if (ing.unit.isNotBlank() && translateCulinaryUnit(ing.unit, targetLanguage) == null) {
+                addIfForeign("U$idx", ing.unit, sentenceCase = false)
             }
         }
         val uniqueGroups = ingredients.mapNotNull { it.groupName.trim().takeIf { g -> g.isNotEmpty() } }.distinct()
         uniqueGroups.forEachIndexed { idx, group ->
-            lines.add("C$idx: ${group.toSentenceCaseIfAllCaps()}")
+            addIfForeign("C$idx", group)
         }
         val stepPlaceholders = mutableListOf<Map<String, String>>()
+        val stepMaskedList = mutableListOf<String>()
+        val sentStepIndices = mutableSetOf<Int>()
         steps.forEachIndexed { idx, step ->
             val (masked, map) = maskProtectedTokens(step.instructionText)
             stepPlaceholders.add(map)
-            lines.add("S${idx + 1}: $masked")
+            stepMaskedList.add(masked)
+            if (addIfForeign("S${idx + 1}", masked, sentenceCase = false)) {
+                sentStepIndices.add(idx)
+            }
         }
         val timerLabels = extractTimerLabels(steps)
         timerLabels.forEachIndexed { idx, label ->
-            lines.add("M$idx: ${label.toSentenceCaseIfAllCaps()}")
+            addIfForeign("M$idx", label)
         }
         tags.forEachIndexed { idx, tag ->
-            lines.add("G$idx: ${tag.toSentenceCaseIfAllCaps()}")
+            addIfForeign("G$idx", tag)
         }
-        if (recipe.chefHeatingType.isNotBlank()) lines.add("CH: ${recipe.chefHeatingType.toSentenceCaseIfAllCaps()}")
-        if (recipe.chefTemperature.isNotBlank()) lines.add("CT: ${recipe.chefTemperature}")
-        if (recipe.chefTiming.isNotBlank()) lines.add("CM: ${recipe.chefTiming}")
-        if (recipe.chefReadinessSign.isNotBlank()) lines.add("CR: ${recipe.chefReadinessSign.toSentenceCaseIfAllCaps()}")
-        if (recipe.notes.isNotBlank()) lines.add("NT: ${recipe.notes}")
-        if (recipe.postCookNote.isNotBlank()) lines.add("PN: ${recipe.postCookNote}")
+        if (recipe.chefHeatingType.isNotBlank()) addIfForeign("CH", recipe.chefHeatingType)
+        if (recipe.chefTemperature.isNotBlank()) addIfForeign("CT", recipe.chefTemperature, sentenceCase = false)
+        if (recipe.chefTiming.isNotBlank()) addIfForeign("CM", recipe.chefTiming, sentenceCase = false)
+        if (recipe.chefReadinessSign.isNotBlank()) addIfForeign("CR", recipe.chefReadinessSign)
+        if (recipe.notes.isNotBlank()) addIfForeign("NT", recipe.notes, sentenceCase = false)
+        if (recipe.postCookNote.isNotBlank()) addIfForeign("PN", recipe.postCookNote, sentenceCase = false)
+        if (recipe.rawNotes.isNotBlank()) addIfForeign("RN", recipe.rawNotes, sentenceCase = false)
 
-        val payload = lines.joinToString("\n")
-        val targetLangName = getLanguageNameForPrompt(targetLanguage)
-        val prompt = "Translate the following recipe lines into $targetLangName. Keep all prefixes (T:, D:, I0:, N0:, C0:, S1:, M0:, G0:, CH:, CT:, CM:, CR:, NT:, PN:) exactly as is. Keep placeholders like __TOK_0__ unchanged and uppercase:\n$payload\n\nTranslation:\n"
-        val maxNewTokens = (payload.length * 1.6 + 64).toInt().coerceIn(96, 2048)
+        val outMap: Map<String, String> = if (lines.isEmpty()) {
+            emptyMap()
+        } else {
+            val payload = lines.joinToString("\n")
+            val targetLangName = getLanguageNameForPrompt(targetLanguage)
+            val prompt = "Translate the following recipe lines into $targetLangName. Keep all prefixes (T:, D:, YU:, I0:, N0:, U0:, C0:, S1:, M0:, G0:, CH:, CT:, CM:, CR:, NT:, PN:, RN:) exactly as is. Keep placeholders like __TOK_0__ unchanged and uppercase:\n$payload\n\nTranslation:\n"
+            val maxNewTokens = (payload.length * 1.6 + 64).toInt().coerceIn(96, 2048)
 
-        val output = HyMtNativeEngine.translate(modelPath, prompt, maxNewTokens) ?: return null
-        val outMap = parseHyMtOutput(output)
+            val output = HyMtNativeEngine.translate(modelPath, prompt, maxNewTokens) ?: return null
+            val parsedOut = parseHyMtOutput(output)
 
-        if (!outMap.containsKey("T")) return null
-        // Если модель не дописала хотя бы один шаг, не смешиваем языки в рецепте
-        for (idx in steps.indices) {
-            if (!outMap.containsKey("S${idx + 1}")) return null
+            if (sentTitle && !parsedOut.containsKey("T")) return null
+            for (idx in sentStepIndices) {
+                if (!parsedOut.containsKey("S${idx + 1}")) return null
+            }
+            parsedOut
         }
 
         val titleOut = outMap["T"] ?: recipe.title
         val descOut = if (recipe.description.isNotBlank()) (outMap["D"] ?: recipe.description) else ""
+        val yieldUnitOut = yieldMapped ?: (if (sentYieldUnit) outMap["YU"] else null) ?: recipe.yieldUnit
         val ingsOut = ingredients.mapIndexed { idx, ing -> outMap["I$idx"] ?: ing.name }
         val ingNotesOut = ingredients.mapIndexed { idx, ing ->
             if (ing.note.isBlank()) "" else (outMap["N$idx"] ?: ing.note)
+        }
+        val ingUnitsOut = ingredients.mapIndexed { idx, ing ->
+            if (ing.unit.isBlank()) "" else (translateCulinaryUnit(ing.unit, targetLanguage) ?: outMap["U$idx"] ?: ing.unit)
+        }
+        val ingSelectedUnitsOut = ingredients.mapIndexed { idx, ing ->
+            val sel = ing.selectedUnit.ifBlank { ing.unit }
+            if (sel.isBlank()) "" else (translateCulinaryUnit(sel, targetLanguage) ?: ingUnitsOut.getOrNull(idx) ?: sel)
         }
         val groupMap = uniqueGroups.mapIndexed { idx, group ->
             group to (outMap["C$idx"] ?: group)
@@ -421,14 +853,19 @@ object RecipeTranslator {
         }.toMap()
 
         val stepsOut = steps.mapIndexed { idx, step ->
-            val rawOut = outMap["S${idx + 1}"] ?: return@mapIndexed step.instructionText
+            val baseMasked = if (idx in sentStepIndices) {
+                outMap["S${idx + 1}"] ?: return@mapIndexed step.instructionText
+            } else {
+                stepMaskedList.getOrNull(idx) ?: return@mapIndexed step.instructionText
+            }
             unmaskProtectedTokens(
-                text = rawOut,
+                text = baseMasked,
                 map = stepPlaceholders[idx],
                 ingredientTranslations = ingRefMap,
                 legacyIngredientTranslations = legacyIngMap,
                 legacyGroupTranslations = groupMap.mapKeys { it.key.lowercase() },
-                timerLabelTranslations = timerLabelMap
+                timerLabelTranslations = timerLabelMap,
+                targetLanguage = targetLanguage
             )
         }
         val tagsOut = tags.mapIndexed { idx, tag -> (outMap["G$idx"] ?: tag).lowercase().trim() }
@@ -446,7 +883,11 @@ object RecipeTranslator {
             chefTimingEn = if (recipe.chefTiming.isBlank()) "" else (outMap["CM"] ?: recipe.chefTiming),
             chefReadinessSignEn = if (recipe.chefReadinessSign.isBlank()) "" else (outMap["CR"] ?: recipe.chefReadinessSign),
             notesEn = if (recipe.notes.isBlank()) "" else (outMap["NT"] ?: recipe.notes),
-            postCookNoteEn = if (recipe.postCookNote.isBlank()) "" else (outMap["PN"] ?: recipe.postCookNote)
+            postCookNoteEn = if (recipe.postCookNote.isBlank()) "" else (outMap["PN"] ?: recipe.postCookNote),
+            yieldUnitEn = yieldUnitOut.ifBlank { recipe.yieldUnit },
+            ingredientUnitsEn = ingUnitsOut,
+            ingredientSelectedUnitsEn = ingSelectedUnitsOut,
+            rawNotesEn = if (recipe.rawNotes.isBlank()) "" else (outMap["RN"] ?: recipe.rawNotes)
         )
     }
 
@@ -540,17 +981,18 @@ object RecipeTranslator {
         ingredientTranslations: Map<Int, String> = emptyMap(),
         legacyIngredientTranslations: Map<String, String> = emptyMap(),
         legacyGroupTranslations: Map<String, String> = emptyMap(),
-        timerLabelTranslations: Map<String, String> = emptyMap()
+        timerLabelTranslations: Map<String, String> = emptyMap(),
+        targetLanguage: String = ""
     ): String {
         var result = placeholderRegex.replace(text) { m ->
             val idx = m.groupValues[1]
             val keyUpper = "__TOK_${idx}__"
             val keyLower = "__tok_${idx}__"
             val original = map[keyUpper] ?: map[keyLower] ?: m.value
-            resolveRestoredToken(original, ingredientTranslations, legacyIngredientTranslations, legacyGroupTranslations, timerLabelTranslations)
+            resolveRestoredToken(original, ingredientTranslations, legacyIngredientTranslations, legacyGroupTranslations, timerLabelTranslations, targetLanguage)
         }
         map.forEach { (k, v) ->
-            val resolvedVal = resolveRestoredToken(v, ingredientTranslations, legacyIngredientTranslations, legacyGroupTranslations, timerLabelTranslations)
+            val resolvedVal = resolveRestoredToken(v, ingredientTranslations, legacyIngredientTranslations, legacyGroupTranslations, timerLabelTranslations, targetLanguage)
             result = result.replace(k, resolvedVal, ignoreCase = true)
         }
         return result
@@ -561,12 +1003,19 @@ object RecipeTranslator {
         ingredientTranslations: Map<Int, String>,
         legacyIngredientTranslations: Map<String, String>,
         legacyGroupTranslations: Map<String, String>,
-        timerLabelTranslations: Map<String, String>
+        timerLabelTranslations: Map<String, String>,
+        targetLanguage: String = ""
     ): String {
-        if (token.startsWith("#[") && token.endsWith("]") && timerLabelTranslations.isNotEmpty()) {
-            return updateTimerTokenLabels(token, timerLabelTranslations)
+        if (token.startsWith("#[") && token.endsWith("]")) {
+            return if (timerLabelTranslations.isNotEmpty()) updateTimerTokenLabels(token, timerLabelTranslations) else token
         }
-        return updateRefTokenDisplayName(token, ingredientTranslations, legacyIngredientTranslations, legacyGroupTranslations)
+        if (token.startsWith("@[") || token.startsWith("@{")) {
+            return updateRefTokenDisplayName(token, ingredientTranslations, legacyIngredientTranslations, legacyGroupTranslations)
+        }
+        if (targetLanguage.isNotBlank() && unitOrNumberRegex.matches(token)) {
+            return translateProtectedQuantityToken(token, targetLanguage)
+        }
+        return token
     }
 
     private fun updateTimerTokenLabels(token: String, timerLabelTranslations: Map<String, String>): String {
@@ -651,16 +1100,25 @@ object RecipeTranslator {
     ): String {
         if (tag.isBlank() || sourceLang == targetLang) return tag
         if (targetLang == TranslateLanguage.ENGLISH) {
-            TagTranslationCache.getTranslationToEn(tag, sourceLang)?.let { return it }
+            TagTranslationCache.getTranslationToEn(tag, sourceLang)?.let { cached ->
+                if (!hasNonEnglishLetters(cached)) return cached
+                AppLogger.w("Translator", "Ignoring non-English cached tag EN entry: '$tag' -> '$cached'")
+            }
         } else if (sourceLang == TranslateLanguage.ENGLISH) {
             TagTranslationCache.getTranslation(tag, targetLang)?.let { return it }
         }
         val translated = runCatching {
             client.translate(tag.toSentenceCaseIfAllCaps()).await().lowercase().trim()
+        }.onFailure { err ->
+            AppLogger.w("Translator", "ML Kit tag translate failed for '$tag' ($sourceLang->$targetLang)", err)
         }.getOrDefault(tag.lowercase().trim())
 
         if (targetLang == TranslateLanguage.ENGLISH) {
-            TagTranslationCache.addTranslation(context, translated, sourceLang, tag.lowercase().trim())
+            if (!hasNonEnglishLetters(translated) && translated.isNotBlank()) {
+                TagTranslationCache.addTranslation(context, translated, sourceLang, tag.lowercase().trim())
+            } else {
+                AppLogger.w("Translator", "Tag '$tag' ($sourceLang->en) remained non-English: '$translated'")
+            }
         } else if (sourceLang == TranslateLanguage.ENGLISH) {
             TagTranslationCache.addTranslation(context, tag.lowercase().trim(), targetLang, translated)
         }
@@ -673,6 +1131,7 @@ object RecipeTranslator {
             val lang = languageIdentifier.identifyLanguage(text).await()
             if (lang == "und") null else lang
         } catch (e: Exception) {
+            AppLogger.w("Translator", "identifyLanguage failed for sample len=${text.length}", e)
             null
         }
     }
@@ -840,5 +1299,314 @@ object RecipeTranslator {
         }
 
         return translated
+    }
+
+    /**
+     * Переводит поисковый запрос облачного каталога на английский язык (локально,
+     * без траты серверных ИИ-квот). При [useAi] = true использует клиентский ИИ
+     * (прямой Gemini API или локальную нейросеть HY-MT).
+     */
+    suspend fun translateSearchQueryToEnglish(
+        context: Context,
+        query: String,
+        useAi: Boolean = false
+    ): SearchQueryTranslationResult = withContext(Dispatchers.Default) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank() || !hasNonEnglishLetters(trimmed)) {
+            return@withContext SearchQueryTranslationResult(
+                original = trimmed,
+                translated = trimmed,
+                didTranslate = false,
+                needsAiRetry = false
+            )
+        }
+
+        val cacheKey = "${if (useAi) "ai" else "std"}:${trimmed.lowercase()}"
+        searchQueryCache[cacheKey]?.let { cached ->
+            if (!hasNonEnglishLetters(cached)) {
+                return@withContext SearchQueryTranslationResult(
+                    original = trimmed,
+                    translated = cached,
+                    didTranslate = true,
+                    needsAiRetry = false
+                )
+            }
+        }
+        if (!useAi) {
+            searchQueryCache["ai:${trimmed.lowercase()}"]?.let { cachedAi ->
+                if (!hasNonEnglishLetters(cachedAi)) {
+                    return@withContext SearchQueryTranslationResult(
+                        original = trimmed,
+                        translated = cachedAi,
+                        didTranslate = true,
+                        needsAiRetry = false
+                    )
+                }
+            }
+        }
+
+        val hyDownloaded = HyTranslationModelManager.isModelDownloaded(context)
+
+        if (useAi) {
+            val hasGeminiKey = GeminiApiService.isDirectKeyConfigured(context)
+            if (!hasGeminiKey && !hyDownloaded) {
+                throw AiTranslationUnavailableException(
+                    com.aetnox.cooking.ui.util.AppLocaleManager.tr(
+                        "ИИ-переводчик недоступен: скачайте локальную ИИ-модель HY-MT или укажите ключ Gemini API в Настройках.",
+                        "AI translation is unavailable: download the local HY-MT AI model or configure a Gemini API key in Settings."
+                    )
+                )
+            }
+            if (hasGeminiKey) {
+                val aiQuery = runCatching {
+                    GeminiApiService.translateSearchQueryToEnglish(context, trimmed)
+                }.onFailure { err ->
+                    AppLogger.w("Translator", "Gemini search query translate failed for '$trimmed'", err)
+                }.getOrNull()
+                if (!aiQuery.isNullOrBlank() && !hasNonEnglishLetters(aiQuery)) {
+                    val clean = aiQuery.trim()
+                    searchQueryCache["ai:${trimmed.lowercase()}"] = clean
+                    AppLogger.i("Translator", "Gemini search query ok: '$trimmed' -> '$clean'")
+                    return@withContext SearchQueryTranslationResult(
+                        original = trimmed,
+                        translated = clean,
+                        didTranslate = true,
+                        needsAiRetry = false
+                    )
+                }
+            }
+        }
+
+        val mode = HyTranslationModelManager.getEngineMode(context)
+        if ((useAi || mode == TranslationEngineMode.QUALITY_HY_MT) && hyDownloaded && HyMtNativeEngine.isAvailable()) {
+            val modelPath = HyTranslationModelManager.getModelFile(context).absolutePath
+            val prompt = "Translate this culinary recipe search query into English (1-5 keywords only, plain English, no comments):\n$trimmed\n\nTranslation:\n"
+            val rawHy = runCatching {
+                HyMtNativeEngine.translate(modelPath, prompt, 48)
+            }.onFailure { err ->
+                AppLogger.w("Translator", "HY-MT search query failed for '$trimmed'", err)
+            }.getOrNull()
+            val cleanHy = rawHy
+                ?.lines()
+                ?.firstOrNull { it.isNotBlank() }
+                ?.trim()
+                ?.trim('"', '\'', '.', ' ')
+            if (!cleanHy.isNullOrBlank() && !hasNonEnglishLetters(cleanHy)) {
+                searchQueryCache[cacheKey] = cleanHy
+                AppLogger.i("Translator", "HY-MT search query ok: '$trimmed' -> '$cleanHy'")
+                return@withContext SearchQueryTranslationResult(
+                    original = trimmed,
+                    translated = cleanHy,
+                    didTranslate = true,
+                    needsAiRetry = false
+                )
+            }
+        }
+
+        val sourceLang = if (cyrillicRegex.containsMatchIn(trimmed)) {
+            TranslateLanguage.RUSSIAN
+        } else {
+            val detected = identifyLanguage(trimmed)
+            detected?.let { TranslateLanguage.fromLanguageTag(it) }
+                ?.takeIf { it != TranslateLanguage.ENGLISH }
+                ?: TranslateLanguage.RUSSIAN
+        }
+
+        val options = TranslatorOptions.Builder()
+            .setSourceLanguage(sourceLang)
+            .setTargetLanguage(TranslateLanguage.ENGLISH)
+            .build()
+        val client = Translation.getClient(options)
+        val translated = try {
+            client.downloadModelIfNeeded().await()
+            runCatching { client.translate(trimmed.toSentenceCaseIfAllCaps()).await().trim() }
+                .onFailure { err -> AppLogger.w("Translator", "ML Kit search query failed for '$trimmed'", err) }
+                .getOrDefault(trimmed)
+        } catch (e: Exception) {
+            AppLogger.w("Translator", "ML Kit downloadModelIfNeeded failed for search query '$trimmed'", e)
+            trimmed
+        } finally {
+            client.close()
+        }
+
+        val cleanOut = translated.trim()
+        val ok = cleanOut.isNotBlank() && !hasNonEnglishLetters(cleanOut)
+        if (ok) {
+            searchQueryCache["std:${trimmed.lowercase()}"] = cleanOut
+            AppLogger.d("Translator", "ML Kit search query ok: '$trimmed' -> '$cleanOut'")
+            return@withContext SearchQueryTranslationResult(
+                original = trimmed,
+                translated = cleanOut,
+                didTranslate = true,
+                needsAiRetry = false
+            )
+        }
+
+        AppLogger.w("Translator", "Search query '$trimmed' remained non-English: '$cleanOut'")
+        return@withContext SearchQueryTranslationResult(
+            original = trimmed,
+            translated = trimmed,
+            didTranslate = false,
+            needsAiRetry = true
+        )
+    }
+
+    /**
+     * Переводит все поля рецепта для предпросмотра из облака В ПАМЯТИ, не сохраняя его в локальную БД.
+     * Корректно обрабатывает рецепты со смешанными языками (например EN название/теги/ингредиенты + RU шаги).
+     */
+    suspend fun translatePreviewRecipe(
+        context: Context,
+        source: RecipeWithDetails,
+        targetLanguage: String,
+        forceAi: Boolean = false
+    ): Result<RecipeWithDetails> = runCatching {
+        val cleanTarget = TranslateLanguage.fromLanguageTag(targetLanguage) ?: targetLanguage
+        val sortedOriginalSteps = source.steps.sortedBy { it.stepNumber }
+        val migratedSteps = sortedOriginalSteps.map { step ->
+            val migrated = com.aetnox.cooking.domain.parser.StepTokenParser.migrateStepTokensToRefIds(
+                step.instructionText,
+                source.ingredients
+            )
+            if (migrated != step.instructionText) step.copy(instructionText = migrated) else step
+        }
+        val migratedSource = source.copy(steps = migratedSteps)
+
+        val foreignLang = detectRecipeForeignLanguage(migratedSource, cleanTarget)
+        val hasUnitToNormalize = listOf(source.recipe.yieldUnit)
+            .plus(source.ingredients.flatMap { listOf(it.unit, it.selectedUnit) })
+            .any { u ->
+                val mapped = translateCulinaryUnit(u, cleanTarget)
+                mapped != null && mapped != u.trim()
+            }
+        if (foreignLang == null && !hasUnitToNormalize) {
+            AppLogger.d("Translator", "Preview translate skipped: all fields already in '$cleanTarget' for '${source.recipe.title}'")
+            return@runCatching source
+        }
+
+        val batch = if (forceAi) {
+            val hasGeminiKey = GeminiApiService.isDirectKeyConfigured(context)
+            val hyDownloaded = HyTranslationModelManager.isModelDownloaded(context)
+            if (!hasGeminiKey && !hyDownloaded) {
+                throw AiTranslationUnavailableException(
+                    com.aetnox.cooking.ui.util.AppLocaleManager.tr(
+                        "ИИ-переводчик недоступен: скачайте локальную ИИ-модель HY-MT или укажите ключ Gemini API в Настройках.",
+                        "AI translation is unavailable: download the local HY-MT AI model or configure a Gemini API key in Settings."
+                    )
+                )
+            }
+            if (hasGeminiKey) {
+                AppLogger.i("Translator", "Preview translate via Gemini API to '$cleanTarget' for '${source.recipe.title}' (foreignLang=$foreignLang)")
+                runCatching {
+                    GeminiApiService.translateFullRecipeFields(
+                        context = context,
+                        title = source.recipe.title,
+                        description = source.recipe.description,
+                        yieldUnit = source.recipe.yieldUnit,
+                        ingredients = source.ingredients.map { it.name },
+                        ingredientUnits = source.ingredients.map { it.unit },
+                        ingredientSelectedUnits = source.ingredients.map { it.selectedUnit.ifBlank { it.unit } },
+                        ingredientNotes = source.ingredients.map { it.note },
+                        ingredientGroups = source.ingredients.map { it.groupName },
+                        steps = migratedSteps.map { it.instructionText },
+                        tags = source.tags.map { it.name },
+                        chefHeatingType = source.recipe.chefHeatingType,
+                        chefTemperature = source.recipe.chefTemperature,
+                        chefTiming = source.recipe.chefTiming,
+                        chefReadinessSign = source.recipe.chefReadinessSign,
+                        notes = source.recipe.notes,
+                        postCookNote = source.recipe.postCookNote,
+                        rawNotes = source.recipe.rawNotes,
+                        targetLanguageCode = cleanTarget
+                    )
+                }.getOrElse { err ->
+                    AppLogger.w("Translator", "Gemini preview translate failed, hyDownloaded=$hyDownloaded", err)
+                    if (hyDownloaded) {
+                        translateRecipeBatch(
+                            context = context,
+                            recipe = source.recipe,
+                            ingredients = source.ingredients,
+                            steps = migratedSteps,
+                            tags = source.tags.map { it.name },
+                            targetLanguage = cleanTarget,
+                            forceHyMt = true
+                        )
+                    } else {
+                        throw err
+                    }
+                }
+            } else {
+                AppLogger.i("Translator", "Preview translate via HY-MT to '$cleanTarget' for '${source.recipe.title}' (foreignLang=$foreignLang)")
+                translateRecipeBatch(
+                    context = context,
+                    recipe = source.recipe,
+                    ingredients = source.ingredients,
+                    steps = migratedSteps,
+                    tags = source.tags.map { it.name },
+                    targetLanguage = cleanTarget,
+                    forceHyMt = true
+                )
+            }
+        } else {
+            AppLogger.i("Translator", "Preview translate (foreign=$foreignLang -> $cleanTarget) for '${source.recipe.title}'")
+            translateRecipeBatch(
+                context = context,
+                recipe = source.recipe,
+                ingredients = source.ingredients,
+                steps = migratedSteps,
+                tags = source.tags.map { it.name },
+                targetLanguage = cleanTarget,
+                forceHyMt = false
+            )
+        }
+
+        val translatedIngredients = source.ingredients.mapIndexed { idx, ing ->
+            val translatedUnit = batch.ingredientUnitsEn.getOrNull(idx)?.takeIf { it.isNotBlank() }
+                ?: translateCulinaryUnit(ing.unit, cleanTarget)
+                ?: ing.unit
+            val rawSel = ing.selectedUnit.ifBlank { ing.unit }
+            val translatedSelUnit = batch.ingredientSelectedUnitsEn.getOrNull(idx)?.takeIf { it.isNotBlank() }
+                ?: translateCulinaryUnit(rawSel, cleanTarget)
+                ?: translatedUnit
+            ing.copy(
+                name = batch.ingredientsEn.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: ing.name,
+                unit = translatedUnit,
+                selectedUnit = translatedSelUnit,
+                note = if (ing.note.isBlank()) "" else (batch.ingredientNotesEn.getOrNull(idx) ?: ing.note),
+                groupName = if (ing.groupName.isBlank()) "" else (batch.ingredientGroupsEn.getOrNull(idx) ?: ing.groupName)
+            )
+        }
+        val translatedSteps = migratedSteps.mapIndexed { idx, step ->
+            step.copy(
+                instructionText = batch.stepsEn.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: step.instructionText
+            )
+        }
+        val translatedTags = source.tags.mapIndexed { idx, tag ->
+            TagEntity(
+                id = tag.id,
+                name = batch.tagsEn.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: tag.name
+            )
+        }
+        val translatedYieldUnit = batch.yieldUnitEn.ifBlank {
+            translateCulinaryUnit(source.recipe.yieldUnit, cleanTarget) ?: source.recipe.yieldUnit
+        }
+
+        source.copy(
+            recipe = source.recipe.copy(
+                title = batch.titleEn.ifBlank { source.recipe.title },
+                description = if (source.recipe.description.isBlank()) "" else batch.descriptionEn,
+                yieldUnit = translatedYieldUnit,
+                chefHeatingType = if (source.recipe.chefHeatingType.isBlank()) "" else batch.chefHeatingTypeEn,
+                chefTemperature = if (source.recipe.chefTemperature.isBlank()) "" else batch.chefTemperatureEn,
+                chefTiming = if (source.recipe.chefTiming.isBlank()) "" else batch.chefTimingEn,
+                chefReadinessSign = if (source.recipe.chefReadinessSign.isBlank()) "" else batch.chefReadinessSignEn,
+                notes = if (source.recipe.notes.isBlank()) "" else batch.notesEn,
+                postCookNote = if (source.recipe.postCookNote.isBlank()) "" else batch.postCookNoteEn,
+                rawNotes = if (source.recipe.rawNotes.isBlank()) "" else batch.rawNotesEn
+            ),
+            ingredients = translatedIngredients,
+            steps = translatedSteps,
+            tags = translatedTags
+        )
     }
 }

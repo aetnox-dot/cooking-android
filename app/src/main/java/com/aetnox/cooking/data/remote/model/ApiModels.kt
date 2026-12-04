@@ -510,7 +510,9 @@ data class RecipeSearchResponse(
     @SerialName("page") val page: Int = 0,
     @SerialName("relaxed") val relaxed: Boolean = false,
     @SerialName("has_more") val hasMore: Boolean = false,
-    @SerialName("results") val results: List<RecipeMeta> = emptyList()
+    @SerialName("results") val results: List<RecipeMeta> = emptyList(),
+    @kotlinx.serialization.Transient val translatedQuery: String? = null,
+    @kotlinx.serialization.Transient val translationNeedsAiRetry: Boolean = false
 )
 
 // --- ИИ Диалоговый поиск рецептов ---

@@ -2,6 +2,7 @@ package com.aetnox.cooking.ui.component
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -46,7 +47,9 @@ import com.aetnox.cooking.ui.theme.AlertDialog
 import com.aetnox.cooking.ui.theme.Button
 import com.aetnox.cooking.ui.theme.NdTokens
 import com.aetnox.cooking.ui.theme.TextButton
-import com.aetnox.cooking.ui.theme.cookinSpringPopIn
+import com.aetnox.cooking.ui.theme.cookinCollapseOut
+import com.aetnox.cooking.ui.theme.cookinExpandIn
+import com.aetnox.cooking.ui.theme.expressivePress
 import com.aetnox.cooking.ui.theme.isNothingTheme
 import com.aetnox.cooking.ui.util.AppLocaleManager
 import java.text.SimpleDateFormat
@@ -257,9 +260,15 @@ fun ServerStatusBanner(
     val hasMaintenance = startupState.isMaintenance || downModules.isNotEmpty()
     val activeAnn = startupState.activeAnnouncement
     val hasUnreadActiveAnn = activeAnn != null && notifications.any { it.id == activeAnn.id && !it.isRead }
+    val showBanner = hasMaintenance || hasUnreadActiveAnn
 
-    if (!hasMaintenance && !hasUnreadActiveAnn) return
-
+    AnimatedVisibility(
+        visible = showBanner,
+        enter = cookinExpandIn(),
+        exit = cookinCollapseOut(),
+        modifier = modifier
+    ) {
+    if (showBanner) {
     val nothing = isNothingTheme
     val isWarning = hasMaintenance || activeAnn?.type.equals("warning", ignoreCase = true)
     val accentColor = when {
@@ -306,9 +315,10 @@ fun ServerStatusBanner(
         shape = RoundedCornerShape(if (nothing) NdTokens.InnerRadius else 16.dp),
         color = containerColor,
         border = border,
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)
+            .expressivePress(pressedScale = 0.98f)
             .clickable(onClick = onOpenMessages)
     ) {
         Row(
@@ -362,6 +372,8 @@ fun ServerStatusBanner(
                 )
             }
         }
+    }
+    }
     }
 }
 
@@ -431,7 +443,6 @@ fun SoftUpdateDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.cookinSpringPopIn(),
         shape = if (nothing) RoundedCornerShape(24.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
         containerColor = if (nothing) MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         tonalElevation = if (nothing) 0.dp else androidx.compose.material3.AlertDialogDefaults.TonalElevation,

@@ -1,6 +1,7 @@
 package com.aetnox.cooking.ui.component
 
 import com.aetnox.cooking.ui.theme.cookinSharedOverlay
+import com.aetnox.cooking.ui.theme.expressivePress
 import com.aetnox.cooking.ui.theme.recipeChromeMotion
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -111,18 +112,20 @@ fun ActiveCookingTicker(
                     val session = sessionsList.getOrNull(page) ?: return@HorizontalPager
                     val runningTimers = session.activeTimers.values.filter { it.isRunning || it.isFinished }
                     val activeTimer = runningTimers.firstOrNull { it.isRunning } ?: runningTimers.firstOrNull()
+                    val isNothing = isNothingTheme
 
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .expressivePress(pressedScale = 0.97f)
                             .clickable { onNavigateToCookMode(session.recipeId, session.recipeTitle) },
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer
                         ),
                         shape = RoundedCornerShape(NdTokens.CardRadius),
-                        border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-                        elevation = CardDefaults.cardElevation(defaultElevation = if (isNothingTheme) 0.dp else 4.dp)
+                        border = if (isNothing) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                        elevation = CardDefaults.cardElevation(defaultElevation = if (isNothing) 0.dp else 4.dp)
                     ) {
                         Row(
                             modifier = Modifier
@@ -178,10 +181,26 @@ fun ActiveCookingTicker(
 
                             // TIMER TICKER CHIP
                             activeTimer?.let { timer ->
+                                val chipBg by androidx.compose.animation.animateColorAsState(
+                                    targetValue = if (timer.isFinished) MaterialTheme.colorScheme.errorContainer
+                                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                    label = "tickerChipBg"
+                                )
+                                val chipIconTint by androidx.compose.animation.animateColorAsState(
+                                    targetValue = if (timer.isFinished) MaterialTheme.colorScheme.onErrorContainer
+                                    else if (isNothing) NdTokens.AccentRed
+                                    else MaterialTheme.colorScheme.primary,
+                                    label = "tickerChipIconTint"
+                                )
+                                val chipTextColor by androidx.compose.animation.animateColorAsState(
+                                    targetValue = if (timer.isFinished) MaterialTheme.colorScheme.onErrorContainer
+                                    else MaterialTheme.colorScheme.onSurface,
+                                    label = "tickerChipTextColor"
+                                )
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (timer.isFinished) MaterialTheme.colorScheme.errorContainer
-                                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                    color = chipBg,
+                                    border = if (isNothing) BorderStroke(1.dp, if (timer.isFinished || timer.isRunning) NdTokens.AccentRed.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant) else null,
                                     modifier = Modifier.padding(horizontal = 6.dp)
                                 ) {
                                     Row(
@@ -191,17 +210,15 @@ fun ActiveCookingTicker(
                                         Icon(
                                             imageVector = Icons.Default.Timer,
                                             contentDescription = null,
-                                            tint = if (timer.isFinished) MaterialTheme.colorScheme.onErrorContainer
-                                            else MaterialTheme.colorScheme.primary,
+                                            tint = chipIconTint,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = if (timer.isFinished) AppLocaleManager.tr("Готово!", "Done!") else StepTimerParser.formatTime(timer.secondsRemaining),
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                             fontWeight = FontWeight.Bold,
-                                            color = if (timer.isFinished) MaterialTheme.colorScheme.onErrorContainer
-                                            else MaterialTheme.colorScheme.onSurface
+                                            color = chipTextColor
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         IconButton(
@@ -242,20 +259,28 @@ fun ActiveCookingTicker(
 
                 if (sessionsList.size > 1) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         sessionsList.indices.forEach { index ->
                             val isSelected = pagerState.currentPage == index
-                            Surface(
-                                shape = CircleShape,
-                                color = if (isSelected) {
+                            val dotWidth by androidx.compose.animation.core.animateDpAsState(
+                                targetValue = if (isSelected) 14.dp else 5.dp,
+                                label = "tickerDotWidth"
+                            )
+                            val dotColor by androidx.compose.animation.animateColorAsState(
+                                targetValue = if (isSelected) {
                                     if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary
                                 } else MaterialTheme.colorScheme.outlineVariant,
+                                label = "tickerDotColor"
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = dotColor,
                                 modifier = Modifier
                                     .padding(horizontal = 3.dp)
-                                    .size(4.dp)
+                                    .size(width = dotWidth, height = 5.dp)
                             ) {}
                         }
                     }

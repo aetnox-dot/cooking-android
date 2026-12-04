@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -42,7 +43,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -100,7 +101,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun BackupScreen(
     viewModel: BackupViewModel,
@@ -189,6 +190,11 @@ fun BackupScreen(
 
     var selectedSettingsTab by rememberSaveable { mutableIntStateOf(SettingsSection.ACCOUNT.id) }
     var expandedCompactSection by rememberSaveable { mutableStateOf<Int?>(null) }
+    var settingsSearchQuery by rememberSaveable { mutableStateOf("") }
+    var scrollToSectionRequest by remember { mutableStateOf<Int?>(null) }
+    val settingsSearchResults = remember(settingsSearchQuery, AppLocaleManager.isEnglish) {
+        SettingsSearchRegistry.search(settingsSearchQuery)
+    }
 
     var keyInputText by rememberSaveable { mutableStateOf("") }
     var cloudRecipeIdInputText by rememberSaveable { mutableStateOf("") }
@@ -206,14 +212,6 @@ fun BackupScreen(
 
     val isOnline by NetworkObserver.observeNetwork(context)
         .collectAsState(initial = NetworkObserver.isOnline(context))
-
-    val activeCloudSection = (windowLayout.isMediumOrWider && selectedSettingsTab == SettingsSection.CLOUD_JSON.id) ||
-        (!windowLayout.isMediumOrWider && expandedCompactSection == SettingsSection.CLOUD_JSON.id)
-    LaunchedEffect(activeCloudSection) {
-        if (activeCloudSection && uiState.cloudBackupInfo == null && !uiState.isLoadingCloudBackupStatus) {
-            viewModel.refreshCloudBackupStatus(context)
-        }
-    }
 
     val onRequestDriveAuth: () -> Unit = {
         val activity = context as? Activity
@@ -295,7 +293,11 @@ fun BackupScreen(
     }
 
     val renderStatusBanners: @Composable () -> Unit = {
-        if (!isOnline) {
+        AnimatedVisibility(
+            visible = !isOnline,
+            enter = cookinExpandIn(),
+            exit = cookinCollapseOut()
+        ) {
             AdaptiveCard(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
@@ -317,29 +319,41 @@ fun BackupScreen(
             }
         }
 
-        uiState.message?.let { msg ->
-            AdaptiveCard(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-            ) {
-                Text(
-                    text = msg,
-                    modifier = Modifier.padding(12.dp),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
+        AnimatedVisibility(
+            visible = uiState.message != null,
+            enter = cookinExpandIn(),
+            exit = cookinCollapseOut()
+        ) {
+            uiState.message?.let { msg ->
+                AdaptiveCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                ) {
+                    Text(
+                        text = msg,
+                        modifier = Modifier.padding(12.dp),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
             }
         }
 
-        uiState.error?.let { err ->
-            AdaptiveCard(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-            ) {
-                Text(
-                    text = err,
-                    modifier = Modifier.padding(12.dp),
-                    color = MaterialTheme.colorScheme.onErrorContainer
-                )
+        AnimatedVisibility(
+            visible = uiState.error != null,
+            enter = cookinExpandIn(),
+            exit = cookinCollapseOut()
+        ) {
+            uiState.error?.let { err ->
+                AdaptiveCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                ) {
+                    Text(
+                        text = err,
+                        modifier = Modifier.padding(12.dp),
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
             }
         }
     }
@@ -371,21 +385,44 @@ fun BackupScreen(
 
         if (windowLayout.isMediumOrWider) {
             val railListState = rememberLazyListState()
-            val railWidth = if (windowLayout.isCompactHeight) 236.dp else 284.dp
+            val railWidth = if (windowLayout.isCompactHeight) 256.dp else 304.dp
 
             Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .imePadding()
             ) {
-                LazyColumn(
-                    state = railListState,
+                Column(
                     modifier = Modifier
                         .width(railWidth)
-                        .fillMaxHeight(),
-                    contentPadding = PaddingValues(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .fillMaxHeight()
                 ) {
+                    SettingsSearchBar(
+                        query = settingsSearchQuery,
+                        onQueryChange = { settingsSearchQuery = it },
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 6.dp)
+                    )
+
+                    if (settingsSearchQuery.isNotBlank()) {
+                        SettingsSearchResults(
+                            query = settingsSearchQuery,
+                            results = settingsSearchResults,
+                            onSelectItem = { item ->
+                                selectedSettingsTab = item.section.id
+                                expandedCompactSection = item.section.id
+                                settingsSearchQuery = ""
+                            },
+                            onQuickQuery = { settingsSearchQuery = it },
+                            bottomPadding = 24.dp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        LazyColumn(
+                            state = railListState,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                     sectionsByGroup.forEach { (group, sections) ->
                         item(key = "rail_group_${group.name}") {
                             Text(
@@ -409,27 +446,44 @@ fun BackupScreen(
                                 dnsMode = dnsMode,
                                 thinkingMode = thinkingMode
                             )
-                            val bg = when {
-                                selected && isNothingTheme -> NdTokens.AccentRed.copy(alpha = 0.16f)
-                                selected -> MaterialTheme.colorScheme.primaryContainer
-                                isNothingTheme -> Color(0xFF141414)
-                                else -> MaterialTheme.colorScheme.surfaceContainerLow
-                            }
-                            val fg = when {
-                                selected && isNothingTheme -> NdTokens.AccentRed
-                                selected -> MaterialTheme.colorScheme.onPrimaryContainer
-                                else -> MaterialTheme.colorScheme.onSurface
-                            }
-                            val subFg = when {
-                                selected && isNothingTheme -> NdTokens.AccentRed.copy(alpha = 0.8f)
-                                selected -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                            val borderColor = when {
-                                selected && isNothingTheme -> NdTokens.AccentRed.copy(alpha = 0.65f)
-                                selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            }
+                            val railColorSpec = MaterialTheme.motionScheme.fastEffectsSpec<Color>()
+                            val bg by animateColorAsState(
+                                targetValue = when {
+                                    selected && isNothingTheme -> NdTokens.AccentRed.copy(alpha = 0.16f)
+                                    selected -> MaterialTheme.colorScheme.primaryContainer
+                                    isNothingTheme -> Color(0xFF141414)
+                                    else -> MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                animationSpec = railColorSpec,
+                                label = "railBg_${section.id}"
+                            )
+                            val fg by animateColorAsState(
+                                targetValue = when {
+                                    selected && isNothingTheme -> NdTokens.AccentRed
+                                    selected -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
+                                animationSpec = railColorSpec,
+                                label = "railFg_${section.id}"
+                            )
+                            val subFg by animateColorAsState(
+                                targetValue = when {
+                                    selected && isNothingTheme -> NdTokens.AccentRed.copy(alpha = 0.8f)
+                                    selected -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                animationSpec = railColorSpec,
+                                label = "railSubFg_${section.id}"
+                            )
+                            val borderColor by animateColorAsState(
+                                targetValue = when {
+                                    selected && isNothingTheme -> NdTokens.AccentRed.copy(alpha = 0.65f)
+                                    selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                },
+                                animationSpec = railColorSpec,
+                                label = "railBorder_${section.id}"
+                            )
                             Surface(
                                 onClick = {
                                     selectedSettingsTab = section.id
@@ -473,6 +527,8 @@ fun BackupScreen(
                     item(key = "rail_bottom_spacer") {
                         Spacer(modifier = Modifier.height(16.dp))
                     }
+                }
+                }
                 }
 
                 AdaptiveDivider(
@@ -535,6 +591,28 @@ fun BackupScreen(
             val compactListState = rememberLazyListState()
             val bottomPadding = if (onNavigateBack == null && !windowLayout.useNavRail) 112.dp else 24.dp
 
+            LaunchedEffect(scrollToSectionRequest) {
+                val targetId = scrollToSectionRequest ?: return@LaunchedEffect
+                val hasBanner = !isOnline || uiState.message != null || uiState.error != null
+                var itemIndex = if (hasBanner) 1 else 0
+                var foundIndex: Int? = null
+                for ((_, sections) in sectionsByGroup) {
+                    itemIndex += 1 // group header
+                    for (sec in sections) {
+                        if (sec.id == targetId) {
+                            foundIndex = itemIndex
+                            break
+                        }
+                        itemIndex += 1
+                    }
+                    if (foundIndex != null) break
+                }
+                if (foundIndex != null) {
+                    compactListState.animateScrollToItem(foundIndex)
+                }
+                scrollToSectionRequest = null
+            }
+
             LaunchedEffect(expandedCompactSection) {
                 val targetId = expandedCompactSection ?: return@LaunchedEffect
                 val targetKey = "compact_sec_$targetId"
@@ -547,14 +625,47 @@ fun BackupScreen(
                 }
             }
 
-            LazyColumn(
-                state = compactListState,
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .imePadding(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPadding),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .imePadding()
             ) {
+                if (onNavigateBack == null) {
+                    Text(
+                        text = if (isNothingTheme) AppLocaleManager.tr("НАСТРОЙКИ", "SETTINGS") else AppLocaleManager.tr("Настройки", "Settings"),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp)
+                    )
+                }
+
+                SettingsSearchBar(
+                    query = settingsSearchQuery,
+                    onQueryChange = { settingsSearchQuery = it },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+
+                if (settingsSearchQuery.isNotBlank()) {
+                    SettingsSearchResults(
+                        query = settingsSearchQuery,
+                        results = settingsSearchResults,
+                        onSelectItem = { item ->
+                            expandedCompactSection = item.section.id
+                            selectedSettingsTab = item.section.id
+                            scrollToSectionRequest = item.section.id
+                            settingsSearchQuery = ""
+                        },
+                        onQuickQuery = { settingsSearchQuery = it },
+                        bottomPadding = bottomPadding,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    LazyColumn(
+                        state = compactListState,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPadding),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                 if (!isOnline || uiState.message != null || uiState.error != null) {
                     item(key = "compact_status_banners") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -589,19 +700,47 @@ fun BackupScreen(
                         )
                         val chevronRotation by animateFloatAsState(
                             targetValue = if (isExpanded) 180f else 0f,
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
                             label = "settingsChevron_${section.id}"
                         )
-                        val cardBg = if (isExpanded) {
-                            if (isNothingTheme) Color(0xFF141414) else MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            if (isNothingTheme) Color(0xFF111111) else MaterialTheme.colorScheme.surfaceContainerLow
-                        }
-                        val cardBorder = if (isExpanded) {
-                            BorderStroke(
-                                1.dp,
+                        val accColorSpec = MaterialTheme.motionScheme.fastEffectsSpec<Color>()
+                        val cardBg by animateColorAsState(
+                            targetValue = if (isExpanded) {
+                                if (isNothingTheme) Color(0xFF141414) else MaterialTheme.colorScheme.surfaceContainerHigh
+                            } else {
+                                if (isNothingTheme) Color(0xFF111111) else MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            animationSpec = accColorSpec,
+                            label = "accCardBg_${section.id}"
+                        )
+                        val cardBorderColor by animateColorAsState(
+                            targetValue = if (isExpanded) {
                                 if (isNothingTheme) NdTokens.AccentRed.copy(alpha = 0.55f)
                                 else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                            )
+                            } else {
+                                if (isNothingTheme) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                else Color.Transparent
+                            },
+                            animationSpec = accColorSpec,
+                            label = "accBorder_${section.id}"
+                        )
+                        val iconBoxBg by animateColorAsState(
+                            targetValue = if (isExpanded) {
+                                if (isNothingTheme) NdTokens.AccentRed.copy(alpha = 0.16f)
+                                else MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                            },
+                            animationSpec = accColorSpec,
+                            label = "accIconBg_${section.id}"
+                        )
+                        val iconTint by animateColorAsState(
+                            targetValue = if (isExpanded && isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary,
+                            animationSpec = accColorSpec,
+                            label = "accIconTint_${section.id}"
+                        )
+                        val cardBorder = if (isExpanded || isNothingTheme) {
+                            BorderStroke(1.dp, cardBorderColor)
                         } else null
 
                         AdaptiveCard(
@@ -626,20 +765,13 @@ fun BackupScreen(
                                         modifier = Modifier
                                             .size(38.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(
-                                                if (isExpanded) {
-                                                    if (isNothingTheme) NdTokens.AccentRed.copy(alpha = 0.16f)
-                                                    else MaterialTheme.colorScheme.primaryContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                                                }
-                                            ),
+                                            .background(iconBoxBg),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = section.icon,
                                             contentDescription = null,
-                                            tint = if (isExpanded && isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary,
+                                            tint = iconTint,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -692,6 +824,8 @@ fun BackupScreen(
                                 }
                             }
                         }
+                    }
+                }
                     }
                 }
             }
@@ -959,7 +1093,7 @@ fun BackupScreen(
                                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                 }
                             }
-                            HorizontalDivider()
+                            AdaptiveDivider()
                         }
 
                         items(filteredLangs) { langCode ->

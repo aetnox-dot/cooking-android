@@ -382,6 +382,239 @@ object GeminiApiService {
         textParts
     }
 
+    fun isDirectKeyConfigured(context: Context): Boolean {
+        if (com.aetnox.cooking.domain.net.ExperimentalSettingsManager.isAiDisabled(context)) return false
+        return GeminiSettingsManager.getSettings(context).apiKey.isNotBlank()
+    }
+
+    /**
+     * Общий прямой вызов Gemini API с произвольным prompt и опциональным JSON-режимом.
+     */
+    private suspend fun executePrompt(
+        context: Context,
+        prompt: String,
+        expectJson: Boolean,
+        temperature: Double = 0.15,
+        maxOutputTokens: Int = 2048
+    ): String = withContext(Dispatchers.IO) {
+        if (com.aetnox.cooking.domain.net.ExperimentalSettingsManager.isAiDisabled(context)) {
+            throw IllegalStateException("ИИ полностью отключен в экспериментальных настройках.")
+        }
+        val settings = GeminiSettingsManager.getSettings(context)
+        val apiKey = settings.apiKey.trim().ifBlank {
+            throw IllegalArgumentException("API-ключ Gemini не указан! Введите его в Настройках.")
+        }
+
+        val payload = GeminiRequest(
+            contents = listOf(GeminiContent(parts = listOf(GeminiPart(text = prompt)))),
+            generationConfig = GenerationConfig(
+                temperature = temperature,
+                responseMimeType = if (expectJson) "application/json" else null,
+                maxOutputTokens = maxOutputTokens
+            )
+        )
+
+        val requestJsonStr = json.encodeToString(GeminiRequest.serializer(), payload)
+        val baseUrlRaw = settings.customBaseUrl.removeSuffix("/")
+        val baseUrl = baseUrlRaw.toHttpUrlOrNull()
+            ?: throw IllegalStateException("Некорректный URL провайдера: '$baseUrlRaw'. Исправьте его в Настройках.")
+        val model = settings.model.ifBlank { GeminiSettingsManager.DEFAULT_MODEL }
+        val endpointUrl = baseUrl.newBuilder()
+            .addPathSegments("v1beta/models/$model:generateContent")
+            .build()
+
+        val request = Request.Builder()
+            .url(endpointUrl)
+            .addHeader("x-goog-api-key", apiKey)
+            .post(requestJsonStr.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        val client = createOkHttpClient(context)
+        val responseText = client.newCall(request).execute().use { response ->
+            val bodyStr = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val errorMsg = try {
+                    val errResp = json.decodeFromString<GeminiResponse>(bodyStr)
+                    errResp.error?.message ?: "HTTP ${response.code}: ${response.message}"
+                } catch (_: Exception) {
+                    "HTTP ${response.code}: $bodyStr"
+                }
+                throw IllegalStateException("Ошибка Gemini API: $errorMsg")
+            }
+            bodyStr
+        }
+
+        val geminiResp = json.decodeFromString<GeminiResponse>(responseText)
+        val allParts = geminiResp.candidates?.firstOrNull()?.content?.parts.orEmpty()
+        val answerParts = allParts.filter { (it.thought != true) && !it.text.isNullOrBlank() }
+        val textParts = answerParts.ifEmpty { allParts.filter { !it.text.isNullOrBlank() } }
+            .mapNotNull { it.text }
+            .joinToString("\n")
+            .trim()
+        if (textParts.isBlank()) {
+            throw IllegalStateException("ИИ вернул пустой ответ")
+        }
+        if (expectJson) cleanMarkdownJson(textParts) else textParts
+    }
+
+    /**
+     * Клиентский ИИ-перевод полей рецепта (название, описание, теги, ингредиенты) на английский язык
+     * перед выгрузкой в облако (используется как fallback, если локальный ML Kit не перевёл редкие слова).
+     */
+    suspend fun translateRecipeIndexToEnglish(
+        context: Context,
+        title: String,
+        description: String,
+        ingredientNames: List<String>,
+        tags: List<String>
+    ): com.aetnox.cooking.data.remote.model.RecipeSearchIndexDto {
+        val inputJson = org.json.JSONObject().apply {
+            put("title", title)
+            put("description", description)
+            put("tags", org.json.JSONArray(tags))
+            put("ingredients", org.json.JSONArray(ingredientNames))
+        }
+        val prompt = """
+            Translate the culinary recipe metadata from the JSON below into natural culinary English (ASCII Latin letters ONLY, no Cyrillic/accents/diacritics).
+            For cultural dishes without an exact English equivalent (e.g., "Медовик", "Борщ", "Сырники"), use recognizable culinary English or transliteration (e.g., "Medovik honey cake" or "Medovik", "Borscht", "Syrniki", "Profiteroles").
+            CRITICAL RULES:
+            - Keep the EXACT same array length and order for "tags_en" (${tags.size} items) and "ingredients_en" (${ingredientNames.size} items).
+            - Return ONLY valid JSON with keys: "title_en", "description_en", "tags_en", "ingredients_en".
+            - Every letter in "title_en", "tags_en", and "ingredients_en" MUST be plain ASCII A-Z/a-z.
+
+            Input JSON:
+            $inputJson
+        """.trimIndent()
+
+        val rawJson = executePrompt(context, prompt, expectJson = true, temperature = 0.1, maxOutputTokens = 2048)
+        val obj = org.json.JSONObject(rawJson)
+        val titleEn = obj.optString("title_en", "").trim().take(200)
+        val descEn = obj.optString("description_en", "").trim().take(300)
+        val tagsArr = obj.optJSONArray("tags_en")
+        val tagsEn = List(tags.size) { idx ->
+            tagsArr?.optString(idx, "")?.trim().orEmpty().lowercase().ifBlank { tags[idx].trim() }
+        }
+        val ingArr = obj.optJSONArray("ingredients_en")
+        val ingsEn = List(ingredientNames.size) { idx ->
+            ingArr?.optString(idx, "")?.trim().orEmpty().ifBlank { ingredientNames[idx].trim() }
+        }
+        return com.aetnox.cooking.data.remote.model.RecipeSearchIndexDto(
+            titleEn = titleEn,
+            tagsEn = tagsEn,
+            ingredientsEn = ingsEn,
+            descriptionEn = descEn
+        )
+    }
+
+    /**
+     * Клиентский ИИ-перевод поискового запроса рецептов на английский для поиска по облачному каталогу.
+     */
+    suspend fun translateSearchQueryToEnglish(
+        context: Context,
+        query: String
+    ): String {
+        val prompt = """
+            Translate this recipe search query into concise culinary English keywords (plain ASCII A-Z/a-z letters and spaces only, 1-5 words).
+            For example: "профитроли" -> "profiteroles", "медовый торт" -> "honey cake", "шоколадный брауни" -> "chocolate brownie".
+            Return ONLY JSON: {"query_en": "..."}
+
+            Query: $query
+        """.trimIndent()
+        val rawJson = executePrompt(context, prompt, expectJson = true, temperature = 0.1, maxOutputTokens = 256)
+        val obj = org.json.JSONObject(rawJson)
+        return obj.optString("query_en", "").trim()
+    }
+
+    /**
+     * Клиентский ИИ-перевод полного рецепта (и для облака без скачивания, и для локальных рецептов).
+     */
+    suspend fun translateFullRecipeFields(
+        context: Context,
+        title: String,
+        description: String,
+        yieldUnit: String = "",
+        ingredients: List<String>,
+        ingredientUnits: List<String> = emptyList(),
+        ingredientSelectedUnits: List<String> = emptyList(),
+        ingredientNotes: List<String>,
+        ingredientGroups: List<String>,
+        steps: List<String>,
+        tags: List<String>,
+        chefHeatingType: String,
+        chefTemperature: String,
+        chefTiming: String,
+        chefReadinessSign: String,
+        notes: String,
+        postCookNote: String = "",
+        rawNotes: String = "",
+        targetLanguageCode: String
+    ): com.aetnox.cooking.domain.translation.TranslatedRecipeResult {
+        val langName = java.util.Locale.forLanguageTag(targetLanguageCode)
+            .getDisplayLanguage(java.util.Locale.ENGLISH)
+            .ifBlank { targetLanguageCode }
+        val inputJson = org.json.JSONObject().apply {
+            put("title", title)
+            put("description", description)
+            put("yield_unit", yieldUnit)
+            put("ingredients", org.json.JSONArray(ingredients))
+            put("ingredient_units", org.json.JSONArray(ingredientUnits))
+            put("ingredient_selected_units", org.json.JSONArray(ingredientSelectedUnits))
+            put("ingredient_notes", org.json.JSONArray(ingredientNotes))
+            put("ingredient_groups", org.json.JSONArray(ingredientGroups))
+            put("steps", org.json.JSONArray(steps))
+            put("tags", org.json.JSONArray(tags))
+            put("chef_heating", chefHeatingType)
+            put("chef_temperature", chefTemperature)
+            put("chef_timing", chefTiming)
+            put("chef_readiness", chefReadinessSign)
+            put("notes", notes)
+            put("post_cook_note", postCookNote)
+            put("raw_notes", rawNotes)
+        }
+        val prompt = """
+            Translate EVERY field of this culinary recipe JSON into natural $langName (code: $targetLanguageCode).
+            Note: input fields may contain mixed languages (for instance, English title/tags/ingredients with Russian steps/notes/units) — translate ALL non-$langName text so EVERY SINGLE field in the output JSON is cleanly in $langName.
+            CRITICAL RULES:
+            - Translate culinary units naturally into $langName (e.g. "порций"/"servings", "г"/"g", "мл"/"ml", "ч. л."/"tsp", "ст. л."/"tbsp", "шт."/"pcs"), including measurement units inside steps!
+            - Preserve ALL protected tokens structure verbatim: @[#N|Name] (translate Name inside @[#N|NewName] keeping #N intact!), #[...] timers (translate optional label after '|' if any, keep duration like 10min intact).
+            - Keep exact array lengths and order for ingredients (${ingredients.size}), ingredient_units (${ingredientUnits.size}), ingredient_selected_units (${ingredientSelectedUnits.size}), ingredient_notes (${ingredientNotes.size}), ingredient_groups (${ingredientGroups.size}), steps (${steps.size}), tags (${tags.size}).
+            - Return ONLY valid JSON with keys: title, description, yield_unit, ingredients, ingredient_units, ingredient_selected_units, ingredient_notes, ingredient_groups, steps, tags, chef_heating, chef_temperature, chef_timing, chef_readiness, notes, post_cook_note, raw_notes.
+
+            Input JSON:
+            $inputJson
+        """.trimIndent()
+
+        val rawJson = executePrompt(context, prompt, expectJson = true, temperature = 0.2, maxOutputTokens = 4096)
+        val obj = org.json.JSONObject(rawJson)
+
+        fun readList(key: String, fallback: List<String>): List<String> {
+            val arr = obj.optJSONArray(key) ?: return fallback
+            return List(fallback.size) { idx ->
+                arr.optString(idx, fallback[idx]).ifBlank { fallback[idx] }
+            }
+        }
+
+        return com.aetnox.cooking.domain.translation.TranslatedRecipeResult(
+            titleEn = obj.optString("title", title).ifBlank { title },
+            descriptionEn = if (description.isBlank()) "" else obj.optString("description", description),
+            ingredientsEn = readList("ingredients", ingredients),
+            stepsEn = readList("steps", steps),
+            tagsEn = readList("tags", tags).map { it.lowercase().trim() },
+            ingredientNotesEn = readList("ingredient_notes", ingredientNotes),
+            ingredientGroupsEn = readList("ingredient_groups", ingredientGroups),
+            chefHeatingTypeEn = if (chefHeatingType.isBlank()) "" else obj.optString("chef_heating", chefHeatingType),
+            chefTemperatureEn = if (chefTemperature.isBlank()) "" else obj.optString("chef_temperature", chefTemperature),
+            chefTimingEn = if (chefTiming.isBlank()) "" else obj.optString("chef_timing", chefTiming),
+            chefReadinessSignEn = if (chefReadinessSign.isBlank()) "" else obj.optString("chef_readiness", chefReadinessSign),
+            notesEn = if (notes.isBlank()) "" else obj.optString("notes", notes),
+            postCookNoteEn = if (postCookNote.isBlank()) "" else obj.optString("post_cook_note", postCookNote),
+            yieldUnitEn = if (yieldUnit.isBlank()) "" else obj.optString("yield_unit", yieldUnit).ifBlank { yieldUnit },
+            ingredientUnitsEn = readList("ingredient_units", ingredientUnits),
+            ingredientSelectedUnitsEn = readList("ingredient_selected_units", ingredientSelectedUnits),
+            rawNotesEn = if (rawNotes.isBlank()) "" else obj.optString("raw_notes", rawNotes)
+        )
+    }
+
     private fun cleanMarkdownJson(raw: String): String {
         var clean = raw.trim()
         if (clean.startsWith("```json")) {

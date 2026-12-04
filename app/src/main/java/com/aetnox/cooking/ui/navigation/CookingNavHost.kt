@@ -3,20 +3,16 @@ package com.aetnox.cooking.ui.navigation
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -63,7 +59,9 @@ fun CookingNavHost(
     navController: NavHostController = rememberNavController(),
     initialRecipeId: Long? = null,
     initialStepIndex: Int? = null,
-    onNavigatedToDeepLink: () -> Unit = {}
+    onNavigatedToDeepLink: () -> Unit = {},
+    pendingCloudDeepLink: com.aetnox.cooking.domain.util.CookinDeepLink? = null,
+    onConsumedCloudDeepLink: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -89,6 +87,10 @@ fun CookingNavHost(
         AppStartupManager.checkAppLaunch(appContext)
     }
 
+    var deepLinkPreviewRecipeId by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<String?>(null)
+    }
+
     LaunchedEffect(initialRecipeId, initialStepIndex) {
         if (initialRecipeId != null && initialRecipeId > 0) {
             val stepParam = initialStepIndex ?: 0
@@ -96,6 +98,24 @@ fun CookingNavHost(
             navController.navigate("${CookingRoutes.COOK_MODE}/$initialRecipeId?stepIndex=$stepParam&initialTab=STEP_BY_STEP")
             onNavigatedToDeepLink()
         }
+    }
+
+    LaunchedEffect(pendingCloudDeepLink) {
+        val dl = pendingCloudDeepLink ?: return@LaunchedEffect
+        when (dl) {
+            is com.aetnox.cooking.domain.util.CookinDeepLink.CloudRecipe -> {
+                deepLinkPreviewRecipeId = dl.idOrCode
+            }
+            is com.aetnox.cooking.domain.util.CookinDeepLink.CloudCollection -> {
+                val colArg = android.net.Uri.encode(dl.idOrCode)
+                val codeArg = android.net.Uri.encode(dl.accessCode ?: "")
+                navController.navigate("collection_detail/$colArg?accessCode=$codeArg")
+            }
+            is com.aetnox.cooking.domain.util.CookinDeepLink.AuthorProfile -> {
+                navController.navigate("author_profile/${android.net.Uri.encode(dl.slug)}")
+            }
+        }
+        onConsumedCloudDeepLink()
     }
 
     // Диалоги статуса запуска изолированы в отдельный Composable: обновления startupState
@@ -293,15 +313,21 @@ fun CookingNavHost(
                     if (initialState.destination.route == CookingRoutes.RECIPE_LIST &&
                         recipeTransitionSource.value?.recipe?.id == targetState.arguments?.getLong("recipeId"))
                         androidx.compose.animation.EnterTransition.None
-                    else fadeIn(animationSpec = motionScheme.defaultEffectsSpec())
+                    else scaleIn(
+                        initialScale = 0.96f,
+                        animationSpec = com.aetnox.cooking.ui.theme.CookinNavMotion.navigationSpatial()
+                    ) + fadeIn(animationSpec = motionScheme.defaultEffectsSpec())
                 },
-                exitTransition = { fadeOut(animationSpec = motionScheme.defaultEffectsSpec()) },
+                exitTransition = { fadeOut(animationSpec = motionScheme.fastEffectsSpec()) },
                 popEnterTransition = { fadeIn(animationSpec = motionScheme.defaultEffectsSpec()) },
                 popExitTransition = {
                     if (targetState.destination.route == CookingRoutes.RECIPE_LIST &&
                         recipeTransitionSource.value?.recipe?.id == initialState.arguments?.getLong("recipeId"))
                         androidx.compose.animation.ExitTransition.None
-                    else fadeOut(animationSpec = motionScheme.defaultEffectsSpec())
+                    else scaleOut(
+                        targetScale = 0.96f,
+                        animationSpec = com.aetnox.cooking.ui.theme.CookinNavMotion.navigationSpatial()
+                    ) + fadeOut(animationSpec = motionScheme.fastEffectsSpec())
                 }
             ) { backStackEntry ->
                 val recipeId = backStackEntry.arguments?.getLong("recipeId") ?: 0L
@@ -385,6 +411,7 @@ fun CookingNavHost(
                         },
                         onNavigateToRecipe = { recipeId ->
                             AppLogger.d("NAV", "Navigating to Recipe Overview: $recipeId")
+                            recipeTransitionSource.value = null
                             navController.navigateWithMotion("${CookingRoutes.COOK_MODE}/$recipeId?initialTab=OVERVIEW")
                         },
                         onNavigateToFavoriteAuthors = {
@@ -407,25 +434,26 @@ fun CookingNavHost(
                     com.aetnox.cooking.ui.screen.AuthorProfileScreen(
                         authorSlug = slug,
                         repository = repository,
-                        onBack = { navController.popBackStack() },
+                        onBack = { navController.popWithMotion(backStackEntry) },
                         onNavigateToRecipe = { recipeIdOrRoute: String ->
                             val targetRoute = if (recipeIdOrRoute.startsWith("cook_mode/")) recipeIdOrRoute else "cook_mode/$recipeIdOrRoute?initialTab=OVERVIEW"
                             AppLogger.d("NAV", "AuthorProfile -> Recipe $targetRoute")
-                            navController.navigate(targetRoute)
+                            recipeTransitionSource.value = null
+                            navController.navigateWithMotion(targetRoute)
                         },
                         onNavigateToCollection = { colId ->
-                            navController.navigate("collection_detail/$colId")
+                            navController.navigateWithMotion("collection_detail/$colId")
                         }
                     )
                 }
             }
 
-            composable(CookingRoutes.FAVORITE_AUTHORS) {
+            composable(CookingRoutes.FAVORITE_AUTHORS) { backStackEntry ->
                 com.aetnox.cooking.ui.screen.FavoriteAuthorsScreen(
                     repository = repository,
-                    onBack = { navController.popBackStack() },
+                    onBack = { navController.popWithMotion(backStackEntry) },
                     onNavigateToAuthor = { slug ->
-                        navController.navigate("author_profile/$slug")
+                        navController.navigateWithMotion("author_profile/$slug")
                     }
                 )
             }
@@ -451,17 +479,19 @@ fun CookingNavHost(
                         collectionId = colId,
                         accessCode = accessCode,
                         repository = repository,
-                        onBack = { navController.popBackStack() },
+                        onBack = { navController.popWithMotion(backStackEntry) },
                         onNavigateToRecipe = { recipeId ->
                             AppLogger.d("NAV", "CollectionDetail -> Recipe $recipeId")
                             val longId = recipeId.toLongOrNull()
                             if (longId != null && longId > 0) {
-                                navController.navigate("${CookingRoutes.COOK_MODE}/$longId?initialTab=OVERVIEW")
+                                recipeTransitionSource.value = null
+                                navController.navigateWithMotion("${CookingRoutes.COOK_MODE}/$longId?initialTab=OVERVIEW")
                             } else {
                                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
                                     val r = repository.getRecipeByAnyId(recipeId)
                                     if (r != null) {
-                                        navController.navigate("${CookingRoutes.COOK_MODE}/${r.recipe.id}?initialTab=OVERVIEW")
+                                        recipeTransitionSource.value = null
+                                        navController.navigateWithMotion("${CookingRoutes.COOK_MODE}/${r.recipe.id}?initialTab=OVERVIEW")
                                     }
                                 }
                             }
@@ -472,6 +502,22 @@ fun CookingNavHost(
         }
 
 
+        if (deepLinkPreviewRecipeId != null) {
+            com.aetnox.cooking.ui.component.CloudRecipePreviewDialog(
+                recipeId = deepLinkPreviewRecipeId!!,
+                repository = repository,
+                onDismiss = { deepLinkPreviewRecipeId = null },
+                onOpenLocalRecipe = { localId ->
+                    deepLinkPreviewRecipeId = null
+                    recipeTransitionSource.value = null
+                    navController.navigate("${CookingRoutes.COOK_MODE}/$localId?initialTab=OVERVIEW")
+                },
+                onNavigateToAuthor = { slug ->
+                    deepLinkPreviewRecipeId = null
+                    navController.navigate("author_profile/${android.net.Uri.encode(slug)}")
+                }
+            )
+        }
     }
 }
 

@@ -48,13 +48,15 @@ fun TimerEditorDialog(
     val accentColor = if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary
     val handleCoreColor = MaterialTheme.colorScheme.surface
 
+    val nothing = isNothingTheme
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(16.dp),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        tonalElevation = 6.dp
+        shape = RoundedCornerShape(if (nothing) NdTokens.CardRadius else 28.dp),
+        color = if (nothing) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceVariant,
+        border = if (nothing) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+        tonalElevation = if (nothing) 0.dp else 6.dp
     ) {
         Column(
             modifier = Modifier.padding(24.dp),

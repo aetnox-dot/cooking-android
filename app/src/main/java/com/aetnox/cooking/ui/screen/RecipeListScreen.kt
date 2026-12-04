@@ -32,6 +32,7 @@ import com.aetnox.cooking.ui.util.AppLocaleManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
@@ -58,6 +59,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -120,11 +122,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.outlined.ShoppingCart
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.VpnKey
-import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Delete
@@ -157,12 +159,15 @@ import androidx.compose.material3.Icon
 import com.aetnox.cooking.ui.theme.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ModalBottomSheet
 import com.aetnox.cooking.ui.theme.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import com.aetnox.cooking.ui.theme.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import com.aetnox.cooking.ui.theme.Switch
@@ -170,6 +175,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import com.aetnox.cooking.ui.theme.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.text.style.TextDecoration
 import com.aetnox.cooking.ui.util.CartManager
 import androidx.compose.material3.TopAppBar
@@ -217,6 +223,8 @@ import com.aetnox.cooking.ui.component.ActiveCookingTicker
 import com.aetnox.cooking.ui.component.AdaptiveBottomNav
 import com.aetnox.cooking.ui.component.CookingAppLogo
 import com.aetnox.cooking.ui.theme.isNothingTheme
+import com.aetnox.cooking.ui.component.MochiReleaseDialog
+import com.aetnox.cooking.ui.component.MochiReleaseTracker
 import com.aetnox.cooking.ui.component.OnboardingDialog
 import com.aetnox.cooking.ui.theme.CookinLoadingIndicator
 import com.aetnox.cooking.ui.theme.CookinCenteredScreenBox
@@ -227,8 +235,6 @@ import com.aetnox.cooking.ui.theme.expressivePress
 import com.aetnox.cooking.ui.theme.sharedRecipeCard
 import com.aetnox.cooking.ui.theme.recipeChromeMotion
 import com.aetnox.cooking.ui.component.RecipeStatusChip
-import com.aetnox.cooking.ui.component.SpotlightTargetKey
-import com.aetnox.cooking.ui.component.SpotlightWalkthrough
 import com.aetnox.cooking.ui.component.TimeAndCountBadge
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.foundation.layout.WindowInsets
@@ -236,7 +242,6 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import com.aetnox.cooking.ui.util.FormatUtils
-import com.aetnox.cooking.ui.util.MediaViewerUtils
 import com.aetnox.cooking.ui.util.OnboardingManager
 import com.aetnox.cooking.ui.viewmodel.CloudCategory
 import com.aetnox.cooking.ui.viewmodel.MainTab
@@ -264,6 +269,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import com.aetnox.cooking.ui.theme.cookinTogglePop
 import com.aetnox.cooking.ui.theme.cookinStaggeredEntrance
+import com.aetnox.cooking.ui.theme.cookinSpringPopIn
+import com.aetnox.cooking.ui.theme.RollingNumberText
+import com.aetnox.cooking.ui.component.CookinCircleToggleIcon
 
 enum class MainBottomTab { COOKBOOK, AI_SEARCH, SHOPPING_LIST, SETTINGS }
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -310,6 +318,7 @@ fun RecipeListScreen(
     var showConverterSheet by rememberSaveable { mutableStateOf(false) }
     var showNotificationSheet by rememberSaveable { mutableStateOf(false) }
     var showFilterSection by rememberSaveable { mutableStateOf(false) }
+    var isFilterSheetVisuallyOpen by remember { mutableStateOf(false) }
     var showChefFormatDialog by rememberSaveable { mutableStateOf(false) }
     var showCreateCollectionDialog by rememberSaveable { mutableStateOf(false) }
 
@@ -335,7 +344,6 @@ fun RecipeListScreen(
     var recipeForCollection by remember { mutableStateOf<RecipeWithDetails?>(null) }
     var batchDialogMode by rememberSaveable { mutableStateOf<BatchActionMode?>(null) }
     var showTopMoreMenu by remember { mutableStateOf(false) }
-    val allBookRecipes by repository.allRecipes.collectAsState(initial = uiState.recipes)
 
     val backupViewModel: BackupViewModel = viewModel(
         factory = BackupViewModel.Factory(repository)
@@ -357,6 +365,30 @@ fun RecipeListScreen(
             snackbarHostState.showSnackbar(it)
             viewModel.clearCloudMessage()
         }
+    }
+
+    var showMochiReleaseDialog by rememberSaveable { mutableStateOf(false) }
+    var mochiShownThisLaunch by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.isShowingOnboardingDialog) {
+        if (!uiState.isShowingOnboardingDialog &&
+            !mochiShownThisLaunch &&
+            OnboardingManager.isOnboardingCompleted(context) &&
+            !com.aetnox.cooking.ui.component.MochiReleaseTracker.hasSeenReleaseDialog(context)
+        ) {
+            delay(500L)
+            mochiShownThisLaunch = true
+            showMochiReleaseDialog = true
+        }
+    }
+
+    if (showMochiReleaseDialog) {
+        MochiReleaseDialog(
+            onDismiss = {
+                MochiReleaseTracker.markReleaseDialogSeen(context)
+                showMochiReleaseDialog = false
+            }
+        )
     }
 
     if (uiState.isShowingOnboardingDialog) {
@@ -389,6 +421,31 @@ fun RecipeListScreen(
         )
     }
 
+    if (showFilterSection && activeBottomTab == MainBottomTab.COOKBOOK && uiState.cookbookSubTab == com.aetnox.cooking.ui.viewmodel.CookbookSubTab.RECIPES) {
+        RecipeAdvancedFiltersSheet(
+            uiState = uiState,
+            localIngredientQuery = localIngredientQuery,
+            onIngredientQueryChange = { newValue ->
+                localIngredientQuery = newValue
+                viewModel.onIngredientQueryChanged(newValue)
+            },
+            onMaxTimeSelected = { mins ->
+                viewModel.onMaxTimeFilterSelected(if (uiState.maxTimeMinutes == mins) null else mins)
+            },
+            onMaxCaloriesSelected = { cal ->
+                viewModel.onMaxCaloriesFilterSelected(if (uiState.maxCalories == cal) null else cal)
+            },
+            onTagToggled = { tag -> viewModel.onTagToggled(tag) },
+            onSortModeSelected = { mode -> viewModel.onSortModeSelected(mode) },
+            onClearAll = { viewModel.clearAllFilters() },
+            onVisualOpenChanged = { isFilterSheetVisuallyOpen = it },
+            onDismiss = {
+                isFilterSheetVisuallyOpen = false
+                showFilterSection = false
+            }
+        )
+    }
+
     if (showNotificationSheet) {
         NotificationHistorySheet(
             onDismissRequest = { showNotificationSheet = false }
@@ -417,6 +474,7 @@ fun RecipeListScreen(
     }
 
     if (batchDialogMode != null) {
+        val allBookRecipes by repository.allRecipes.collectAsState(initial = uiState.recipes)
         MultiRecipeBatchDialog(
             recipes = allBookRecipes,
             repository = repository,
@@ -495,8 +553,6 @@ fun RecipeListScreen(
                 val new = (old - available.y / limitPx).coerceIn(0f, 1f)
                 if (new != old) {
                     headerCollapseFraction = new
-                    // Открытые расширенные фильтры скрываются при сворачивании шапки
-                    if (new > old && showFilterSection) showFilterSection = false
                     return Offset(0f, (old - new) * limitPx)
                 }
                 return Offset.Zero
@@ -573,37 +629,26 @@ fun RecipeListScreen(
         snackbarHost = { androidx.compose.material3.SnackbarHost(snackbarHostState, modifier = Modifier.padding(bottom = snackbarBottomPadding)) },
         topBar = {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                color = if (isNothingTheme) androidx.compose.ui.graphics.Color(0xFF141414) else MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(28.dp),
-                tonalElevation = 3.dp,
-                shadowElevation = 6.dp,
+                border = BorderStroke(
+                    1.dp,
+                    if (isNothingTheme) androidx.compose.ui.graphics.Color(0xFF262626)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                ),
+                tonalElevation = if (isNothingTheme) 0.dp else 1.dp,
+                shadowElevation = if (isNothingTheme) 0.dp else 2.dp,
                 modifier = Modifier.cookinSharedOverlay(zIndexInOverlay = 2f).recipeChromeMotion(fromTop = true, flightHidden = flightHidden).fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 6.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                        CookingAppLogo(size = 40.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        if (isNothingTheme) {
-                            Text(
-                                text = AppLocaleManager.tr("Кулинария", "Cooking").uppercase(),
-                                style = TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 19.sp, letterSpacing = 2.0.sp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                        } else {
-                            Text(
-                                text = AppLocaleManager.tr("Кулинария", "Cooking"),
-                                style = MaterialTheme.typography.titleLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        CookingAppLogo(
+                            height = 34.dp,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
                         Spacer(modifier = Modifier.width(6.dp))
                         Surface(
                             shape = CircleShape,
@@ -982,15 +1027,15 @@ fun RecipeListScreen(
                                     itemsIndexed(recipeModels, key = { _, it -> it.recipeWithDetails.recipe.id }, contentType = { _, _ -> "recipe" }) { index, item ->
                                         RecipeGridCardItem(
                                             itemUiModel = item,
-                                            modifier = Modifier.sharedRecipeCard(item.recipeWithDetails.recipe.id).then(cookinAnimateItem(withPlacement = false, withFadeIn = false)).cookinStaggeredEntrance(index),
+                                            modifier = Modifier.sharedRecipeCard(item.recipeWithDetails.recipe.id).then(cookinAnimateItem(withPlacement = true, withFadeIn = false)).cookinStaggeredEntrance(index),
                                             onCardClick = { onRecipeTransitionSource(item.recipeWithDetails); onNavigateToCookMode(item.recipeWithDetails.recipe.id, "OVERVIEW", null) },
                                             onCookClick = { onRecipeTransitionSource(item.recipeWithDetails); onNavigateToCookMode(item.recipeWithDetails.recipe.id, "STEP_BY_STEP", null) },
                                             onEditClick = { onNavigateToEdit(item.recipeWithDetails.recipe.id) },
                                             onDeleteClick = { recipeToDelete = item },
                                             onShareClick = { showShareDialogFor = item.recipeWithDetails },
                                             onAddToCollectionClick = { recipeForCollection = item.recipeWithDetails },
-                                            onFavoriteToggle = { viewModel.toggleRecipeFavorite(item.recipeWithDetails.recipe.id, !item.recipeWithDetails.recipe.isFavorite) },
-                                            onCartToggle = { viewModel.toggleRecipeCartStatus(item.recipeWithDetails.recipe.id, !item.recipeWithDetails.recipe.isInCart) }
+                                            onFavoriteToggle = { viewModel.toggleRecipeFavorite(item.recipeWithDetails.recipe.id, item.recipeWithDetails.recipe.isFavorite) },
+                                            onCartToggle = { viewModel.toggleRecipeCartStatus(item.recipeWithDetails.recipe.id, item.recipeWithDetails.recipe.isInCart) }
                                         )
                                     }
                                 }
@@ -1006,15 +1051,15 @@ fun RecipeListScreen(
                                     itemsIndexed(recipeModels, key = { _, it -> it.recipeWithDetails.recipe.id }, contentType = { _, _ -> "recipe" }) { index, item ->
                                         RecipeCardItem(
                                             itemUiModel = item,
-                                            modifier = Modifier.sharedRecipeCard(item.recipeWithDetails.recipe.id).then(cookinAnimateItem(withPlacement = false, withFadeIn = false)).cookinStaggeredEntrance(index),
+                                            modifier = Modifier.sharedRecipeCard(item.recipeWithDetails.recipe.id).then(cookinAnimateItem(withPlacement = true, withFadeIn = false)).cookinStaggeredEntrance(index),
                                             onCardClick = { onRecipeTransitionSource(item.recipeWithDetails); onNavigateToCookMode(item.recipeWithDetails.recipe.id, "OVERVIEW", null) },
                                             onCookClick = { onRecipeTransitionSource(item.recipeWithDetails); onNavigateToCookMode(item.recipeWithDetails.recipe.id, "STEP_BY_STEP", null) },
                                             onEditClick = { onNavigateToEdit(item.recipeWithDetails.recipe.id) },
                                             onDeleteClick = { recipeToDelete = item },
                                             onShareClick = { showShareDialogFor = item.recipeWithDetails },
                                             onAddToCollectionClick = { recipeForCollection = item.recipeWithDetails },
-                                            onFavoriteToggle = { viewModel.toggleRecipeFavorite(item.recipeWithDetails.recipe.id, !item.recipeWithDetails.recipe.isFavorite) },
-                                            onCartToggle = { viewModel.toggleRecipeCartStatus(item.recipeWithDetails.recipe.id, !item.recipeWithDetails.recipe.isInCart) }
+                                            onFavoriteToggle = { viewModel.toggleRecipeFavorite(item.recipeWithDetails.recipe.id, item.recipeWithDetails.recipe.isFavorite) },
+                                            onCartToggle = { viewModel.toggleRecipeCartStatus(item.recipeWithDetails.recipe.id, item.recipeWithDetails.recipe.isInCart) }
                                         )
                                     }
                                 }
@@ -1028,15 +1073,15 @@ fun RecipeListScreen(
                                     itemsIndexed(recipeModels, key = { _, it -> it.recipeWithDetails.recipe.id }, contentType = { _, _ -> "recipe" }) { index, item ->
                                         RecipeCardItem(
                                             itemUiModel = item,
-                                            modifier = Modifier.sharedRecipeCard(item.recipeWithDetails.recipe.id).then(cookinAnimateItem(withPlacement = false, withFadeIn = false)).cookinStaggeredEntrance(index),
+                                            modifier = Modifier.sharedRecipeCard(item.recipeWithDetails.recipe.id).then(cookinAnimateItem(withPlacement = true, withFadeIn = false)).cookinStaggeredEntrance(index),
                                             onCardClick = { onRecipeTransitionSource(item.recipeWithDetails); onNavigateToCookMode(item.recipeWithDetails.recipe.id, "OVERVIEW", null) },
                                             onCookClick = { onRecipeTransitionSource(item.recipeWithDetails); onNavigateToCookMode(item.recipeWithDetails.recipe.id, "STEP_BY_STEP", null) },
                                             onEditClick = { onNavigateToEdit(item.recipeWithDetails.recipe.id) },
                                             onDeleteClick = { recipeToDelete = item },
                                             onShareClick = { showShareDialogFor = item.recipeWithDetails },
                                             onAddToCollectionClick = { recipeForCollection = item.recipeWithDetails },
-                                            onFavoriteToggle = { viewModel.toggleRecipeFavorite(item.recipeWithDetails.recipe.id, !item.recipeWithDetails.recipe.isFavorite) },
-                                            onCartToggle = { viewModel.toggleRecipeCartStatus(item.recipeWithDetails.recipe.id, !item.recipeWithDetails.recipe.isInCart) }
+                                            onFavoriteToggle = { viewModel.toggleRecipeFavorite(item.recipeWithDetails.recipe.id, item.recipeWithDetails.recipe.isFavorite) },
+                                            onCartToggle = { viewModel.toggleRecipeCartStatus(item.recipeWithDetails.recipe.id, item.recipeWithDetails.recipe.isInCart) }
                                         )
                                     }
                                 }
@@ -1062,8 +1107,8 @@ fun RecipeListScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(24.dp),
-                            color = if (isNothingTheme) androidx.compose.ui.graphics.Color(0xFF141414) else MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, if (isNothingTheme) androidx.compose.ui.graphics.Color(0xFF262626) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isNothingTheme) 0.9f else 0.5f)),
                             shadowElevation = 0.dp,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
                         ) {
@@ -1075,7 +1120,7 @@ fun RecipeListScreen(
                                         .clipToBounds()
                                         .layout { measurable, constraints ->
                                             val placeable = measurable.measure(constraints.copy(minHeight = 0))
-                                            val visibleHeight = (placeable.height * (1f - headerCollapseFraction)).roundToInt()
+                                            val visibleHeight = (placeable.height * (1f - headerCollapseFraction)).roundToInt().coerceAtLeast(0)
                                             layout(placeable.width, visibleHeight) {
                                                 placeable.place(0, visibleHeight - placeable.height)
                                             }
@@ -1126,9 +1171,9 @@ fun RecipeListScreen(
                                             label = {
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                                     Icon(
-                                                        imageVector = if (uiState.onlyFavorites) Icons.Filled.Star else Icons.Outlined.Star,
+                                                        imageVector = if (uiState.onlyFavorites) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                                         contentDescription = null,
-                                                        tint = if (uiState.onlyFavorites) NdTokens.AccentRed else MaterialTheme.colorScheme.onSurface,
+                                                        tint = if (uiState.onlyFavorites) (if (isNothingTheme) NdTokens.AccentRed else Color(0xFFE53935)) else MaterialTheme.colorScheme.onSurface,
                                                         modifier = Modifier.size(14.dp).cookinTogglePop(uiState.onlyFavorites)
                                                     )
                                                     Spacer(modifier = Modifier.width(4.dp))
@@ -1159,155 +1204,197 @@ fun RecipeListScreen(
                                     enter = com.aetnox.cooking.ui.theme.cookinExpandIn(),
                                     exit = com.aetnox.cooking.ui.theme.cookinCollapseOut()
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        com.aetnox.cooking.ui.component.AdaptiveTextField(
-                                            value = localSearchQuery,
-                                            onValueChange = { newValue ->
-                                                localSearchQuery = newValue
-                                                viewModel.onSearchQueryChanged(newValue)
-                                            },
-                                            placeholder = { Text(AppLocaleManager.tr("Поиск рецепта по названию...", "Search recipe title..."), style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)) },
-                                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                            trailingIcon = {
-                                                if (localSearchQuery.isNotEmpty()) {
-                                                    com.aetnox.cooking.ui.component.NDSquareIcon(
-                                                        icon = Icons.Default.Clear,
-                                                        contentDescription = null,
-                                                        onClick = {
-                                                            localSearchQuery = ""
-                                                            viewModel.onSearchQueryChanged("")
+                                    val activeAdvancedCount =
+                                        (if (uiState.ingredientQuery.isNotBlank()) 1 else 0) +
+                                        (if (uiState.maxTimeMinutes != null) 1 else 0) +
+                                        (if (uiState.maxCalories != null) 1 else 0) +
+                                        uiState.selectedTags.size +
+                                        (if (uiState.sortMode != SortMode.RECENT) 1 else 0)
+
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = localSearchQuery,
+                                                onValueChange = { newValue ->
+                                                    localSearchQuery = newValue
+                                                    viewModel.onSearchQueryChanged(newValue)
+                                                },
+                                                placeholder = {
+                                                    Text(
+                                                        text = AppLocaleManager.tr("Поиск по названию или #тегу...", "Search by title or #tag..."),
+                                                        style = if (isNothingTheme) {
+                                                            TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                                                        } else {
+                                                            MaterialTheme.typography.bodyMedium
                                                         },
-                                                        size = 30.dp,
-                                                        cornerRadius = 15.dp
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
-                                                }
-                                            },
-                                            modifier = Modifier.weight(1f).testTag("input_201"),
-                                            singleLine = true
-                                        )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Default.Search,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(20.dp),
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                },
+                                                trailingIcon = {
+                                                    if (localSearchQuery.isNotEmpty()) {
+                                                        IconButton(
+                                                            onClick = {
+                                                                localSearchQuery = ""
+                                                                viewModel.onSearchQueryChanged("")
+                                                            },
+                                                            modifier = Modifier.minimumInteractiveComponentSize().size(34.dp)
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Default.Clear,
+                                                                contentDescription = AppLocaleManager.tr("Очистить поиск", "Clear search"),
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                shape = CircleShape,
+                                                singleLine = true,
+                                                textStyle = if (isNothingTheme) {
+                                                    TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+                                                } else {
+                                                    MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface)
+                                                },
+                                                colors = OutlinedTextFieldDefaults.colors(
+                                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                                    unfocusedBorderColor = if (isNothingTheme) MaterialTheme.colorScheme.outlineVariant else Color.Transparent
+                                                ),
+                                                modifier = Modifier.weight(1f).testTag("input_201")
+                                            )
 
-                                        // Кнопка фильтров плавно схлопывается, поиск занимает всю ширину
-                                        Box(
-                                            contentAlignment = Alignment.CenterEnd,
-                                            modifier = Modifier
-                                                .clipToBounds()
-                                                .layout { measurable, constraints ->
-                                                    val targetWidth = (56.dp.toPx() * (1f - headerCollapseFraction)).roundToInt().coerceAtLeast(0)
-                                                    val placeable = measurable.measure(
-                                                        constraints.copy(minWidth = 0, maxWidth = androidx.compose.ui.unit.Constraints.Infinity)
-                                                    )
-                                                    layout(targetWidth, placeable.height) {
-                                                        placeable.place(targetWidth - placeable.width, 0)
+                                            val filterActive = activeAdvancedCount > 0 || isFilterSheetVisuallyOpen
+                                            val filterBtnBg by animateColorAsState(
+                                                targetValue = if (filterActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                                                label = "filterBtnBg"
+                                            )
+                                            val filterBtnTint by animateColorAsState(
+                                                targetValue = if (filterActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                                                label = "filterBtnTint"
+                                            )
+                                            val filterBtnBorder by animateColorAsState(
+                                                targetValue = if (filterActive) NdTokens.AccentRed else MaterialTheme.colorScheme.outlineVariant,
+                                                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                                                label = "filterBtnBorder"
+                                            )
+                                            val filterHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+                                            val filterSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                                            val filterPress = com.aetnox.cooking.ui.theme.rememberExpressivePress(
+                                                interactionSource = filterSource,
+                                                enabled = true,
+                                                baseShape = CircleShape,
+                                                pressedCornerRadius = 14.dp,
+                                                pressedScale = 0.92f
+                                            )
+                                            BadgedBox(
+                                                badge = {
+                                                    androidx.compose.animation.AnimatedVisibility(
+                                                        visible = activeAdvancedCount > 0,
+                                                        enter = androidx.compose.animation.scaleIn(initialScale = 0.4f) + fadeIn(),
+                                                        exit = androidx.compose.animation.scaleOut(targetScale = 0.4f) + fadeOut()
+                                                    ) {
+                                                        Badge(
+                                                            containerColor = if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary,
+                                                            contentColor = if (isNothingTheme) Color.White else MaterialTheme.colorScheme.onPrimary
+                                                        ) {
+                                                            Text(activeAdvancedCount.toString())
+                                                        }
                                                     }
                                                 }
-                                                .graphicsLayer { alpha = 1f - headerCollapseFraction }
-                                        ) {
-                                            com.aetnox.cooking.ui.component.NDSquareIcon(
-                                                icon = Icons.Default.FilterList,
-                                                contentDescription = AppLocaleManager.tr("Фильтры", "Filters"),
-                                                onClick = { showFilterSection = !showFilterSection },
-                                                size = 48.dp,
-                                                cornerRadius = 24.dp,
-                                                accent = showFilterSection
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (!isCollectionsSubTab) {
-                            AnimatedVisibility(
-                                visible = showFilterSection,
-                                enter = com.aetnox.cooking.ui.theme.cookinExpandIn(),
-                                exit = com.aetnox.cooking.ui.theme.cookinCollapseOut()
-                            ) {
-                                com.aetnox.cooking.ui.component.AdaptiveCard(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-                                ) {
-                                    Column(modifier = Modifier.padding(NdTokens.ScreenPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        com.aetnox.cooking.ui.component.NDSectionTitle(AppLocaleManager.tr("Фильтры", "Filters"))
-
-                                        com.aetnox.cooking.ui.component.AdaptiveTextField(
-                                            value = localIngredientQuery,
-                                            onValueChange = { newValue ->
-                                                localIngredientQuery = newValue
-                                                viewModel.onIngredientQueryChanged(newValue)
-                                            },
-                                            placeholder = { Text(AppLocaleManager.tr("Фильтр по ингредиентам...", "Filter by ingredient..."), style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)) },
-                                            modifier = Modifier.fillMaxWidth().testTag("input_202"),
-                                            singleLine = true
-                                        )
-
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            com.aetnox.cooking.ui.component.AdaptiveFilterPill(
-                                                selected = uiState.onlyFavorites,
-                                                onClick = { viewModel.onOnlyFavoritesToggled(!uiState.onlyFavorites) },
-                                                label = {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Icon(
-                                                            imageVector = if (uiState.onlyFavorites) Icons.Filled.Star else Icons.Outlined.Star,
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(14.dp).cookinTogglePop(uiState.onlyFavorites)
+                                            ) {
+                                                Surface(
+                                                    shape = filterPress.shape,
+                                                    color = filterBtnBg,
+                                                    border = if (isNothingTheme) BorderStroke(1.dp, filterBtnBorder) else null,
+                                                    modifier = Modifier
+                                                        .size(48.dp)
+                                                        .then(filterPress.modifier)
+                                                        .clip(filterPress.shape)
+                                                        .clickable(
+                                                            interactionSource = filterSource,
+                                                            indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current,
+                                                            onClick = {
+                                                                filterHaptics.performHapticFeedback(com.aetnox.cooking.ui.theme.CookinHaptic.Tap)
+                                                                showFilterSection = true
+                                                            }
                                                         )
-                                                        Spacer(modifier = Modifier.width(4.dp))
-                                                        Text(AppLocaleManager.tr("Избранное", "Favorites"), style = MaterialTheme.typography.labelSmall)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.FilterList,
+                                                            contentDescription = AppLocaleManager.tr("Фильтры", "Filters"),
+                                                            tint = filterBtnTint,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
                                                     }
                                                 }
-                                            )
-
-                                            val statuses = listOf(
-                                                null to AppLocaleManager.tr("Все", "All"),
-                                                RecipeEntity.STATUS_PLANNED to AppLocaleManager.tr("В планах", "Planned"),
-                                                RecipeEntity.STATUS_VERIFIED to AppLocaleManager.tr("Проверено", "Verified"),
-                                                RecipeEntity.STATUS_NEEDS_WORK to AppLocaleManager.tr("Над ошибками", "Needs work"),
-                                                RecipeEntity.STATUS_ARCHIVED to AppLocaleManager.tr("Архив", "Archive")
-                                            )
-                                            statuses.forEach { (stValue, stTitle) ->
-                                                com.aetnox.cooking.ui.component.AdaptiveFilterPill(
-                                                    selected = uiState.statusFilter == stValue,
-                                                    onClick = { viewModel.onStatusFilterSelected(stValue) },
-                                                    label = { Text(stTitle, style = MaterialTheme.typography.labelSmall) }
-                                                )
-                                            }
-
-                                            listOf(15, 30, 60).forEach { mins ->
-                                                com.aetnox.cooking.ui.component.AdaptiveFilterPill(
-                                                    selected = uiState.maxTimeMinutes == mins,
-                                                    onClick = { viewModel.onMaxTimeFilterSelected(if (uiState.maxTimeMinutes == mins) null else mins) },
-                                                    label = { Text("≤ $mins ${AppLocaleManager.tr("м", "m")}", style = MaterialTheme.typography.labelSmall) }
-                                                )
-                                            }
-
-                                            listOf(300, 500, 800).forEach { cal ->
-                                                com.aetnox.cooking.ui.component.AdaptiveFilterPill(
-                                                    selected = uiState.maxCalories == cal,
-                                                    onClick = { viewModel.onMaxCaloriesFilterSelected(if (uiState.maxCalories == cal) null else cal) },
-                                                    label = { Text("≤ $cal ${AppLocaleManager.tr("ккал", "kcal")}", style = MaterialTheme.typography.labelSmall) }
-                                                )
                                             }
                                         }
 
-                                        Text(AppLocaleManager.tr("Сортировка", "Sort").uppercase(), style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().testTag("filter_202")) {
-                                            SortMode.entries.forEach { mode ->
-                                                com.aetnox.cooking.ui.component.AdaptiveFilterPill(
-                                                    selected = uiState.sortMode == mode,
-                                                    onClick = { viewModel.onSortModeSelected(mode) },
-                                                    label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) }
-                                                )
+                                        // Compact active advanced filter pills row for quick 1-tap removal
+                                        AnimatedVisibility(
+                                            visible = activeAdvancedCount > 0,
+                                            enter = com.aetnox.cooking.ui.theme.cookinExpandIn(),
+                                            exit = com.aetnox.cooking.ui.theme.cookinCollapseOut()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top = 6.dp)
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                if (uiState.ingredientQuery.isNotBlank()) {
+                                                    ActiveFilterSummaryPill(
+                                                        label = "${AppLocaleManager.tr("Ингр", "Ingr")}: ${uiState.ingredientQuery}",
+                                                        onClear = {
+                                                            localIngredientQuery = ""
+                                                            viewModel.onIngredientQueryChanged("")
+                                                        }
+                                                    )
+                                                }
+                                                uiState.maxTimeMinutes?.let { mins ->
+                                                    ActiveFilterSummaryPill(
+                                                        label = "≤ $mins ${AppLocaleManager.tr("мин", "min")}",
+                                                        onClear = { viewModel.onMaxTimeFilterSelected(null) }
+                                                    )
+                                                }
+                                                uiState.maxCalories?.let { cal ->
+                                                    ActiveFilterSummaryPill(
+                                                        label = "≤ $cal ${AppLocaleManager.tr("ккал", "kcal")}",
+                                                        onClear = { viewModel.onMaxCaloriesFilterSelected(null) }
+                                                    )
+                                                }
+                                                uiState.selectedTags.forEach { tag ->
+                                                    ActiveFilterSummaryPill(
+                                                        label = "#$tag",
+                                                        onClear = { viewModel.onTagToggled(tag) }
+                                                    )
+                                                }
+                                                if (uiState.sortMode != SortMode.RECENT) {
+                                                    ActiveFilterSummaryPill(
+                                                        label = uiState.sortMode.label,
+                                                        onClear = { viewModel.onSortModeSelected(SortMode.RECENT) }
+                                                    )
+                                                }
                                             }
                                         }
-
-                                        com.aetnox.cooking.ui.component.AdaptiveDivider()
-
-                                        com.aetnox.cooking.ui.component.NDPill(text = AppLocaleManager.tr("Сбросить все фильтры", "Reset all filters"), onClick = { viewModel.clearAllFilters() }, modifier = Modifier.fillMaxWidth().testTag("action_201"), small = true)
                                     }
                                 }
                             }
@@ -1326,7 +1413,12 @@ fun RecipeListScreen(
                 MainBottomTab.SHOPPING_LIST -> {
                     ShoppingListTab(
                         recipes = uiState.recipeUiModels.map { it.recipeWithDetails },
-                        onCartToggle = { id -> viewModel.toggleRecipeCartStatus(id, false) },
+                        onCartToggle = { id ->
+                            val currentInCart = uiState.recipeUiModels
+                                .firstOrNull { it.recipeWithDetails.recipe.id == id }
+                                ?.recipeWithDetails?.recipe?.isInCart ?: false
+                            viewModel.toggleRecipeCartStatus(id, currentInCart)
+                        },
                         onClearCart = { viewModel.clearCart() }
                     )
                 }
@@ -1971,7 +2063,7 @@ fun ShoppingListTab(
                                     ) {
                                         Icon(Icons.Default.Remove, contentDescription = null, modifier = Modifier.size(16.dp))
                                     }
-                                    Text(
+                                    RollingNumberText(
                                         text = UnitConverter.formatAmount(currentServings, item.recipe.yieldUnit),
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold
@@ -2039,8 +2131,10 @@ fun ShoppingListTab(
                 contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
             ) {
                 if (checkedTotalCount == totalItemsCount && totalItemsCount > 0) {
-                    item {
-                        com.aetnox.cooking.ui.component.AdaptiveCard(modifier = Modifier.fillMaxWidth()) {
+                    item(key = "all_purchased_2p") {
+                        com.aetnox.cooking.ui.component.AdaptiveCard(
+                            modifier = cookinAnimateItem().fillMaxWidth().cookinSpringPopIn()
+                        ) {
                             Row(
                                 modifier = Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -2072,57 +2166,58 @@ fun ShoppingListTab(
                 if (activeIngredients.isNotEmpty()) {
                     val groupedActive = activeIngredients.groupBy { it.groupName }
                     groupedActive.forEach { (groupName, list) ->
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = groupName,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                list.sortedBy { it.name }.forEach { ing ->
-                                    val formattedAmt = UnitConverter.formatAmount(ing.totalAmount, ing.unit)
-                                    val displayUnit = UnitConverter.formatUnitForDisplay(ing.unit)
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { CartManager.toggleCheckedKey(context, ing.key) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Checkbox(
-                                                checked = false,
-                                                onCheckedChange = { CartManager.toggleCheckedKey(context, ing.key) }
+                        val sortedList = list.sortedBy { it.name }
+                        item(key = "grp_2p_$groupName") {
+                            Text(
+                                text = groupName,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = cookinAnimateItem().padding(top = 4.dp)
+                            )
+                        }
+                        items(sortedList, key = { "act_2p_ing_${it.key}" }) { ing ->
+                            val formattedAmt = UnitConverter.formatAmount(ing.totalAmount, ing.unit)
+                            val displayUnit = UnitConverter.formatUnitForDisplay(ing.unit)
+                            Surface(
+                                modifier = cookinAnimateItem()
+                                    .fillMaxWidth()
+                                    .expressivePress(pressedScale = 0.98f)
+                                    .clickable { CartManager.toggleCheckedKey(context, ing.key) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = false,
+                                        onCheckedChange = { CartManager.toggleCheckedKey(context, ing.key) }
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ing.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (ing.notes.isNotEmpty()) {
+                                            Text(
+                                                text = ing.notes.joinToString(", "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.outline
                                             )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = ing.name,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                if (ing.notes.isNotEmpty()) {
-                                                    Text(
-                                                        text = ing.notes.joinToString(", "),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.outline
-                                                    )
-                                                }
-                                            }
-                                            if (formattedAmt.isNotEmpty() && ing.totalAmount > 0) {
-                                                Text(
-                                                    text = "$formattedAmt $displayUnit",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
                                         }
+                                    }
+                                    if (formattedAmt.isNotEmpty() && ing.totalAmount > 0) {
+                                        Text(
+                                            text = "$formattedAmt $displayUnit",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
                                     }
                                 }
                             }
@@ -2131,49 +2226,49 @@ fun ShoppingListTab(
                 }
 
                 if (activeCustom.isNotEmpty()) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = AppLocaleManager.tr("Свои покупки", "Custom Purchases"),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            activeCustom.forEach { item ->
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { CartManager.toggleCustomItem(context, item.id) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
+                    item(key = "grp_2p_custom") {
+                        Text(
+                            text = AppLocaleManager.tr("Свои покупки", "Custom Purchases"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = cookinAnimateItem().padding(top = 4.dp)
+                        )
+                    }
+                    items(activeCustom, key = { "act_2p_cust_${it.id}" }) { item ->
+                        Surface(
+                            modifier = cookinAnimateItem()
+                                .fillMaxWidth()
+                                .expressivePress(pressedScale = 0.98f)
+                                .clickable { CartManager.toggleCustomItem(context, item.id) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = false,
+                                    onCheckedChange = { CartManager.toggleCustomItem(context, item.id) }
+                                )
+                                Text(
+                                    text = item.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { CartManager.removeCustomItem(context, item.id) },
+                                    modifier = Modifier.size(NdTokens.CompactTouch)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Checkbox(
-                                            checked = false,
-                                            onCheckedChange = { CartManager.toggleCustomItem(context, item.id) }
-                                        )
-                                        Text(
-                                            text = item.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        IconButton(
-                                            onClick = { CartManager.removeCustomItem(context, item.id) },
-                                            modifier = Modifier.size(NdTokens.CompactTouch)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Close,
-                                                contentDescription = AppLocaleManager.tr("Удалить", "Remove"),
-                                                modifier = Modifier.size(16.dp),
-                                                tint = MaterialTheme.colorScheme.outline
-                                            )
-                                        }
-                                    }
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = AppLocaleManager.tr("Удалить", "Remove"),
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.outline
+                                    )
                                 }
                             }
                         }
@@ -2181,9 +2276,9 @@ fun ShoppingListTab(
                 }
 
                 if (completedCount > 0) {
-                    item {
+                    item(key = "comp_header_2p") {
                         Surface(
-                            modifier = Modifier
+                            modifier = cookinAnimateItem()
                                 .fillMaxWidth()
                                 .clickable { showCompletedAccordion = !showCompletedAccordion },
                             shape = RoundedCornerShape(12.dp),
@@ -2209,8 +2304,8 @@ fun ShoppingListTab(
                         }
                     }
                     if (showCompletedAccordion) {
-                        itemsIndexed(completedIngredients, key = { _, it -> "comp_2p_ing_${it.key}" }) { cookinIdx, ing ->
-                            Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
+                        items(completedIngredients, key = { "comp_2p_ing_${it.key}" }) { ing ->
+                            Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = true)) {
                                 val formattedAmt = UnitConverter.formatAmount(ing.totalAmount, ing.unit)
                                 val displayUnit = UnitConverter.formatUnitForDisplay(ing.unit)
                                 Surface(
@@ -2248,8 +2343,8 @@ fun ShoppingListTab(
                                 }
                             }
                         }
-                        itemsIndexed(completedCustom, key = { _, it -> "comp_2p_cust_${it.id}" }) { cookinIdx, item ->
-                            Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
+                        items(completedCustom, key = { "comp_2p_cust_${it.id}" }) { item ->
+                            Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = true)) {
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2274,7 +2369,7 @@ fun ShoppingListTab(
                                         )
                                         IconButton(
                                             onClick = { CartManager.removeCustomItem(context, item.id) },
-                                            modifier = Modifier.size(NdTokens.CompactTouch)
+                                            modifier = Modifier.minimumInteractiveComponentSize().size(NdTokens.CompactTouch)
                                         ) {
                                             Icon(
                                                 Icons.Default.Close,
@@ -2342,9 +2437,7 @@ fun ShoppingListTab(
                     description = AppLocaleManager.tr(
                         "Нажимайте на значок корзины на карточках рецептов, чтобы добавить ингредиенты в единый список покупок.",
                         "Tap the cart icon on recipe cards to add ingredients to your shopping list."
-                    ),
-                    buttonText = if (recipes.isNotEmpty()) AppLocaleManager.tr("Добавить все рецепты в корзину", "Add all recipes to cart") else null,
-                    onButtonClick = if (recipes.isNotEmpty()) { { recipes.forEach { onCartToggle(it.recipe.id) } } } else null
+                    )
                 )
             }
         } else {
@@ -2357,9 +2450,9 @@ fun ShoppingListTab(
                 contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)
             ) {
                 if (checkedTotalCount == totalItemsCount && totalItemsCount > 0) {
-                    item {
+                    item(key = "all_purchased_1p") {
                         com.aetnox.cooking.ui.component.AdaptiveCard(
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = cookinAnimateItem().fillMaxWidth().cookinSpringPopIn()
                         ) {
                             Row(
                                 modifier = Modifier.padding(14.dp),
@@ -2390,7 +2483,7 @@ fun ShoppingListTab(
                 }
 
                 if (recipes.isNotEmpty()) {
-                    item {
+                    item(key = "cart_select_recipes") {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2446,7 +2539,7 @@ fun ShoppingListTab(
                 }
 
                 if (cartRecipes.isNotEmpty()) {
-                    item {
+                    item(key = "cart_active_recipes") {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
                                 text = AppLocaleManager.tr("Рецепты в корзине (${cartRecipes.size}):", "Recipes in cart (${cartRecipes.size}):"),
@@ -2482,16 +2575,16 @@ fun ShoppingListTab(
                                                     val prev = (currentServings - 1.0).coerceAtLeast(1.0)
                                                     CartManager.setRecipeServings(context, item.recipe.id, prev)
                                                 },
-                                                modifier = Modifier.size(NdTokens.CompactTouch)
+                                                modifier = Modifier.minimumInteractiveComponentSize().size(NdTokens.CompactTouch)
                                             ) {
                                                 Icon(
                                                     Icons.Default.Remove,
-                                                    contentDescription = null,
+                                                    contentDescription = AppLocaleManager.tr("Уменьшить порции", "Decrease servings"),
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
 
-                                            Text(
+                                            RollingNumberText(
                                                 text = UnitConverter.formatAmount(currentServings, item.recipe.yieldUnit),
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold
@@ -2560,61 +2653,61 @@ fun ShoppingListTab(
                 if (activeIngredients.isNotEmpty()) {
                     val groupedActive = activeIngredients.groupBy { it.groupName }
                     groupedActive.forEach { (groupName, list) ->
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = groupName,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                        val sortedList = list.sortedBy { it.name }
+                        item(key = "grp_1p_$groupName") {
+                            Text(
+                                text = groupName,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = cookinAnimateItem().padding(top = 4.dp)
+                            )
+                        }
+                        items(sortedList, key = { "act_1p_ing_${it.key}" }) { ing ->
+                            val formattedAmt = UnitConverter.formatAmount(ing.totalAmount, ing.unit)
+                            val displayUnit = UnitConverter.formatUnitForDisplay(ing.unit)
 
-                                list.sortedBy { it.name }.forEach { ing ->
-                                    val formattedAmt = UnitConverter.formatAmount(ing.totalAmount, ing.unit)
-                                    val displayUnit = UnitConverter.formatUnitForDisplay(ing.unit)
+                            Surface(
+                                modifier = cookinAnimateItem()
+                                    .fillMaxWidth()
+                                    .expressivePress(pressedScale = 0.98f)
+                                    .clickable { CartManager.toggleCheckedKey(context, ing.key) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = false,
+                                        onCheckedChange = { CartManager.toggleCheckedKey(context, ing.key) }
+                                    )
 
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { CartManager.toggleCheckedKey(context, ing.key) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Checkbox(
-                                                checked = false,
-                                                onCheckedChange = { CartManager.toggleCheckedKey(context, ing.key) }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ing.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (ing.notes.isNotEmpty()) {
+                                            Text(
+                                                text = ing.notes.joinToString(", "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.outline
                                             )
-
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = ing.name,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                if (ing.notes.isNotEmpty()) {
-                                                    Text(
-                                                        text = ing.notes.joinToString(", "),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.outline
-                                                    )
-                                                }
-                                            }
-
-                                            if (formattedAmt.isNotEmpty() && ing.totalAmount > 0) {
-                                                Text(
-                                                    text = "$formattedAmt $displayUnit",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
                                         }
+                                    }
+
+                                    if (formattedAmt.isNotEmpty() && ing.totalAmount > 0) {
+                                        Text(
+                                            text = "$formattedAmt $displayUnit",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
                                     }
                                 }
                             }
@@ -2623,52 +2716,51 @@ fun ShoppingListTab(
                 }
 
                 if (activeCustom.isNotEmpty()) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = AppLocaleManager.tr("Свои покупки", "Custom Purchases"),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                    item(key = "grp_1p_custom") {
+                        Text(
+                            text = AppLocaleManager.tr("Свои покупки", "Custom Purchases"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = cookinAnimateItem().padding(top = 4.dp)
+                        )
+                    }
+                    items(activeCustom, key = { "act_1p_cust_${it.id}" }) { item ->
+                        Surface(
+                            modifier = cookinAnimateItem()
+                                .fillMaxWidth()
+                                .expressivePress(pressedScale = 0.98f)
+                                .clickable { CartManager.toggleCustomItem(context, item.id) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = false,
+                                    onCheckedChange = { CartManager.toggleCustomItem(context, item.id) }
+                                )
 
-                            activeCustom.forEach { item ->
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { CartManager.toggleCustomItem(context, item.id) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
+                                Text(
+                                    text = item.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                IconButton(
+                                    onClick = { CartManager.removeCustomItem(context, item.id) },
+                                    modifier = Modifier.size(NdTokens.CompactTouch)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Checkbox(
-                                            checked = false,
-                                            onCheckedChange = { CartManager.toggleCustomItem(context, item.id) }
-                                        )
-
-                                        Text(
-                                            text = item.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f)
-                                        )
-
-                                        IconButton(
-                                            onClick = { CartManager.removeCustomItem(context, item.id) },
-                                            modifier = Modifier.size(NdTokens.CompactTouch)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Close,
-                                                contentDescription = AppLocaleManager.tr("Удалить", "Remove"),
-                                                modifier = Modifier.size(16.dp),
-                                                tint = MaterialTheme.colorScheme.outline
-                                            )
-                                        }
-                                    }
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = AppLocaleManager.tr("Удалить", "Remove"),
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.outline
+                                    )
                                 }
                             }
                         }
@@ -2676,9 +2768,9 @@ fun ShoppingListTab(
                 }
 
                 if (completedCount > 0) {
-                    item {
+                    item(key = "comp_header_1p") {
                         Surface(
-                            modifier = Modifier
+                            modifier = cookinAnimateItem()
                                 .fillMaxWidth()
                                 .clickable { showCompletedAccordion = !showCompletedAccordion },
                             shape = RoundedCornerShape(12.dp),
@@ -2705,8 +2797,8 @@ fun ShoppingListTab(
                     }
 
                     if (showCompletedAccordion) {
-                        itemsIndexed(completedIngredients, key = { _, it -> "comp_ing_${it.key}" }) { cookinIdx, ing ->
-Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
+                        items(completedIngredients, key = { "comp_ing_${it.key}" }) { ing ->
+Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = true)) {
                             val formattedAmt = UnitConverter.formatAmount(ing.totalAmount, ing.unit)
                             val displayUnit = UnitConverter.formatUnitForDisplay(ing.unit)
 
@@ -2745,10 +2837,11 @@ Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cooki
                                     }
                                 }
                             }
-                        }}
+                        }
+                        }
 
-                        itemsIndexed(completedCustom, key = { _, it -> "comp_cust_${it.id}" }) { cookinIdx, item ->
-Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cookinStaggeredEntrance(cookinIdx)) {
+                        items(completedCustom, key = { "comp_cust_${it.id}" }) { item ->
+Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = true)) {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2775,7 +2868,7 @@ Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cooki
 
                                     IconButton(
                                         onClick = { CartManager.removeCustomItem(context, item.id) },
-                                        modifier = Modifier.size(NdTokens.CompactTouch)
+                                        modifier = Modifier.minimumInteractiveComponentSize().size(NdTokens.CompactTouch)
                                     ) {
                                         Icon(
                                             Icons.Default.Close,
@@ -2786,7 +2879,8 @@ Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = false).cooki
                                     }
                                 }
                             }
-                        }}
+                        }
+                        }
                     }
                 }
             }
@@ -2813,6 +2907,100 @@ fun ShoppingListDialog(
 }
 
 
+@Composable
+private fun RecipeCardActionMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    recipeWithDetails: com.aetnox.cooking.data.relation.RecipeWithDetails,
+    showCartOption: Boolean,
+    onCartToggle: () -> Unit,
+    onShareClick: () -> Unit,
+    onAddToCollectionClick: () -> Unit,
+    onEditClick: () -> Unit,
+    onDeleteClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val recipe = recipeWithDetails.recipe
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss
+    ) {
+        if (showCartOption) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (recipe.isInCart) AppLocaleManager.tr("Удалить из корзины", "Remove from cart")
+                        else AppLocaleManager.tr("В корзину", "Add to cart")
+                    )
+                },
+                leadingIcon = { Icon(Icons.Outlined.ShoppingCart, contentDescription = null) },
+                onClick = {
+                    onDismiss()
+                    onCartToggle()
+                }
+            )
+        }
+        DropdownMenuItem(
+            text = {
+                Text(
+                    if (recipe.cloudId.isNullOrBlank())
+                        AppLocaleManager.tr("Поделиться", "Share")
+                    else
+                        AppLocaleManager.tr("Облако / Поделиться", "Cloud / Share")
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    if (recipe.cloudId.isNullOrBlank()) Icons.Outlined.Share else Icons.Default.Cloud,
+                    contentDescription = null,
+                    tint = if (recipe.cloudId.isNullOrBlank()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary
+                )
+            },
+            onClick = {
+                onDismiss()
+                onShareClick()
+            }
+        )
+        DropdownMenuItem(
+            text = { Text(AppLocaleManager.tr("В подборку", "Add to collection")) },
+            leadingIcon = { Icon(Icons.Outlined.CollectionsBookmark, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onAddToCollectionClick()
+            }
+        )
+        DropdownMenuItem(
+            text = { Text(AppLocaleManager.tr("Редактировать", "Edit")) },
+            leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onEditClick()
+            }
+        )
+        DropdownMenuItem(
+            text = { Text(AppLocaleManager.tr("Печать A4", "Print A4")) },
+            leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                RecipePrintHelper.printRecipe(
+                    context,
+                    recipeWithDetails,
+                    CartManager.recipeServings[recipe.id] ?: recipe.baseServings,
+                    isEcoMode = true
+                )
+            }
+        )
+        DropdownMenuItem(
+            text = { Text(AppLocaleManager.tr("Удалить", "Delete"), color = MaterialTheme.colorScheme.error) },
+            leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            onClick = {
+                onDismiss()
+                onDeleteClick()
+            }
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RecipeCardItem(
@@ -2838,249 +3026,332 @@ fun RecipeCardItem(
 
     com.aetnox.cooking.ui.component.AdaptiveCard(
         modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
         onClick = onCardClick
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top
-            ) {
-                if (!coverUri.isNullOrBlank()) {
-                    val coverRequest = remember(coverUri) {
-                        coil.request.ImageRequest.Builder(context.applicationContext)
-                            .data(coverUri)
-                            .crossfade(true)
-                            .allowRgb565(true)
-                            .build()
-                    }
-                    val placeholderColor = MaterialTheme.colorScheme.surfaceVariant
-                    val coverPlaceholder = remember(placeholderColor) { ColorPainter(placeholderColor) }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Wide M3E cover banner only when a photo exists (no empty grey box)
+            if (!coverUri.isNullOrBlank()) {
+                val coverRequest = remember(coverUri) {
+                    coil.request.ImageRequest.Builder(context.applicationContext)
+                        .data(coverUri)
+                        .size(720, 360)
+                        .precision(coil.size.Precision.INEXACT)
+                        .crossfade(120)
+                        .allowRgb565(true)
+                        .build()
+                }
+                val placeholderColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                val coverPlaceholder = remember(placeholderColor) { ColorPainter(placeholderColor) }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(144.dp)
+                        .clip(RoundedCornerShape(topStart = NdTokens.CardRadius, topEnd = NdTokens.CardRadius))
+                        .clickable { onOpenMedia(coverUri) }
+                ) {
+                    AsyncImage(
+                        model = coverRequest,
+                        placeholder = coverPlaceholder,
+                        contentDescription = recipe.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
                     Box(
                         modifier = Modifier
-                            .size(80.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onOpenMedia(coverUri) }
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
                     ) {
-                        AsyncImage(
-                            model = coverRequest,
-                            placeholder = coverPlaceholder,
-                            contentDescription = recipe.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = recipe.title.ifBlank { AppLocaleManager.tr("Черновик заметки", "Note Draft") },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        Spacer(modifier = Modifier.width(6.dp))
-
                         RecipeStatusChip(status = recipe.status)
                     }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    TimeAndCountBadge(
-                        totalMinutes = itemUiModel.totalTimeMinutes,
-                        ingredientsCount = itemUiModel.ingredientsCount
-                    )
+                    if (recipe.rating > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(10.dp)
+                        ) {
+                            Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                                com.aetnox.cooking.ui.component.DotRatingBar(
+                                    rating = recipe.rating,
+                                    dotSize = 7.dp
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            if (recipe.postCookNote.isNotBlank() && recipe.status == RecipeEntity.STATUS_NEEDS_WORK) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (coverUri.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.RestaurantMenu,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = recipe.title.ifBlank { AppLocaleManager.tr("Черновик заметки", "Note Draft") },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (coverUri.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                RecipeStatusChip(status = recipe.status)
+                            }
+                        }
+
+                        if (recipe.description.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = recipe.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Compact M3E meta pills
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (itemUiModel.totalTimeMinutes > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Timer,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "${itemUiModel.totalTimeMinutes} ${AppLocaleManager.tr("мин", "min")}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = "${itemUiModel.ingredientsCount} ${AppLocaleManager.tr("ингр.", "ingr.")}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    if (coverUri.isNullOrBlank() && recipe.rating > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                com.aetnox.cooking.ui.component.DotRatingBar(
+                                    rating = recipe.rating,
+                                    dotSize = 7.dp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (recipe.postCookNote.isNotBlank() && recipe.status == RecipeEntity.STATUS_NEEDS_WORK) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Outlined.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "${AppLocaleManager.tr("К доработке:", "Needs work:")} ${recipe.postCookNote}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (itemUiModel.formattedTags.isNotEmpty() || !recipe.cloudAccessCode.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        itemUiModel.formattedTags.take(4).forEach { tagName ->
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            ) {
+                                Text(
+                                    text = "#$tagName",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        if (itemUiModel.formattedTags.size > 4) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = "+${itemUiModel.formattedTags.size - 4}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        if (!recipe.cloudAccessCode.isNullOrBlank()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = "${AppLocaleManager.tr("Код:", "Code:")} ${recipe.cloudAccessCode}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Action Row: clean tonal toggles + capsule Cook CTA
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            Icons.Outlined.Warning,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "${AppLocaleManager.tr("К доработке:", "Needs Improvement:")} ${recipe.postCookNote}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            // Tags flow
-            if (itemUiModel.formattedTags.isNotEmpty() || !recipe.cloudAccessCode.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    itemUiModel.formattedTags.forEach { tagName ->
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "#$tagName",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    if (!recipe.cloudAccessCode.isNullOrBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.secondaryContainer)
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "${AppLocaleManager.tr("Код:", "Code:")} ${recipe.cloudAccessCode}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Action Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onFavoriteToggle) {
-                        Icon(
-                            imageVector = if (recipe.isFavorite) Icons.Default.Star else Icons.Outlined.Star,
+                        CookinCircleToggleIcon(
+                            active = recipe.isFavorite,
+                            icon = if (recipe.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                             contentDescription = AppLocaleManager.tr("Избранное", "Favorite"),
-                            tint = if (recipe.isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant,
-                            modifier = Modifier.cookinTogglePop(recipe.isFavorite)
+                            onClick = onFavoriteToggle,
+                            activeContainerColor = if (isNothingTheme) NdTokens.AccentRed.copy(alpha = 0.16f) else Color(0xFFE53935).copy(alpha = 0.14f),
+                            activeContentColor = if (isNothingTheme) NdTokens.AccentRed else Color(0xFFE53935)
                         )
-                    }
-                    IconButton(onClick = onCartToggle) {
-                        Icon(
-                            imageVector = if (recipe.isInCart) Icons.Default.ShoppingCart else Icons.Outlined.ShoppingCart,
+                        CookinCircleToggleIcon(
+                            active = recipe.isInCart,
+                            icon = if (recipe.isInCart) Icons.Default.ShoppingCart else Icons.Outlined.ShoppingCart,
                             contentDescription = AppLocaleManager.tr("Корзина", "Cart"),
-                            tint = if (recipe.isInCart) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            modifier = Modifier.cookinTogglePop(recipe.isInCart)
+                            onClick = onCartToggle,
+                            activeContainerColor = if (isNothingTheme) NdTokens.AccentRed.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer,
+                            activeContentColor = if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
-                }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Button(
-                        onClick = onCookClick,
-                        modifier = modifierForCookButton,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(AppLocaleManager.tr("Готовить", "Cook"), fontWeight = FontWeight.Bold)
-                    }
+                        Box {
+                            IconButton(onClick = { menuLoaded = true; showMenu = true }) {
+                                Icon(
+                                    Icons.Default.MoreVert,
+                                    contentDescription = AppLocaleManager.tr("Действия", "Actions"),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (menuLoaded || showMenu) {
+                                RecipeCardActionMenu(
+                                    expanded = showMenu,
+                                    onDismiss = { showMenu = false },
+                                    recipeWithDetails = recipeWithDetails,
+                                    showCartOption = false,
+                                    onCartToggle = onCartToggle,
+                                    onShareClick = onShareClick,
+                                    onAddToCollectionClick = onAddToCollectionClick,
+                                    onEditClick = onEditClick,
+                                    onDeleteClick = onDeleteClick
+                                )
+                            }
+                        }
 
-                    Box {
-                        IconButton(onClick = { menuLoaded = true; showMenu = true }) {
-                            Icon(
-                                Icons.Default.MoreVert,
-                                contentDescription = AppLocaleManager.tr("Действия", "Actions"),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        Button(
+                            onClick = onCookClick,
+                            modifier = modifierForCookButton.height(40.dp),
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary
                             )
-                        }
-                        if (menuLoaded || showMenu) {
-                        DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false }
                         ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (recipe.cloudId.isNullOrBlank())
-                                            AppLocaleManager.tr("Поделиться", "Share")
-                                        else
-                                            AppLocaleManager.tr("Облако / Поделиться", "Cloud / Share")
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        if (recipe.cloudId.isNullOrBlank()) Icons.Outlined.Share else Icons.Default.Cloud,
-                                        contentDescription = null,
-                                        tint = if (recipe.cloudId.isNullOrBlank()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                onClick = {
-                                    showMenu = false
-                                    onShareClick()
-                                }
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                AppLocaleManager.tr("Готовить", "Cook"),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            DropdownMenuItem(
-                                text = { Text(AppLocaleManager.tr("В подборку", "Add to collection")) },
-                                leadingIcon = { Icon(Icons.Outlined.CollectionsBookmark, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    onAddToCollectionClick()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(AppLocaleManager.tr("Редактировать", "Edit")) },
-                                leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    onEditClick()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(AppLocaleManager.tr("Печать A4", "Print A4")) },
-                                leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    RecipePrintHelper.printRecipe(
-                                        context,
-                                        itemUiModel.recipeWithDetails,
-                                        CartManager.recipeServings[recipe.id] ?: recipe.baseServings,
-                                        isEcoMode = true
-                                    )
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(AppLocaleManager.tr("Удалить", "Delete"), color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                                onClick = {
-                                    showMenu = false
-                                    onDeleteClick()
-                                }
-                            )
-                        }
                         }
                     }
                 }
@@ -3113,21 +3384,26 @@ fun RecipeGridCardItem(
 
     com.aetnox.cooking.ui.component.AdaptiveCard(
         modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
         onClick = onCardClick
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(130.dp)
+                    .height(132.dp)
                     .clip(RoundedCornerShape(topStart = NdTokens.CardRadius, topEnd = NdTokens.CardRadius))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
                 if (!coverUri.isNullOrBlank()) {
                     val coverRequest = remember(coverUri) {
                         coil.request.ImageRequest.Builder(context.applicationContext)
                             .data(coverUri)
-                            .crossfade(true)
+                            .size(440, 360)
+                            .precision(coil.size.Precision.INEXACT)
+                            .crossfade(120)
                             .allowRgb565(true)
                             .build()
                     }
@@ -3147,8 +3423,8 @@ fun RecipeGridCardItem(
                         Icon(
                             Icons.Default.RestaurantMenu,
                             contentDescription = null,
-                            modifier = Modifier.size(42.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            modifier = Modifier.size(38.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                         )
                     }
                 }
@@ -3156,49 +3432,65 @@ fun RecipeGridCardItem(
                 // Top Left: Status Chip
                 Box(
                     modifier = Modifier
-                        .padding(6.dp)
+                        .padding(8.dp)
                         .align(Alignment.TopStart)
                 ) {
                     RecipeStatusChip(status = recipe.status)
                 }
 
-                // Top Right: Favorite Star, Cart & More Options Overflow
+                // Top Right: Favorite & More
                 val gridHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
                 val favSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val favPress = com.aetnox.cooking.ui.theme.rememberExpressivePress(favSource, true, CircleShape, pressedCornerRadius = 9.dp, pressedScale = 0.90f)
                 val menuSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val menuPress = com.aetnox.cooking.ui.theme.rememberExpressivePress(menuSource, true, CircleShape, pressedCornerRadius = 9.dp, pressedScale = 0.90f)
+                val favHeartColor by animateColorAsState(
+                    targetValue = if (recipe.isFavorite) {
+                        if (isNothingTheme) NdTokens.AccentRed else Color(0xFFE53935)
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                    },
+                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                    label = "gridFavHeartTint"
+                )
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
                         shape = favPress.shape,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (recipe.isFavorite) {
+                                if (isNothingTheme) NdTokens.AccentRed.copy(alpha = 0.7f) else Color(0xFFE53935).copy(alpha = 0.45f)
+                            } else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        ),
                         shadowElevation = 0.dp,
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .size(32.dp)
                             .then(favPress.modifier)
                             .clip(favPress.shape)
                             .clickable(
                                 interactionSource = favSource,
-                                indication = androidx.compose.foundation.LocalIndication.current
+                                indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
                             ) {
-                                gridHaptics.performHapticFeedback(com.aetnox.cooking.ui.theme.CookinHaptic.Tap)
+                                gridHaptics.performHapticFeedback(
+                                    if (recipe.isFavorite) com.aetnox.cooking.ui.theme.CookinHaptic.ToggleOff
+                                    else com.aetnox.cooking.ui.theme.CookinHaptic.ToggleOn
+                                )
                                 onFavoriteToggle()
                             }
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = if (recipe.isFavorite) Icons.Default.Star else Icons.Outlined.Star,
+                                imageVector = if (recipe.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                 contentDescription = AppLocaleManager.tr("Избранное", "Favorite"),
-                                tint = if (recipe.isFavorite) Color(0xFFFFB800) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                tint = favHeartColor,
                                 modifier = Modifier.size(16.dp).cookinTogglePop(recipe.isFavorite)
                             )
                         }
@@ -3207,126 +3499,62 @@ fun RecipeGridCardItem(
                     Box {
                         Surface(
                             shape = menuPress.shape,
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                             shadowElevation = 0.dp,
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(32.dp)
                                 .then(menuPress.modifier)
                                 .clip(menuPress.shape)
                                 .clickable(
                                     interactionSource = menuSource,
-                                    indication = androidx.compose.foundation.LocalIndication.current
+                                    indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
                                 ) {
                                     gridHaptics.performHapticFeedback(com.aetnox.cooking.ui.theme.CookinHaptic.Tap)
                                     menuLoaded = true
                                     showMenu = true
                                 }
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center
-                            ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.MoreVert,
                                     contentDescription = AppLocaleManager.tr("Действия", "Actions"),
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
 
                         if (menuLoaded || showMenu) {
-                        DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(if (recipe.isInCart) AppLocaleManager.tr("Удалить из корзины", "Remove from cart") else AppLocaleManager.tr("В корзину", "Add to cart")) },
-                                leadingIcon = { Icon(Icons.Outlined.ShoppingCart, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    onCartToggle()
-                                }
+                            RecipeCardActionMenu(
+                                expanded = showMenu,
+                                onDismiss = { showMenu = false },
+                                recipeWithDetails = recipeWithDetails,
+                                showCartOption = true,
+                                onCartToggle = onCartToggle,
+                                onShareClick = onShareClick,
+                                onAddToCollectionClick = onAddToCollectionClick,
+                                onEditClick = onEditClick,
+                                onDeleteClick = onDeleteClick
                             )
-                            DropdownMenuItem(
-                                text = { Text(AppLocaleManager.tr("В подборку", "Add to collection")) },
-                                leadingIcon = { Icon(Icons.Outlined.CollectionsBookmark, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    onAddToCollectionClick()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(AppLocaleManager.tr("Редактировать", "Edit")) },
-                                leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    onEditClick()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (recipe.cloudId.isNullOrBlank())
-                                            AppLocaleManager.tr("Поделиться", "Share")
-                                        else
-                                            AppLocaleManager.tr("Облако / Поделиться", "Cloud / Share")
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        if (recipe.cloudId.isNullOrBlank()) Icons.Outlined.Share else Icons.Default.Cloud,
-                                        contentDescription = null,
-                                        tint = if (recipe.cloudId.isNullOrBlank()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                onClick = {
-                                    showMenu = false
-                                    onShareClick()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(AppLocaleManager.tr("Печать A4", "Print A4")) },
-                                leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    RecipePrintHelper.printRecipe(
-                                        context,
-                                        recipeWithDetails,
-                                        CartManager.recipeServings[recipe.id] ?: recipe.baseServings,
-                                        isEcoMode = true
-                                    )
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(AppLocaleManager.tr("Удалить", "Delete"), color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                                onClick = {
-                                    showMenu = false
-                                    onDeleteClick()
-                                }
-                            )
-                        }
                         }
                     }
                 }
 
-                // Bottom Left on Image: 5-Dot Matrix Rating Scale
+                // Bottom Left: Dot Rating Pill
                 if (recipe.rating > 0) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(6.dp)
+                            .padding(8.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                        ) {
+                        Box(modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)) {
                             com.aetnox.cooking.ui.component.DotRatingBar(
                                 rating = recipe.rating,
-                                dotSize = 8.dp
+                                dotSize = 7.dp
                             )
                         }
                     }
@@ -3336,65 +3564,42 @@ fun RecipeGridCardItem(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(8.dp)
+                    .padding(12.dp)
             ) {
                 Text(
                     text = recipe.title.ifBlank { AppLocaleManager.tr("Черновик", "Draft") },
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     minLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    overflow = TextOverflow.Ellipsis
                 )
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 val totalTime = itemUiModel.totalTimeMinutes
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = if (totalTime > 0) "$totalTime ${AppLocaleManager.tr("мин", "min")}" else "${itemUiModel.ingredientsCount} ${AppLocaleManager.tr("ингред.", "ingred.")}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium
-                    )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (recipe.isInCart) {
-                            Icon(
-                                Icons.Default.ShoppingCart,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        if (totalTime > 0) {
-                            Text(
-                                text = "${itemUiModel.ingredientsCount} ${AppLocaleManager.tr("ингред.", "ingred.")}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                val metaText = if (totalTime > 0) {
+                    "$totalTime ${AppLocaleManager.tr("мин", "min")} • ${itemUiModel.ingredientsCount} ${AppLocaleManager.tr("ингр.", "ingr.")}"
+                } else {
+                    "${itemUiModel.ingredientsCount} ${AppLocaleManager.tr("ингред.", "ingred.")}"
                 }
+                Text(
+                    text = metaText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
 
-                // Needs Work Note Banner
                 if (recipe.postCookNote.isNotBlank() && recipe.status == RecipeEntity.STATUS_NEEDS_WORK) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -3403,7 +3608,7 @@ fun RecipeGridCardItem(
                                 tint = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.size(12.dp)
                             )
-                            Spacer(modifier = Modifier.width(3.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = recipe.postCookNote,
                                 style = MaterialTheme.typography.labelSmall,
@@ -3415,67 +3620,84 @@ fun RecipeGridCardItem(
                     }
                 }
 
-                // Tags & Cloud Access Code Flow
                 if (itemUiModel.formattedTags.isNotEmpty() || !recipe.cloudAccessCode.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         itemUiModel.formattedTags.take(2).forEach { tagName ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
                             ) {
                                 Text(
                                     text = "#$tagName",
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontSize = androidx.compose.ui.unit.TextUnit(9f, androidx.compose.ui.unit.TextUnitType.Sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
                         }
                         if (!recipe.cloudAccessCode.isNullOrBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.secondaryContainer)
-                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer
                             ) {
                                 Text(
                                     text = recipe.cloudAccessCode ?: "",
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontSize = androidx.compose.ui.unit.TextUnit(9f, androidx.compose.ui.unit.TextUnitType.Sp),
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // Actions Bar: Hero Cook Button stretched across width
-                Button(
-                    onClick = onCookClick,
+                // Balanced bottom action bar: quick cart toggle + capsule Cook button
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary
-                    ),
-                    contentPadding = PaddingValues(vertical = 6.dp, horizontal = 8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        AppLocaleManager.tr("Готовить", "Cook"),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
+                    CookinCircleToggleIcon(
+                        active = recipe.isInCart,
+                        icon = if (recipe.isInCart) Icons.Default.ShoppingCart else Icons.Outlined.ShoppingCart,
+                        contentDescription = AppLocaleManager.tr("Корзина", "Cart"),
+                        onClick = onCartToggle,
+                        size = 36.dp,
+                        iconSize = 16.dp,
+                        activeContainerColor = if (isNothingTheme) NdTokens.AccentRed.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer,
+                        activeContentColor = if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.onPrimaryContainer
                     )
+
+                    Button(
+                        onClick = onCookClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            AppLocaleManager.tr("Готовить", "Cook"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -3702,7 +3924,7 @@ fun AiSearchTab(
             }
 
             itemsIndexed(uiState.aiSearchMessages) { cookinIdx, msg ->
-Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cookinStaggeredEntrance(0)) {
+Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = true)) {
                 val isUser = msg.role == "user"
                 val bubbleColor = if (isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
                 val textColor = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
@@ -3776,7 +3998,7 @@ Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cook
                 }
 
                 itemsIndexed(uiState.aiSearchResults) { cookinIdx, result ->
-Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cookinStaggeredEntrance(0)) {
+Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = true)) {
                     val isHintOrSide = result.source == "hint" || result.tags.any {
                         it.contains("гарнир", ignoreCase = true) ||
                         it.contains("напиток", ignoreCase = true) ||
@@ -3787,10 +4009,10 @@ Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cook
                     }
                     val isLocal = result.source == "local"
                     com.aetnox.cooking.ui.component.AdaptiveCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .expressivePress(pressedScale = 0.97f, enabled = !isHintOrSide)
-                            .clickable(enabled = !isHintOrSide) {
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !isHintOrSide,
+                        onClick = if (!isHintOrSide) {
+                            {
                                 if (isLocal) {
                                     val localId = result.id.toLongOrNull() ?: 0L
                                     onOpenLocalRecipe(localId, result.title)
@@ -3798,6 +4020,7 @@ Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cook
                                     onOpenCloudRecipe(result.id)
                                 }
                             }
+                        } else null
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Row(
@@ -3853,7 +4076,7 @@ Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cook
                     }
 
                     itemsIndexed(uiState.aiSearchSideRecommendations) { cookinIdx, side ->
-Box(modifier = cookinAnimateItem(withPlacement = false, withFadeIn = false).cookinStaggeredEntrance(0)) {
+Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = true)) {
                         com.aetnox.cooking.ui.component.AdaptiveCard(
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -4088,7 +4311,11 @@ private fun OfflineNoticeBanner() {
     val isOnline by networkFlow.collectAsState(initial = true)
     var dismissOfflineNotice by remember { mutableStateOf(false) }
 
-    if (!isOnline && !dismissOfflineNotice) {
+    AnimatedVisibility(
+        visible = !isOnline && !dismissOfflineNotice,
+        enter = com.aetnox.cooking.ui.theme.cookinExpandIn(),
+        exit = com.aetnox.cooking.ui.theme.cookinCollapseOut()
+    ) {
         com.aetnox.cooking.ui.component.AdaptiveCard(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
         ) {
@@ -4107,6 +4334,380 @@ private fun OfflineNoticeBanner() {
                 )
                 IconButton(onClick = { dismissOfflineNotice = true }, modifier = Modifier.size(24.dp)) {
                     Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveFilterSummaryPill(
+    label: String,
+    onClear: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+        modifier = Modifier
+            .expressivePress(pressedScale = 0.93f)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current,
+                onClick = onClear
+            )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1
+            )
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = AppLocaleManager.tr("Убрать фильтр", "Remove filter"),
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(12.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilterSearchInputField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholderText: String,
+    clearContentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = {
+            Text(
+                text = placeholderText,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+        },
+        trailingIcon = {
+            if (value.isNotEmpty()) {
+                IconButton(
+                    onClick = { onValueChange("") },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Clear,
+                        contentDescription = clearContentDescription,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        },
+        shape = CircleShape,
+        singleLine = true,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = if (isNothingTheme) MaterialTheme.colorScheme.outlineVariant else Color.Transparent
+        ),
+        modifier = modifier
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun RecipeAdvancedFiltersSheet(
+    uiState: RecipeListUiState,
+    localIngredientQuery: String,
+    onIngredientQueryChange: (String) -> Unit,
+    onMaxTimeSelected: (Int) -> Unit,
+    onMaxCaloriesSelected: (Int) -> Unit,
+    onTagToggled: (String) -> Unit,
+    onSortModeSelected: (SortMode) -> Unit,
+    onClearAll: () -> Unit,
+    onVisualOpenChanged: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetScope = rememberCoroutineScope()
+    val windowLayout = LocalCookinWindowLayout.current
+    var tagSearchQuery by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(sheetState.targetValue) {
+        onVisualOpenChanged(sheetState.targetValue != SheetValue.Hidden)
+    }
+
+    val closeAnimated: () -> Unit = {
+        onVisualOpenChanged(false)
+        sheetScope.launch {
+            sheetState.hide()
+        }.invokeOnCompletion {
+            onDismiss()
+        }
+    }
+
+    val hasAnyFilter = uiState.searchQuery.isNotBlank() ||
+        uiState.ingredientQuery.isNotBlank() ||
+        uiState.statusFilter != null ||
+        uiState.selectedTags.isNotEmpty() ||
+        uiState.maxTimeMinutes != null ||
+        uiState.onlyFavorites ||
+        uiState.maxCalories != null ||
+        uiState.sortMode != SortMode.RECENT
+
+    ModalBottomSheet(
+        onDismissRequest = {
+            onVisualOpenChanged(false)
+            onDismiss()
+        },
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = (windowLayout.heightDp * 0.85f).coerceAtLeast(320.dp))
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = AppLocaleManager.tr("Фильтры и сортировка", "Filters & Sort"),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(
+                        onClick = {
+                            tagSearchQuery = ""
+                            onClearAll()
+                        },
+                        enabled = hasAnyFilter,
+                        modifier = Modifier.testTag("action_201")
+                    ) {
+                        Text(AppLocaleManager.tr("Сбросить", "Reset"))
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    // Ingredient filter
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = AppLocaleManager.tr("Ингредиент", "Ingredient"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        FilterSearchInputField(
+                            value = localIngredientQuery,
+                            onValueChange = onIngredientQueryChange,
+                            placeholderText = AppLocaleManager.tr("Например: курица, томаты...", "For example: chicken, tomatoes..."),
+                            clearContentDescription = AppLocaleManager.tr("Очистить", "Clear"),
+                            modifier = Modifier.fillMaxWidth().testTag("input_202")
+                        )
+                    }
+
+                    // Cooking time
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = AppLocaleManager.tr("Время приготовления", "Cooking time"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(15, 30, 60).forEach { mins ->
+                                com.aetnox.cooking.ui.component.AdaptiveFilterPill(
+                                    selected = uiState.maxTimeMinutes == mins,
+                                    onClick = { onMaxTimeSelected(mins) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Timer,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "≤ $mins ${AppLocaleManager.tr("мин", "min")}",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    // Calories
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = AppLocaleManager.tr("Калорийность (на порцию)", "Calories (per serving)"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(300, 500, 800).forEach { cal ->
+                                com.aetnox.cooking.ui.component.AdaptiveFilterPill(
+                                    selected = uiState.maxCalories == cal,
+                                    onClick = { onMaxCaloriesSelected(cal) },
+                                    label = {
+                                        Text(
+                                            text = "≤ $cal ${AppLocaleManager.tr("ккал", "kcal")}",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    // Tags with instant search
+                    if (uiState.allTags.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = AppLocaleManager.tr("Теги", "Tags"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            FilterSearchInputField(
+                                value = tagSearchQuery,
+                                onValueChange = { tagSearchQuery = it },
+                                placeholderText = AppLocaleManager.tr("Поиск по тегам...", "Search tags..."),
+                                clearContentDescription = AppLocaleManager.tr("Очистить поиск тегов", "Clear tag search"),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            val tagQueryClean = tagSearchQuery.trim().removePrefix("#").trim()
+                            val filteredTags = remember(uiState.allTags, tagQueryClean, uiState.selectedTags) {
+                                if (tagQueryClean.isBlank()) {
+                                    uiState.allTags
+                                } else {
+                                    uiState.allTags.filter { tag ->
+                                        uiState.selectedTags.contains(tag.name) ||
+                                            tag.name.contains(tagQueryClean, ignoreCase = true)
+                                    }
+                                }
+                            }
+                            if (filteredTags.isEmpty()) {
+                                Text(
+                                    text = AppLocaleManager.tr("Подходящих тегов нет", "No matching tags"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    filteredTags.forEach { tagEntity ->
+                                        val selected = uiState.selectedTags.contains(tagEntity.name)
+                                        com.aetnox.cooking.ui.component.AdaptiveFilterPill(
+                                            selected = selected,
+                                            onClick = { onTagToggled(tagEntity.name) },
+                                            label = {
+                                                Text(
+                                                    text = "#${tagEntity.name}",
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Sort mode
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = AppLocaleManager.tr("Сортировка", "Sort by"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("filter_202")
+                        ) {
+                            SortMode.entries.forEach { mode ->
+                                val selected = uiState.sortMode == mode
+                                com.aetnox.cooking.ui.component.AdaptiveFilterPill(
+                                    selected = selected,
+                                    onClick = { onSortModeSelected(mode) },
+                                    leadingIcon = if (selected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    label = {
+                                        Text(
+                                            text = mode.label,
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = closeAnimated,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    Text(
+                        text = "${AppLocaleManager.tr("Показать рецепты", "Show recipes")} (${uiState.recipeUiModels.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

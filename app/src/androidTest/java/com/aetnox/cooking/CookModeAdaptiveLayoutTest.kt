@@ -195,20 +195,13 @@ class CookModeAdaptiveLayoutTest {
         compose.waitForIdle()
 
         assertEquals(1, viewModel.uiState.value.activeStepIndex)
-        compose.onNodeWithTag("cook_ingredients_overlay_chip").assertIsDisplayed()
 
-        // Start timer before opening ingredients sheet
+        // Start timer on active step and verify state is preserved
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         compose.runOnUiThread {
             viewModel.startOrPauseStepTimer(context, stepNumber = 1, durationSeconds = 480, running = true)
         }
         compose.waitForIdle()
-        assertTrue(viewModel.uiState.value.stepTimers[1]?.isRunning == true)
-
-        // Open ingredients modal bottom sheet and verify step & timer are preserved
-        compose.onNodeWithTag("cook_ingredients_overlay_chip").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithTag("cook_ingredients_modal_sheet").assertIsDisplayed()
         assertEquals(1, viewModel.uiState.value.activeStepIndex)
         assertTrue(viewModel.uiState.value.stepTimers[1]?.isRunning == true)
     }
@@ -240,12 +233,11 @@ class CookModeAdaptiveLayoutTest {
         }
         compose.waitForIdle()
 
-        // Left pane collapsed, step container <= 720dp, bottom nav pinned, ingredients chip visible
+        // Left pane collapsed, step container <= 720dp, bottom nav pinned
         assertEquals(1, viewModel.uiState.value.activeStepIndex)
         compose.onNodeWithTag("cook_left_prep_pane").assertDoesNotExist()
         compose.onNodeWithTag("cook_step_card_container_1").assertIsDisplayed()
         compose.onNodeWithTag("cook_bottom_nav_bar").assertIsDisplayed()
-        compose.onNodeWithTag("cook_ingredients_overlay_chip").assertIsDisplayed()
 
         // Clicking Preparation pill smoothly restores left pane
         compose.onNodeWithText(AppLocaleManager.tr("Подготовка", "Preparation")).performClick()
@@ -286,31 +278,6 @@ class CookModeAdaptiveLayoutTest {
         assertTrue("Expected step container width <= 725dp, was ${stepWidthDp}dp", stepWidthDp <= 725f)
         val navRowWidthDp = compose.onNodeWithTag("cook_bottom_nav_bar").fetchSemanticsNode().size.width / density
         assertTrue("Expected bottom nav container >= 720dp on tablet, was ${navRowWidthDp}dp", navRowWidthDp >= 720f)
-
-        // Start timer, then open Expanded side sheet (not modal bottom sheet)
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        compose.runOnUiThread {
-            viewModel.startOrPauseStepTimer(context, stepNumber = 1, durationSeconds = 480, running = true)
-        }
-        compose.onNodeWithTag("cook_ingredients_overlay_chip").performClick()
-        compose.waitForIdle()
-
-        compose.onNodeWithTag("cook_expanded_side_sheet").assertExists()
-        val sheetBounds = compose.onNodeWithTag("cook_expanded_side_sheet").fetchSemanticsNode().boundsInRoot
-        val sheetWidthDp = sheetBounds.width / density
-        assertTrue("Expected side sheet width in 340..425dp, was ${sheetWidthDp}dp", sheetWidthDp in 340f..425f)
-        compose.onNodeWithTag("cook_ingredients_modal_sheet").assertDoesNotExist()
-        assertEquals(1, viewModel.uiState.value.activeStepIndex)
-        assertTrue(viewModel.uiState.value.stepTimers[1]?.isRunning == true)
-
-        // Close Expanded side sheet and verify step & timer are still preserved
-        compose.onNode(
-            androidx.compose.ui.test.hasContentDescription(AppLocaleManager.tr("Закрыть", "Close"))
-        ).performClick()
-        compose.waitForIdle()
-        compose.onNodeWithTag("cook_expanded_side_sheet").assertDoesNotExist()
-        assertEquals(1, viewModel.uiState.value.activeStepIndex)
-        assertTrue(viewModel.uiState.value.stepTimers[1]?.isRunning == true)
 
         // Switch to Overview tab and verify 2-column layout
         compose.onNodeWithText(AppLocaleManager.tr("Обзор рецепта", "Overview")).performClick()

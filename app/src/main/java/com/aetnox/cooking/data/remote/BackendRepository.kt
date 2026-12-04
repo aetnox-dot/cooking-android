@@ -2,6 +2,7 @@ package com.aetnox.cooking.data.remote
 
 import android.content.Context
 import com.aetnox.cooking.data.remote.model.*
+import com.aetnox.cooking.ui.util.AppLogger
 import retrofit2.Response
 
 /**
@@ -184,13 +185,24 @@ class BackendRepository(private val appContext: Context) {
         payloadJson: String,
         isPublic: Boolean,
         description: String? = null,
-        searchIndex: RecipeSearchIndexDto? = null
+        searchIndex: RecipeSearchIndexDto? = null,
+        preferAiTranslation: Boolean = false
     ): Result<RecipeUploadResponse> {
-        maintenanceGuard("cloud_publish")?.let { return Result.failure(it) }
+        AppLogger.i("CloudUpload", "uploadRecipe start: recipeId='$recipeId', isPublic=$isPublic, rawPayloadLen=${payloadJson.length}, hasProvidedIndex=${searchIndex != null}, preferAi=$preferAiTranslation")
+        maintenanceGuard("cloud_publish")?.let {
+            AppLogger.w("CloudUpload", "uploadRecipe blocked by maintenance for recipeId='$recipeId': ${it.message}")
+            return Result.failure(it)
+        }
 
-        val prepared = prepareCloudUpload(payloadJson, searchIndex).getOrElse { err ->
+        val prepared = prepareCloudUpload(recipeId, payloadJson, searchIndex, preferAiTranslation).getOrElse { err ->
+            AppLogger.w("CloudUpload", "uploadRecipe aborted in prepareCloudUpload for recipeId='$recipeId': code=${(err as? ApiException)?.errorCode}, msg=${err.message}")
             return Result.failure(err)
         }
+
+        AppLogger.d(
+            "CloudUpload",
+            "uploadRecipe sending POST /recipes/upload: recipeId='$recipeId', titleEn='${prepared.searchIndex.titleEn}', tagsEn=${prepared.searchIndex.tagsEn}, ingredientsCount=${prepared.searchIndex.ingredientsEn.size}, payloadBytes=${prepared.payloadJson.length}"
+        )
 
         return runCall {
             api.uploadRecipe(
@@ -202,6 +214,11 @@ class BackendRepository(private val appContext: Context) {
                     searchIndex = prepared.searchIndex
                 )
             )
+        }.onSuccess { resp ->
+            AppLogger.i("CloudUpload", "uploadRecipe success: recipeId='$recipeId' -> cloudId='${resp.recipeId}', accessCode=${resp.accessCode}")
+        }.onFailure { err ->
+            val apiErr = err as? ApiException
+            AppLogger.e("CloudUpload", "uploadRecipe HTTP/network failure for recipeId='$recipeId': http=${apiErr?.httpCode}, code=${apiErr?.errorCode}, msg=${err.message}", err)
         }
     }
 
@@ -212,14 +229,19 @@ class BackendRepository(private val appContext: Context) {
      * а при наличии любых неанглийских букв после перевода — `ENGLISH_SEARCH_INDEX_REQUIRED`.
      */
     private suspend fun prepareCloudUpload(
+        recipeId: String,
         payloadJson: String,
-        providedSearchIndex: RecipeSearchIndexDto?
+        providedSearchIndex: RecipeSearchIndexDto?,
+        preferAiTranslation: Boolean = false
     ): Result<PreparedCloudUpload> {
-        val parsed = runCatching { org.json.JSONObject(payloadJson) }.getOrNull()
-            ?: return Result.failure(ApiException(400, "INVALID_RECIPE", "Некорректный формат рецепта"))
+        val parsed = runCatching { org.json.JSONObject(payloadJson) }.getOrElse { ex ->
+            AppLogger.e("CloudUpload", "prepareCloudUpload invalid JSON for recipeId='$recipeId'", ex)
+            null
+        } ?: return Result.failure(ApiException(400, "INVALID_RECIPE", "Некорректный формат рецепта"))
 
         val title = parsed.optString("title", "").trim()
         if (title.isBlank()) {
+            AppLogger.w("CloudUpload", "prepareCloudUpload blank title for recipeId='$recipeId'")
             return Result.failure(ApiException(400, "INVALID_RECIPE", "Название рецепта не может быть пустым"))
         }
         val desc = parsed.optString("description", "").trim()
@@ -237,8 +259,19 @@ class BackendRepository(private val appContext: Context) {
                 }
             }
         }
+        val stepsCount = parsed.optJSONArray("steps")?.length() ?: 0
         if (ingredientNames.isEmpty()) {
+            AppLogger.w("CloudUpload", "prepareCloudUpload 0 ingredients for '$title' (recipeId='$recipeId')")
             return Result.failure(ApiException(400, "INVALID_RECIPE", "В рецепте должен быть хотя бы один ингредиент"))
+        }
+        if (stepsCount == 0 || stepsCount > 100 || ingredientNames.size > 150) {
+            AppLogger.w("CloudUpload", "prepareCloudUpload schema warning for '$title' (recipeId='$recipeId'): stepsCount=$stepsCount (server requires 1..100), ingredients=${ingredientNames.size} (server requires 1..150)")
+        }
+        if (!Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$").matches(recipeId)) {
+            AppLogger.w("CloudUpload", "prepareCloudUpload recipe_id format warning for '$title': recipeId='$recipeId' (len=${recipeId.length})")
+        }
+        if (payloadJson.length > 200_000) {
+            AppLogger.w("CloudUpload", "prepareCloudUpload payload size warning for '$title': len=${payloadJson.length} (>200KB limit)")
         }
 
         val tagsList = mutableListOf<String>()
@@ -251,16 +284,21 @@ class BackendRepository(private val appContext: Context) {
         }
 
         val index = if (providedSearchIndex != null) {
+            AppLogger.d("CloudUpload", "prepareCloudUpload using providedSearchIndex for '$title'")
             providedSearchIndex
         } else {
-            val langCheck = com.aetnox.cooking.domain.translation.MlKitLanguageManager.checkRecipeUploadLanguageReady(
-                context = appContext,
-                title = title,
-                tags = tagsList,
-                ingredientNames = ingredientNames
-            )
-            if (langCheck is com.aetnox.cooking.domain.translation.UploadLangStatus.NeedsEnModel) {
-                return Result.failure(ApiException(400, "MLKIT_PACK_REQUIRED", "Чтобы выложить рецепт в облако, сначала скачайте языковой пакет (~30 МБ)."))
+            if (!preferAiTranslation) {
+                val langCheck = com.aetnox.cooking.domain.translation.MlKitLanguageManager.checkRecipeUploadLanguageReady(
+                    context = appContext,
+                    title = title,
+                    tags = tagsList,
+                    ingredientNames = ingredientNames
+                )
+                AppLogger.d("CloudUpload", "prepareCloudUpload langCheck for '$title': $langCheck (tags=${tagsList.size}, ingredients=${ingredientNames.size}, steps=$stepsCount)")
+                if (langCheck is com.aetnox.cooking.domain.translation.UploadLangStatus.NeedsEnModel) {
+                    AppLogger.w("CloudUpload", "prepareCloudUpload missing ML Kit pack for '$title': detectedLang=${langCheck.detectedLang}")
+                    return Result.failure(ApiException(400, "MLKIT_PACK_REQUIRED", "Чтобы выложить рецепт в облако, сначала скачайте языковой пакет (~30 МБ)."))
+                }
             }
 
             runCatching {
@@ -269,20 +307,40 @@ class BackendRepository(private val appContext: Context) {
                     title = title,
                     description = desc,
                     ingredientNames = ingredientNames,
-                    tags = tagsList
+                    tags = tagsList,
+                    forceAiFallback = preferAiTranslation
                 )
-            }.getOrElse {
+            }.getOrElse { translateErr ->
+                if (translateErr is com.aetnox.cooking.domain.translation.RecipeTranslator.AiTranslationUnavailableException) {
+                    AppLogger.w("CloudUpload", "prepareCloudUpload AI translation unavailable for '$title': ${translateErr.message}")
+                    return Result.failure(
+                        ApiException(
+                            400,
+                            "AI_TRANSLATION_UNAVAILABLE",
+                            translateErr.message ?: "ИИ-переводчик недоступен"
+                        )
+                    )
+                }
+                AppLogger.e("CloudUpload", "prepareCloudUpload translation exception for '$title' (recipeId='$recipeId')", translateErr)
                 return Result.failure(
                     ApiException(
                         400,
                         "ENGLISH_SEARCH_INDEX_REQUIRED",
-                        "Не удалось перевести название, теги и ингредиенты на английский для выгрузки в облако. Проверьте языковой пакет или модель перевода."
+                        translateErr.localizedMessage
+                            ?: "Не удалось перевести название, теги и ингредиенты на английский для выгрузки в облако."
                     )
                 )
             }
         }
 
-        val hasNonEnglish = com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters(index.titleEn) ||
+        val badTitle = com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters(index.titleEn)
+        val badTags = tagsList.zip(index.tagsEn).filter { (_, en) ->
+            com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters(en)
+        }
+        val badIngredients = ingredientNames.zip(index.ingredientsEn).filter { (_, en) ->
+            com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters(en)
+        }
+        val hasNonEnglish = badTitle ||
             index.tagsEn.any { com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters(it) } ||
             index.ingredientsEn.any { com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters(it) }
 
@@ -290,26 +348,34 @@ class BackendRepository(private val appContext: Context) {
             index.tagsEn.size == tagsList.size
 
         if (index.titleEn.isBlank() || hasNonEnglish || !countsMatch) {
+            AppLogger.w(
+                "CloudUpload",
+                "prepareCloudUpload rejected '$title' (recipeId='$recipeId'): titleBlank=${index.titleEn.isBlank()}, badTitle=$badTitle ('${index.titleEn}'), countsMatch=$countsMatch (ing=${index.ingredientsEn.size}/${ingredientNames.size}, tags=${index.tagsEn.size}/${tagsList.size}), badTags=${badTags.map { "${it.first}->${it.second}" }}, badIngredients=${badIngredients.map { "${it.first}->${it.second}" }}"
+            )
+            val badDetails = buildList {
+                if (badTitle || index.titleEn.isBlank()) add("название «$title»")
+                if (badTags.isNotEmpty()) add("теги: ${badTags.take(3).joinToString { "«${it.first}»" }}")
+                if (badIngredients.isNotEmpty()) add("ингредиенты: ${badIngredients.take(3).joinToString { "«${it.first}»" }}")
+            }.joinToString(", ")
+            val detailMsg = if (badDetails.isNotBlank()) {
+                "Локальный переводчик не смог перевести на английский: $badDetails."
+            } else {
+                "Чтобы выложить рецепт в облако, название, теги и ингредиенты должны содержать только английский текст."
+            }
             return Result.failure(
                 ApiException(
                     400,
                     "ENGLISH_SEARCH_INDEX_REQUIRED",
-                    "Чтобы выложить рецепт в облако, название, теги и ингредиенты должны содержать только английский текст (проверьте языковой пакет или модель перевода)."
+                    detailMsg
                 )
             )
         }
 
-        parsed.put("title", index.titleEn)
-        parsed.put("tags", org.json.JSONArray(index.tagsEn))
-        if (ingArray != null) {
-            ingredientJsonIndices.forEachIndexed { pos, jsonIdx ->
-                ingArray.optJSONObject(jsonIdx)?.put("name", index.ingredientsEn[pos])
-            }
-        }
-
+        // Контракт v2.0: payload_json остаётся на оригинальном языке пользователя,
+        // а английский перевод уходит только в search_index для FTS5-поиска.
         return Result.success(
             PreparedCloudUpload(
-                payloadJson = parsed.toString(),
+                payloadJson = payloadJson,
                 searchIndex = index
             )
         )
@@ -335,15 +401,56 @@ class BackendRepository(private val appContext: Context) {
     suspend fun searchCloudRecipes(
         query: String,
         page: Int = 0,
-        relaxed: Boolean = false
+        relaxed: Boolean = false,
+        forceAiTranslation: Boolean = false
     ): Result<RecipeSearchResponse> {
         maintenanceGuard("cloud_catalog")?.let { return Result.failure(it) }
         val trimmed = query.trim()
         if (trimmed.length < 2) {
             return Result.failure(ApiException(400, null, "Поисковый запрос должен содержать минимум 2 символа"))
         }
+
+        val translation = try {
+            com.aetnox.cooking.domain.translation.RecipeTranslator.translateSearchQueryToEnglish(
+                context = appContext,
+                query = trimmed,
+                useAi = forceAiTranslation
+            )
+        } catch (e: com.aetnox.cooking.domain.translation.RecipeTranslator.AiTranslationUnavailableException) {
+            return Result.failure(ApiException(400, "AI_TRANSLATION_UNAVAILABLE", e.message ?: "ИИ-переводчик недоступен"))
+        } catch (e: Exception) {
+            AppLogger.w("CloudSearch", "Query translation error for '$trimmed'", e)
+            com.aetnox.cooking.domain.translation.RecipeTranslator.SearchQueryTranslationResult(
+                original = trimmed,
+                translated = trimmed,
+                didTranslate = false,
+                needsAiRetry = com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters(trimmed)
+            )
+        }
+
+        if (forceAiTranslation && translation.needsAiRetry) {
+            return Result.failure(
+                ApiException(
+                    400,
+                    "SEARCH_QUERY_TRANSLATION_FAILED",
+                    "ИИ не смог перевести запрос «$trimmed» на английский для поиска."
+                )
+            )
+        }
+
+        val effectiveQuery = translation.translated
+        if (translation.didTranslate) {
+            AppLogger.i("CloudSearch", "Searching cloud catalog: '$trimmed' -> '$effectiveQuery' (ai=$forceAiTranslation, page=$page)")
+        }
+
         val relaxedParam = if (relaxed) 1 else null
-        return runCall { api.searchCloudRecipes(query = trimmed, page = page, relaxed = relaxedParam) }
+        return runCall { api.searchCloudRecipes(query = effectiveQuery, page = page, relaxed = relaxedParam) }
+            .map { resp ->
+                resp.copy(
+                    translatedQuery = if (translation.didTranslate) effectiveQuery else null,
+                    translationNeedsAiRetry = translation.needsAiRetry && resp.results.isEmpty()
+                )
+            }
     }
 
     /** Диалоговый ИИ-поиск рецептов (одиночный запрос). */
@@ -569,6 +676,7 @@ class BackendRepository(private val appContext: Context) {
             } catch (e: ApiException) {
                 Result.failure(e)
             } catch (e: Exception) {
+                AppLogger.e("BackendRepository", "Network/IO exception: ${e.javaClass.simpleName}: ${e.localizedMessage}", e)
                 Result.failure(ApiException(-1, null, formatNetworkException(e)))
             }
         }
@@ -587,6 +695,11 @@ class BackendRepository(private val appContext: Context) {
         val errText = parsed?.error ?: parsed?.message
         val errCode = parsed?.errorCode
         val module = parsed?.module
+        val endpoint = response.raw().request.url.encodedPath
+        AppLogger.w(
+            "BackendRepository",
+            "HTTP ${response.code()} $endpoint: code=$errCode, msg=$errText, body=${rawBody?.take(400)}"
+        )
 
         val isExplicitMaintenance = errCode == ApiErrorCodes.MAINTENANCE ||
             (response.code() == 503 && errCode.isNullOrBlank() && (
@@ -610,7 +723,6 @@ class BackendRepository(private val appContext: Context) {
         }
 
         val isEnglish = com.aetnox.cooking.ui.util.AppLocaleManager.isEnglish
-        val endpoint = response.raw().request.url.encodedPath
 
         val friendlyMessage = ErrorLocalizationManager.getLocalizedErrorMessage(
             httpCode = response.code(),

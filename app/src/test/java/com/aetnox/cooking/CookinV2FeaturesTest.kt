@@ -151,4 +151,76 @@ class CookinV2FeaturesTest {
         assertEquals("Serve warm", parsed["NT"])
         assertEquals("Great with ice cream", parsed["PN"])
     }
+
+    @Test
+    fun `translateCulinaryUnit and unmaskProtectedTokens translate units across RU and EN`() {
+        val tr = com.aetnox.cooking.domain.translation.RecipeTranslator
+        assertEquals("g", tr.translateCulinaryUnit("г", "en"))
+        assertEquals("ст. л.", tr.translateCulinaryUnit("tbsp", "ru"))
+        assertEquals("servings", tr.translateCulinaryUnit("порций", "en"))
+        assertEquals("шт.", tr.translateCulinaryUnit("pcs", "ru"))
+
+        val original = "Смешать @[#1|Мука] 200 г и 1 ч. л. ванили при 180°C на 15 мин"
+        val (_, map) = tr.maskProtectedTokens(original)
+        val rawEn = "Mix __TOK_0__ __TOK_1__ and __TOK_2__ of vanilla at __TOK_3__ for __TOK_4__"
+        val restoredEn = tr.unmaskProtectedTokens(
+            text = rawEn,
+            map = map,
+            ingredientTranslations = mapOf(1 to "Flour"),
+            targetLanguage = "en"
+        )
+        assertEquals("Mix @[#1|Flour] 200 g and 1 tsp of vanilla at 180°C for 15 min", restoredEn)
+    }
+
+    @Test
+    fun `parseHyMtOutput supports YU, U0 and RN fields`() {
+        val raw = """
+            T: Honey Cake
+            YU: servings
+            U0: cup
+            RN: Original draft
+        """.trimIndent()
+        val parsed = com.aetnox.cooking.domain.translation.RecipeTranslator.parseHyMtOutput(raw)
+        assertEquals("Honey Cake", parsed["T"])
+        assertEquals("servings", parsed["YU"])
+        assertEquals("cup", parsed["U0"])
+        assertEquals("Original draft", parsed["RN"])
+    }
+
+    @Test
+    fun `title translation helpers normalize Title Case and detect untranslated titles`() {
+        val tr = com.aetnox.cooking.domain.translation.RecipeTranslator
+        assertEquals(
+            "Honey mustard chicken",
+            with(tr) { "Honey Mustard Chicken".toTitleTranslationFallbackCase() }
+        )
+        assertEquals(
+            "Classic apple pie",
+            with(tr) { "CLASSIC APPLE PIE".toTitleTranslationFallbackCase() }
+        )
+        assertTrue(tr.needsFurtherTranslation("Honey Cake", "Honey Cake", "ru"))
+        assertTrue(tr.needsFurtherTranslation("Cake \"Wousy Pai\"", "Cake \"Wousy Pai\"", "ru"))
+        org.junit.Assert.assertFalse(tr.needsFurtherTranslation("Медовый торт", "Honey Cake", "ru"))
+        assertTrue(tr.needsFurtherTranslation("Медовый торт", "Медовый торт", "en"))
+        org.junit.Assert.assertFalse(tr.needsFurtherTranslation("Honey Cake", "Медовый торт", "en"))
+    }
+
+    @Test
+    fun `HyTranslationModelManager parses Content-Range and hashes file accurately`() {
+        val mgr = com.aetnox.cooking.domain.translation.HyTranslationModelManager
+        assertEquals(600_534_880L, mgr.parseContentRangeTotal("bytes 1048576-600534879/600534880"))
+        org.junit.Assert.assertNull(mgr.parseContentRangeTotal("bytes 0-100/*"))
+        org.junit.Assert.assertNull(mgr.parseContentRangeTotal(null))
+
+        val tmp = java.io.File.createTempFile("hymt_test", ".bin")
+        try {
+            tmp.writeText("abc")
+            assertEquals(
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                mgr.computeFileSha256(tmp)
+            )
+        } finally {
+            tmp.delete()
+        }
+    }
 }

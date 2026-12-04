@@ -275,6 +275,10 @@ object CookAssistantTools {
     }
 
     private fun cleanStepText(text: String): String {
-        return text.replace(Regex("""@\[([^]]+)\]"""), "$1")
+        // Чистим все виды служебных токенов: @[имя], @{...}, #[...] —
+        // иначе ассистент видит сырой синтаксис вместо текста шага
+        return text.replace(Regex("""@\[([^]]+)\]|@\{([^}]+)\}|#\[([^]]+)\]""")) { m ->
+            m.groupValues.drop(1).firstOrNull { it.isNotEmpty() } ?: ""
+        }
     }
 }

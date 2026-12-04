@@ -184,8 +184,14 @@ class CookModeViewModel(
                     )
 
                     viewModelScope.launch(Dispatchers.IO) {
-                        val textToIdentify = recipeDetails.recipe.title + " " + recipeDetails.steps.take(3).joinToString(" ") { it.instructionText }
-                        val detectedLang = com.aetnox.cooking.domain.translation.RecipeTranslator.identifyLanguage(textToIdentify)
+                        val rawRead = _uiState.value.appSettings.readingLanguage
+                        val targetLang = if (rawRead.isBlank() || rawRead == "system") {
+                            java.util.Locale.getDefault().language.ifBlank { if (AppLocaleManager.isEnglish) "en" else "ru" }
+                        } else {
+                            rawRead
+                        }
+                        val detectedLang = com.aetnox.cooking.domain.translation.RecipeTranslator
+                            .detectRecipeForeignLanguage(recipeDetails, targetLang)
                         _uiState.update { it.copy(detectedLanguage = detectedLang) }
                     }
                 } else {
@@ -416,6 +422,9 @@ class CookModeViewModel(
             }
             if (pendingIndex != -1) {
                 applyProposedUpdate(context, pendingIndex)
+                // Фраза-команда — не вопрос ассистенту: патч уже применён,
+                // отправлять «да» в модель бессмысленно (вернёт мусорный proposedUpdate).
+                return
             }
         }
 
@@ -615,18 +624,21 @@ class CookModeViewModel(
         val messages = _uiState.value.assistantMessages
         if (messageIndex !in messages.indices) return
         val msg = messages[messageIndex]
+        // Гард от повторного применения: уже применённый/отклонённый патч не трогаем
+        if (msg.isApplied || msg.isDismissed) return
         val patch = msg.proposedUpdate?.patch ?: return
+
+        // Оптимистично помечаем применённым СРАЗУ (до suspend-операции) — иначе
+        // быстрый двойной тап «Применить» применит патч повторно (двойная дельта).
+        val appliedMsg = msg.copy(isApplied = true)
+        _uiState.value = _uiState.value.copy(
+            assistantMessages = _uiState.value.assistantMessages.map { if (it == msg) appliedMsg else it }
+        )
 
         viewModelScope.launch {
             try {
                 val updatedDetails = repository.applyProposedPatch(recipeId, patch)
-                val updatedMessages = _uiState.value.assistantMessages.toMutableList()
-                updatedMessages[messageIndex] = msg.copy(isApplied = true)
-
-                _uiState.value = _uiState.value.copy(
-                    recipeWithDetails = updatedDetails,
-                    assistantMessages = updatedMessages
-                )
+                _uiState.value = _uiState.value.copy(recipeWithDetails = updatedDetails)
 
                 val cloudId = updatedDetails.recipe.cloudId
                 if (!cloudId.isNullOrBlank()) {
@@ -639,6 +651,10 @@ class CookModeViewModel(
 
                 android.widget.Toast.makeText(context, AppLocaleManager.tr("Рецепт успешно обновлен по рекомендации шефа!", "Recipe successfully updated per chef's recommendation!"), android.widget.Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
+                // Откатываем оптимистичный флаг — пользователь может повторить попытку
+                _uiState.value = _uiState.value.copy(
+                    assistantMessages = _uiState.value.assistantMessages.map { if (it == appliedMsg) msg else it }
+                )
                 android.widget.Toast.makeText(context, "${AppLocaleManager.tr("Ошибка обновления:", "Update error:")} ${e.localizedMessage}", android.widget.Toast.LENGTH_LONG).show()
             }
         }

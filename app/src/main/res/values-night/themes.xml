@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Cooking" parent="Theme.Cooking.BaseDark" />
+
+    <style name="Theme.Cooking.Launcher.Mochi" parent="Theme.Cooking.BaseDark">
+        <item name="android:windowBackground">#1A1412</item>
+    </style>
+</resources>

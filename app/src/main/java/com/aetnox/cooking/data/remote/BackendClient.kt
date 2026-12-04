@@ -42,12 +42,12 @@ object BackendClient {
         return path in PUBLIC_PATHS
     }
 
-    class AuthInterceptor : Interceptor {
+    class AuthInterceptor(private val appContext: Context) : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
             val request = chain.request()
             if (isPublic(request)) return chain.proceed(request)
 
-            val token = SessionManager.getTokenBlocking()
+            val token = SessionManager.getTokenBlocking(appContext)
                 ?: return chain.proceed(request)
 
             return chain.proceed(
@@ -91,16 +91,23 @@ object BackendClient {
             val reqMsg = StringBuilder()
             reqMsg.append("▶️ [REQUEST] ${request.method} ${request.url}")
 
+            // Тела auth-запросов/ответов не логируем: там Google id_token и сессионный токен
+            val isAuthCall = request.url.encodedPath.contains("/auth/")
+
             val reqBody = request.body
             if (reqBody != null) {
-                try {
-                    val buffer = okio.Buffer()
-                    reqBody.writeTo(buffer)
-                    val bodyString = buffer.readUtf8()
-                    val truncatedBody = if (bodyString.length > 800) bodyString.take(800) + "... [всего ${bodyString.length} симв.]" else bodyString
-                    reqMsg.append("\nPayload: ").append(truncatedBody)
-                } catch (e: Exception) {
-                    reqMsg.append("\nPayload: [Ошибка чтения тела запроса: ${e.message}]")
+                if (isAuthCall) {
+                    reqMsg.append("\nPayload: [скрыт: auth]")
+                } else {
+                    try {
+                        val buffer = okio.Buffer()
+                        reqBody.writeTo(buffer)
+                        val bodyString = buffer.readUtf8()
+                        val truncatedBody = if (bodyString.length > 800) bodyString.take(800) + "... [всего ${bodyString.length} симв.]" else bodyString
+                        reqMsg.append("\nPayload: ").append(truncatedBody)
+                    } catch (e: Exception) {
+                        reqMsg.append("\nPayload: [Ошибка чтения тела запроса: ${e.message}]")
+                    }
                 }
             }
             android.util.Log.d("CookingNetwork", reqMsg.toString())
@@ -114,15 +121,19 @@ object BackendClient {
 
                 val responseBody = response.body
                 if (responseBody != null) {
-                    try {
-                        val source = responseBody.source()
-                        source.request(Long.MAX_VALUE)
-                        val buffer = source.buffer
-                        val bodyString = buffer.clone().readUtf8()
-                        val truncatedResp = if (bodyString.length > 1000) bodyString.take(1000) + "... [всего ${bodyString.length} симв.]" else bodyString
-                        respMsg.append("\nBody: ").append(truncatedResp)
-                    } catch (e: Exception) {
-                        respMsg.append("\nBody: [Ошибка чтения тела ответа: ${e.message}]")
+                    if (isAuthCall) {
+                        respMsg.append("\nBody: [скрыт: auth]")
+                    } else {
+                        try {
+                            val source = responseBody.source()
+                            source.request(Long.MAX_VALUE)
+                            val buffer = source.buffer
+                            val bodyString = buffer.clone().readUtf8()
+                            val truncatedResp = if (bodyString.length > 1000) bodyString.take(1000) + "... [всего ${bodyString.length} симв.]" else bodyString
+                            respMsg.append("\nBody: ").append(truncatedResp)
+                        } catch (e: Exception) {
+                            respMsg.append("\nBody: [Ошибка чтения тела ответа: ${e.message}]")
+                        }
                     }
                 }
                 android.util.Log.d("CookingNetwork", respMsg.toString())
@@ -135,13 +146,15 @@ object BackendClient {
         }
     }
 
-    /** Базовый клиент с DNS-настройками и подробным логированием. */
+    /** Базовый клиент с DNS-настройками и подробным логированием (только в debug). */
     private fun baseBuilder(context: Context): OkHttpClient.Builder {
         val builder = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
-            .addInterceptor(DetailedLoggingInterceptor())
+        if (BuildConfig.DEBUG) {
+            builder.addInterceptor(DetailedLoggingInterceptor())
+        }
 
         val netSettings = ExperimentalSettingsManager.getSettings(context)
         AppOkHttp.createDns(netSettings)?.let { builder.dns(it) }
@@ -165,7 +178,7 @@ object BackendClient {
 
             val client = baseBuilder(context)
                 .addInterceptor(VersionBlockInterceptor())
-                .addInterceptor(AuthInterceptor())
+                .addInterceptor(AuthInterceptor(context.applicationContext))
                 .addInterceptor(VersionInterceptor())
                 .build()
 

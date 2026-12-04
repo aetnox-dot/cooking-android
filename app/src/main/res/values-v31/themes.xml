@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Cooking.Launcher.Default" parent="Theme.Cooking">
+        <item name="android:windowSplashScreenBackground">#FBFBF6</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+    </style>
+
+    <style name="Theme.Cooking.Launcher.Mochi" parent="Theme.Cooking.BaseLight">
+        <item name="android:windowBackground">#FCF8F2</item>
+        <item name="android:windowSplashScreenBackground">#FCF8F2</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground_mochi</item>
+    </style>
+
+    <style name="Theme.Cooking.Launcher.Neon" parent="Theme.Cooking.BaseDark">
+        <item name="android:windowBackground">#0D0E15</item>
+        <item name="android:windowSplashScreenBackground">#0D0E15</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground_neon</item>
+    </style>
+
+    <style name="Theme.Cooking.Launcher.NightChef" parent="Theme.Cooking.BaseDark">
+        <item name="android:windowBackground">#121417</item>
+        <item name="android:windowSplashScreenBackground">#121417</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground_night_chef</item>
+    </style>
+
+    <style name="Theme.Cooking.Launcher.Nothing" parent="Theme.Cooking.BaseDark">
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:windowSplashScreenBackground">#000000</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground_nothing</item>
+    </style>
+</resources>

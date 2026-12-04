@@ -13,6 +13,8 @@ import com.aetnox.cooking.data.remote.drive.GoogleDriveManager
 import com.aetnox.cooking.data.repository.RecipeRepository
 import com.aetnox.cooking.ui.util.AppLogger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -64,6 +66,7 @@ data class SyncResult(
 
 object DriveSyncManager {
 
+    private val syncMutex = Mutex()
     private const val TAG = "DriveSync"
     private const val PREFS_NAME = "cooking_drive_sync_prefs"
     private const val KEY_LAST_INDEX_MODIFIED = "last_cloud_index_modified"
@@ -91,13 +94,16 @@ object DriveSyncManager {
     private suspend fun processImageForSyncUpload(
         context: Context,
         imageUriStr: String,
-        driveFilesMap: Map<String, DriveFileItem>,
+        driveFilesMap: MutableMap<String, DriveFileItem>,
         preset: MediaBackupPreset
     ): Pair<String, String?> {
         if (imageUriStr.isBlank()) return Pair("", null)
         if (imageUriStr.startsWith("sync_media/")) {
             val sha256 = imageUriStr.removePrefix("sync_media/").removeSuffix(".webp")
             return Pair(imageUriStr, sha256)
+        }
+        if (preset == MediaBackupPreset.NO_MEDIA) {
+            return Pair(imageUriStr, null)
         }
 
         val imageBytes = runCatching {
@@ -108,6 +114,8 @@ object DriveSyncManager {
                 val file = File(imageUriStr)
                 if (file.exists()) file.readBytes() else null
             }
+        }.onFailure { err ->
+            AppLogger.w(TAG, "Не удалось прочитать фото для синка ($imageUriStr): ${err.message}")
         }.getOrNull() ?: return Pair(imageUriStr, null)
 
         if (imageBytes.isEmpty()) return Pair(imageUriStr, null)
@@ -125,7 +133,7 @@ object DriveSyncManager {
             if (targetWidth == 0) return Pair(imageUriStr, null)
 
             val scaledBitmap = if (bitmap.width > targetWidth) {
-                val h = (bitmap.height.toFloat() * targetWidth / bitmap.width).toInt()
+                val h = (bitmap.height.toFloat() * targetWidth / bitmap.width).toInt().coerceAtLeast(1)
                 android.graphics.Bitmap.createScaledBitmap(bitmap, targetWidth, h, true)
             } else {
                 bitmap
@@ -145,6 +153,8 @@ object DriveSyncManager {
                 scaledBitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP, quality, bos)
             }
             bos.toByteArray()
+        }.onFailure { err ->
+            AppLogger.w(TAG, "Не удалось сжать фото для синка ($imageUriStr): ${err.message}")
         }.getOrNull() ?: return Pair(imageUriStr, null)
 
         val sha256 = computeSha256(webpBytes)
@@ -159,8 +169,13 @@ object DriveSyncManager {
                 bytes = webpBytes,
                 appProperties = mapOf("syncFile" to "true", "mediaHash" to sha256)
             )
-            if (uploadRes.isFailure) {
+            val uploadedItem = uploadRes.getOrNull()
+            if (uploadedItem != null) {
+                driveFilesMap[mediaFileName] = uploadedItem
+            } else {
                 AppLogger.w(TAG, "Не удалось выгрузить медиафайл $mediaFileName: ${uploadRes.exceptionOrNull()?.message}")
+                // Не подменяем URI на sync_media/ если файл не долетел на Диск, иначе другие устройства получат битую ссылку
+                return Pair(imageUriStr, null)
             }
         }
 
@@ -192,7 +207,11 @@ object DriveSyncManager {
                 val bytes = downRes.getOrNull()!!
                 localFile.writeBytes(bytes)
                 return "file://${localFile.absolutePath}"
+            } else {
+                AppLogger.w(TAG, "Не удалось скачать медиафайл $mediaFileName: ${downRes.exceptionOrNull()?.message}")
             }
+        } else {
+            AppLogger.w(TAG, "Медиафайл $mediaFileName указан в рецепте, но отсутствует на Google Диске")
         }
 
         return markerOrUri
@@ -202,7 +221,8 @@ object DriveSyncManager {
         context: Context,
         repository: RecipeRepository,
         onProgress: ((Float, String) -> Unit)? = null
-    ): Result<SyncResult> = withContext(Dispatchers.IO) {
+    ): Result<SyncResult> = syncMutex.withLock {
+        withContext(Dispatchers.IO) {
         val settings = AppSettingsManager.getSettings(context)
         if (!settings.syncEnabled) {
             AppLogger.i(TAG, "Синхронизация пропущена: отключена в настройках")
@@ -226,7 +246,7 @@ object DriveSyncManager {
             }
 
             val driveFiles = filesRes.getOrDefault(emptyList())
-            val driveFilesMap = driveFiles.associateBy { it.name }
+            val driveFilesMap = driveFiles.associateBy { it.name }.toMutableMap()
             AppLogger.i(TAG, "Найдено файлов в appDataFolder: ${driveFiles.size}")
 
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -323,6 +343,9 @@ object DriveSyncManager {
                 }
 
                 val updatedCloudRecipes = cloudIndex.recipes.toMutableMap()
+                // Индекс надо перезаписать при ЛЮБОМ его изменении (выгрузки,
+                // tombstone-маркеры удалений), иначе удаления не долетят до других устройств.
+                var cloudIndexDirty = cloudIndexFile == null
 
                 // ─── 2A. Проверка локальных рецептов -> Облако ───
                 onProgress?.invoke(0.45f, "Дельта-синхронизация локальных рецептов...")
@@ -335,7 +358,8 @@ object DriveSyncManager {
                         ingredients = localRwd.ingredients,
                         steps = localRwd.steps,
                         notes = r.notes,
-                        chefNotes = "${r.chefHeatingType} ${r.chefTemperature} ${r.chefTiming} ${r.chefReadinessSign} ${r.postCookNote}"
+                        chefNotes = "${r.chefHeatingType} ${r.chefTemperature} ${r.chefTiming} ${r.chefReadinessSign} ${r.postCookNote}",
+                        description = r.description
                     )
 
                     val tombstone = tombstonesMap[recipeId] ?: (if (!r.cloudId.isNullOrBlank()) tombstonesMap[r.cloudId] else null)
@@ -353,15 +377,32 @@ object DriveSyncManager {
                             contentHash = "",
                             isDeleted = true
                         )
+                        cloudIndexDirty = true
                         continue
                     }
+
+                    val localMediaCount = runCatching {
+                        val mainCount = Json.decodeFromString<List<String>>(r.imageUrisJson).count { it.isNotBlank() }
+                        val stepCount = localRwd.steps.sumOf { s ->
+                            Json.decodeFromString<List<String>>(s.imageUrisJson).count { it.isNotBlank() }
+                        }
+                        mainCount + stepCount
+                    }.getOrDefault(0)
+                    val mediaChanged = cloudItem != null &&
+                        r.updatedAt > cloudItem.updatedAt &&
+                        settings.defaultMediaPreset != MediaBackupPreset.NO_MEDIA &&
+                        localMediaCount != cloudItem.mediaHashes.size
 
                     val shouldUpload = when {
                         cloudItem == null || cloudItem.isDeleted -> {
                             AppLogger.i(TAG, "[SYNC CHECK] Рецепт «${r.title}» (id: $recipeId) — ВЫГРУЗКА: отсутствует или был удалён в облачном индексе")
                             true
                         }
-                        cloudItem.contentHash == hash -> {
+                        mediaChanged -> {
+                            AppLogger.i(TAG, "[SYNC CHECK] Рецепт «${r.title}» (id: $recipeId) — ВЫГРУЗКА: изменились фото ($localMediaCount vs ${cloudItem.mediaHashes.size})")
+                            true
+                        }
+                        cloudItem.contentHash == hash && r.updatedAt <= cloudItem.updatedAt -> {
                             recipesUpToDate++
                             repository.recipeDao.updateLastSyncedHash(r.id, hash)
                             AppLogger.d(TAG, "[SYNC CHECK] Рецепт «${r.title}» (id: $recipeId) — АКТУАЛЕН: хеши совпадают ($hash), выгрузка не требуется")
@@ -403,6 +444,7 @@ object DriveSyncManager {
                         val dto = BackupRecipeDto(
                             recipeId = recipeId,
                             title = r.title,
+                            description = r.description,
                             prepTimeMinutes = r.prepTimeMinutes,
                             cookTimeMinutes = r.cookTimeMinutes,
                             servingsEnabled = r.servingsEnabled,
@@ -439,7 +481,8 @@ object DriveSyncManager {
                                     gramsPerUnit = ing.gramsPerUnit,
                                     note = ing.note,
                                     groupName = ing.groupName,
-                                    orderIndex = ing.orderIndex
+                                    orderIndex = ing.orderIndex,
+                                    refId = ing.refId
                                 )
                             },
                             steps = processedSteps,
@@ -471,6 +514,7 @@ object DriveSyncManager {
                                 mediaHashes = mediaHashes.distinct(),
                                 isDeleted = false
                             )
+                            cloudIndexDirty = true
                             recipesUploaded++
                             AppLogger.i(TAG, "Успешно выгружен файл $fileName на Google Диск")
                         }.onFailure { err ->
@@ -493,6 +537,7 @@ object DriveSyncManager {
                             contentHash = "",
                             isDeleted = true
                         )
+                        cloudIndexDirty = true
                     }
                 }
 
@@ -506,7 +551,7 @@ object DriveSyncManager {
                     if (cloudItem.isDeleted) {
                         if (local != null && cloudItem.updatedAt > local.recipe.updatedAt) {
                             AppLogger.i(TAG, "[SYNC TOMBSTONE] Облако содержит маркер удаления для «${local.recipe.title}». Удаляем локально.")
-                            repository.recipeDao.deleteRecipeById(local.recipe.id)
+                            repository.recipeDao.deleteRecipeWithFts(local.recipe.id)
                             repository.syncTombstoneDao?.insertTombstone(SyncTombstoneEntity(recipeId = recipeId, deletedAt = cloudItem.updatedAt))
                         }
                         continue
@@ -548,6 +593,7 @@ object DriveSyncManager {
                                     id = targetLocalId,
                                     recipeId = targetRecipeId,
                                     title = targetTitle,
+                                    description = dto.description,
                                     prepTimeMinutes = dto.prepTimeMinutes,
                                     cookTimeMinutes = dto.cookTimeMinutes,
                                     servingsEnabled = dto.servingsEnabled,
@@ -588,7 +634,8 @@ object DriveSyncManager {
                                         gramsPerUnit = ing.gramsPerUnit,
                                         note = ing.note,
                                         groupName = ing.groupName,
-                                        orderIndex = ing.orderIndex.takeIf { it > 0 } ?: idx
+                                        orderIndex = ing.orderIndex.takeIf { it > 0 } ?: idx,
+                                        refId = ing.refId
                                     )
                                 }
 
@@ -615,6 +662,10 @@ object DriveSyncManager {
 
                                 repository.removeTombstonesForRecipe(targetRecipeId, dto.cloudId)
                                 if (isConflict && local != null) {
+                                    // Поднимаем updatedAt локальной версии выше облачной, чтобы на следующем синке
+                                    // она не была молча перезаписана, а уехала в облако как актуальная.
+                                    val resolvedTs = maxOf(local.recipe.updatedAt, dto.updatedAt + 1000L)
+                                    repository.recipeDao.updateRecipeTimestampAndHash(local.recipe.id, resolvedTs, localHash)
                                     repository.recipeDao.updateLastSyncedHash(local.recipe.id, localHash)
                                 }
 
@@ -630,7 +681,7 @@ object DriveSyncManager {
                 }
 
                 // ─── 2D. Сохранение обновлённого индекса (с гигиеной дубликатов) ───
-                if (recipesUploaded > 0 || cloudIndexFile == null) {
+                if (cloudIndexDirty) {
                     onProgress?.invoke(0.9f, "Обновление облачного индекса...")
                     val newIndex = SyncIndex(
                         version = 1,
@@ -671,6 +722,9 @@ object DriveSyncManager {
 
                 val localColDtos = localCols.map { col ->
                     val rIds = colDao.getRecipeIdsForCollection(col.collectionId)
+                    val uploadedCover = col.coverUri?.takeIf { it.isNotBlank() }?.let { uri ->
+                        processImageForSyncUpload(context, uri, driveFilesMap, settings.defaultMediaPreset).first
+                    }
                     BackupCollectionDto(
                         collectionId = col.collectionId,
                         title = col.title,
@@ -680,7 +734,7 @@ object DriveSyncManager {
                         accessCode = col.accessCode,
                         createdAt = col.createdAt,
                         updatedAt = col.updatedAt,
-                        coverUri = col.coverUri,
+                        coverUri = uploadedCover,
                         isCloud = col.isCloud,
                         recipeIds = rIds
                     )
@@ -696,6 +750,9 @@ object DriveSyncManager {
                         cloudColDtos.forEach { cDto ->
                             val local = localColMap[cDto.collectionId]
                             if (local == null || cDto.updatedAt > local.updatedAt) {
+                                val resolvedCover = cDto.coverUri?.takeIf { it.isNotBlank() }?.let { uri ->
+                                    processImageForSyncDownload(context, uri, driveFilesMap)
+                                }
                                 val entity = com.aetnox.cooking.data.entity.LocalCollectionEntity(
                                     collectionId = cDto.collectionId,
                                     title = cDto.title,
@@ -705,7 +762,7 @@ object DriveSyncManager {
                                     accessCode = cDto.accessCode,
                                     createdAt = cDto.createdAt,
                                     updatedAt = cDto.updatedAt,
-                                    coverUri = cDto.coverUri,
+                                    coverUri = resolvedCover,
                                     isCloud = cDto.isCloud
                                 )
                                 colDao.saveCollectionWithRecipes(entity, cDto.recipeIds)
@@ -715,7 +772,7 @@ object DriveSyncManager {
                     }
                 }
 
-                if (localColDtos.isNotEmpty()) {
+                if (localColDtos.isNotEmpty() || cloudColFile != null) {
                     val bytes = compressGzip(json.encodeToString(localColDtos))
                     val oldColFileId = cloudColFile?.id
                     val uploadRes = GoogleDriveManager.uploadFile(
@@ -772,7 +829,7 @@ object DriveSyncManager {
                     }
                 }
 
-                if (localAuthorDtos.isNotEmpty()) {
+                if (localAuthorDtos.isNotEmpty() || cloudAuthorFile != null) {
                     val bytes = compressGzip(json.encodeToString(localAuthorDtos))
                     val oldAuthorFileId = cloudAuthorFile?.id
                     val uploadRes = GoogleDriveManager.uploadFile(
@@ -809,8 +866,11 @@ object DriveSyncManager {
                 )
             )
         } catch (e: Exception) {
+            // Отмену корутины не глотаем — воркер/скоп должны корректно прерваться
+            if (e is kotlinx.coroutines.CancellationException) throw e
             AppLogger.e(TAG, "Фатальная ошибка при синхронизации с Google Диском", e)
             Result.failure(e)
+        }
         }
     }
 

@@ -109,8 +109,15 @@ object SessionManager {
     @Volatile
     private var cachedToken: String? = null
 
-    /** Быстрый доступ из OkHttp-интерсептора (кэш в памяти). */
+    /** Быстрый доступ из OkHttp-интерсептора (кэш в памяти, с фолбэком в DataStore на холодном старте). */
     fun getTokenBlocking(): String? = cachedToken
+
+    fun getTokenBlocking(context: Context): String? {
+        cachedToken?.let { return it }
+        return kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            getToken(context.applicationContext)
+        }
+    }
 
     suspend fun getToken(context: Context): String? {
         cachedToken?.let { return it }

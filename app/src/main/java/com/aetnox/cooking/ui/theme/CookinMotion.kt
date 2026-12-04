@@ -358,6 +358,7 @@ fun RollingNumberText(
 ) {
     val scheme = MaterialTheme.motionScheme
     val animationsEnabled = rememberCookinAnimationsEnabled()
+    val tabularStyle = remember(style) { style.copy(fontFeatureSettings = "tnum") }
     androidx.compose.foundation.layout.Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
@@ -366,7 +367,7 @@ fun RollingNumberText(
             if (!ch.isDigit() || !animationsEnabled) {
                 Text(
                     text = ch.toString(),
-                    style = style,
+                    style = tabularStyle,
                     color = color,
                     fontWeight = fontWeight,
                     textAlign = textAlign
@@ -388,7 +389,7 @@ fun RollingNumberText(
                 ) { digit ->
                     Text(
                         text = digit.toString(),
-                        style = style,
+                        style = tabularStyle,
                         color = color,
                         fontWeight = fontWeight,
                         textAlign = textAlign

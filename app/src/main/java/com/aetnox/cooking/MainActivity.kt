@@ -23,6 +23,7 @@ class MainActivity : ComponentActivity() {
 
     private var initialRecipeId by mutableStateOf<Long?>(null)
     private var initialStepIndex by mutableStateOf<Int?>(null)
+    private var pendingCloudDeepLink by mutableStateOf<com.aetnox.cooking.domain.util.CookinDeepLink?>(null)
 
     override fun attachBaseContext(newBase: android.content.Context) {
         val prefs = newBase.getSharedPreferences("cooking_prefs", MODE_PRIVATE)
@@ -40,9 +41,23 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        com.aetnox.cooking.ui.theme.CookinAnimationSettings.refreshAsync(this)
         ThemeManager.init(this)
+        val isStartupDark = ThemeManager.isStartupDark(this)
+        val startupBgArgb = ThemeManager.resolveStartupBackgroundColor(this).toArgb()
+        setTheme(if (isStartupDark) R.style.Theme_Cooking_BaseDark else R.style.Theme_Cooking_BaseLight)
+        super.onCreate(savedInstanceState)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(startupBgArgb))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { splashView ->
+                splashView.setBackgroundColor(startupBgArgb)
+                splashView.animate()
+                    .alpha(0f)
+                    .setDuration(180L)
+                    .withEndAction { splashView.remove() }
+                    .start()
+            }
+        }
+        com.aetnox.cooking.ui.theme.CookinAnimationSettings.refreshAsync(this)
         ViewModeManager.init(this)
         LogoManager.init(this)
         com.aetnox.cooking.ui.util.AppIconManager.init(this)
@@ -70,6 +85,10 @@ class MainActivity : ComponentActivity() {
                         onNavigatedToDeepLink = {
                             initialRecipeId = null
                             initialStepIndex = null
+                        },
+                        pendingCloudDeepLink = pendingCloudDeepLink,
+                        onConsumedCloudDeepLink = {
+                            pendingCloudDeepLink = null
                         }
                     )
                 }
@@ -102,6 +121,14 @@ class MainActivity : ComponentActivity() {
         if (recipeId > 0) {
             initialRecipeId = recipeId
             initialStepIndex = if (stepIndex >= 0) stepIndex else 0
+            return
+        }
+
+        val uriStr = intent?.data?.toString()
+            ?: intent?.getStringExtra(Intent.EXTRA_TEXT)
+        val parsed = com.aetnox.cooking.domain.util.CookinDeepLinkParser.parse(uriStr)
+        if (parsed != null) {
+            pendingCloudDeepLink = parsed
         }
     }
 }

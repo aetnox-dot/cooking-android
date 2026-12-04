@@ -371,11 +371,17 @@ class BackendRepository(private val appContext: Context) {
             )
         }
 
-        // Контракт v2.0: payload_json остаётся на оригинальном языке пользователя,
-        // а английский перевод уходит только в search_index для FTS5-поиска.
+        parsed.put("title", index.titleEn)
+        parsed.put("tags", org.json.JSONArray(index.tagsEn))
+        if (ingArray != null) {
+            ingredientJsonIndices.forEachIndexed { pos, jsonIdx ->
+                ingArray.optJSONObject(jsonIdx)?.put("name", index.ingredientsEn[pos])
+            }
+        }
+
         return Result.success(
             PreparedCloudUpload(
-                payloadJson = payloadJson,
+                payloadJson = parsed.toString(),
                 searchIndex = index
             )
         )

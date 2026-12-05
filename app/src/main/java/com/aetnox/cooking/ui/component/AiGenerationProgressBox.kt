@@ -238,12 +238,7 @@ fun AiGenerationProgressBox(
                         )
                     )
             ) {
-                Icon(
-                    imageVector = Icons.Default.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(36.dp)
-                )
+                MochiAiIcon(size = 40.dp)
             }
 
             // Animated Status Text (only animates when stageIndex changes, avoiding flickering!)

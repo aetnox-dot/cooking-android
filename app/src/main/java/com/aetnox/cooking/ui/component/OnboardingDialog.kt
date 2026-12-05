@@ -100,8 +100,8 @@ private enum class OnboardingStage(
     val subtitleEn: String
 ) {
     INTRO(
-        titleRu = "Добро пожаловать в Cookin'",
-        titleEn = "Welcome to Cookin'",
+        titleRu = "Добро пожаловать в Cookin",
+        titleEn = "Welcome to Cookin",
         subtitleRu = "Готовим твою персональную кулинарную книгу...",
         subtitleEn = "Preparing your personal cookbook..."
     ),
@@ -118,8 +118,8 @@ private enum class OnboardingStage(
         subtitleEn = "All themes, fonts and live previews update instantly"
     ),
     FEATURES(
-        titleRu = "Что умеет Cookin'",
-        titleEn = "What Cookin' Can Do",
+        titleRu = "Что умеет Cookin",
+        titleEn = "What Cookin Can Do",
         subtitleRu = "Умная готовка, ИИ-помощник, облачный хаб и корзина",
         subtitleEn = "Smart cook mode, AI assistant, Cloud Hub and grocery cart"
     ),

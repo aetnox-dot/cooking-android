@@ -464,7 +464,7 @@ fun CloudRecipePreviewDialog(
                                     )
                                     if (hasClientAi && !isTranslatingPreview) {
                                         TextButton(onClick = { runPreviewTranslation(forceAi = true) }) {
-                                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            MochiAiIcon(size = 16.dp)
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(AppLocaleManager.tr("Через ИИ", "Via AI"))
                                         }
@@ -501,7 +501,7 @@ fun CloudRecipePreviewDialog(
                                     )
                                     if (hasClientAi && !translatedByAi && !isTranslatingPreview) {
                                         TextButton(onClick = { runPreviewTranslation(forceAi = true) }) {
-                                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            MochiAiIcon(size = 16.dp)
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = AppLocaleManager.tr("Через ИИ", "Use AI"),

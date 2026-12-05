@@ -1117,15 +1117,15 @@ fun SettingsSectionContent(
             AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
-                                Icons.Default.AutoAwesome
-                            } else {
-                                Icons.Default.Translate
-                            },
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                        if (engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
+                            com.aetnox.cooking.ui.component.MochiAiIcon(size = 24.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Translate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = AppLocaleManager.tr("Движок перевода рецептов", "Translation Engine"),
@@ -1490,7 +1490,7 @@ fun SettingsSectionContent(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.SmartToy, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        com.aetnox.cooking.ui.component.MochiAiIcon(size = 24.dp)
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(

@@ -521,7 +521,7 @@ internal fun CatalogTab(
                     Spacer(modifier = Modifier.width(8.dp))
                     NDPill(
                         text = AppLocaleManager.tr("Перевести через ИИ", "Translate with AI"),
-                        icon = Icons.Default.AutoAwesome,
+                        drawableRes = com.aetnox.cooking.R.drawable.ic_mochi_ai,
                         filled = true,
                         small = true,
                         enabled = !isLoading,

@@ -188,7 +188,7 @@ fun CloudShareDialog(
                             if (qrBitmap != null) {
                                 Image(
                                     bitmap = qrBitmap.asImageBitmap(),
-                                    contentDescription = AppLocaleManager.tr("QR-код для открытия в Cookin'", "QR code to open in Cookin'"),
+                                    contentDescription = AppLocaleManager.tr("QR-код для открытия в Cookin", "QR code to open in Cookin"),
                                     modifier = Modifier
                                         .size(216.dp)
                                         .padding(14.dp)
@@ -211,8 +211,8 @@ fun CloudShareDialog(
 
                     Text(
                         text = AppLocaleManager.tr(
-                            "Отсканируйте камерой телефона — ссылка сразу откроет рецепт в Cookin'",
-                            "Scan with your phone camera — the link opens directly in Cookin'"
+                            "Отсканируйте камерой телефона — ссылка сразу откроет рецепт в Cookin",
+                            "Scan with your phone camera — the link opens directly in Cookin"
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -228,7 +228,7 @@ fun CloudShareDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(NdTokens.InnerRadius))
-                            .clickable { copyTextToClipboard(context, "Cookin' Link", shareUrl) }
+                            .clickable { copyTextToClipboard(context, "Cookin Link", shareUrl) }
                     ) {
                         Row(
                             modifier = Modifier
@@ -305,7 +305,7 @@ fun CloudShareDialog(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { copyTextToClipboard(context, "Cookin' Link", shareUrl) },
+                        onClick = { copyTextToClipboard(context, "Cookin Link", shareUrl) },
                         modifier = Modifier.weight(1f),
                         shape = CircleShape
                     ) {

@@ -595,8 +595,8 @@ private fun StartupStatusDialogs(context: android.content.Context) {
             text = {
                 androidx.compose.material3.Text(
                     text = com.aetnox.cooking.ui.util.AppLocaleManager.tr(
-                        "Подключение к интернету есть, но сервер Cooking временно не отвечает. Локальные рецепты и готовка работают в штатном режиме.",
-                        "Internet is available, but the Cooking server is temporarily unreachable. Local recipes and cooking remain fully functional."
+                        "Подключение к интернету есть, но сервер Cookin временно не отвечает. Локальные рецепты и готовка работают в штатном режиме.",
+                        "Internet is available, but the Cookin server is temporarily unreachable. Local recipes and cooking remain fully functional."
                     ),
                     style = androidx.compose.material3.MaterialTheme.typography.bodyMedium
                 )

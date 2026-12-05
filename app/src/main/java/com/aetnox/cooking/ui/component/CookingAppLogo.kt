@@ -2,6 +2,7 @@ package com.aetnox.cooking.ui.component
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -38,5 +39,22 @@ fun CookingAppLogo(
         modifier = modifier
             .height(height)
             .widthIn(max = 152.dp)
+    )
+}
+
+/**
+ * Иконка ИИ-маскота: моти в поварском колпаке.
+ */
+@Composable
+fun MochiAiIcon(
+    modifier: Modifier = Modifier,
+    size: Dp = 20.dp,
+    contentDescription: String? = null
+) {
+    Image(
+        painter = painterResource(id = R.drawable.ic_mochi_ai),
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Fit,
+        modifier = modifier.size(size)
     )
 }

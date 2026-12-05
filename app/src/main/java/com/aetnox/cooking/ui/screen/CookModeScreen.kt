@@ -514,7 +514,10 @@ fun CookModeScreen(
                         }
                         if (cookAssistantEnabled && activeTab == CookViewTab.OVERVIEW) {
                             IconButton(onClick = { showAssistant = true }) {
-                                Icon(Icons.Outlined.SmartToy, contentDescription = AppLocaleManager.tr("ИИ-ассистент", "AI Assistant"))
+                                com.aetnox.cooking.ui.component.MochiAiIcon(
+                                    size = 24.dp,
+                                    contentDescription = AppLocaleManager.tr("ИИ-ассистент", "AI Assistant")
+                                )
                             }
                         }
                         Box {
@@ -2004,16 +2007,16 @@ fun CookModeScreen(
             onDismissRequest = { showTranslateWarningDialog = false },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = if (currentEngine == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
-                            Icons.Default.AutoAwesome
-                        } else {
-                            Icons.Default.Translate
-                        },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    if (currentEngine == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
+                        com.aetnox.cooking.ui.component.MochiAiIcon(size = 24.dp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Translate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = AppLocaleManager.tr("Перевести рецепт", "Translate Recipe"),
@@ -2977,11 +2980,9 @@ private fun CookBottomAiButton(
             onClick = onClick,
             modifier = Modifier.fillMaxSize()
         ) {
-            Icon(
-                imageVector = Icons.Filled.AutoAwesome,
-                contentDescription = AppLocaleManager.tr("ИИ-ассистент", "AI Assistant"),
-                tint = iconTint,
-                modifier = Modifier.size(20.dp)
+            com.aetnox.cooking.ui.component.MochiAiIcon(
+                size = 22.dp,
+                contentDescription = AppLocaleManager.tr("ИИ-ассистент", "AI Assistant")
             )
         }
     }
@@ -3981,12 +3982,7 @@ private fun CookOverviewChefAndNutritionSection(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        com.aetnox.cooking.ui.component.MochiAiIcon(size = 20.dp)
                         Text(
                             text = AppLocaleManager.tr("Шпаргалка шефа", "Chef's cheat sheet"),
                             style = MaterialTheme.typography.titleMedium,

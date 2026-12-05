@@ -94,12 +94,14 @@ private data class ReleaseFeatureItem(
     val titleRu: String,
     val titleEn: String,
     val subtitleRu: String,
-    val subtitleEn: String
+    val subtitleEn: String,
+    val drawableRes: Int? = null
 )
 
 private val RELEASE_FEATURES = listOf(
     ReleaseFeatureItem(
         icon = Icons.Default.AutoAwesome,
+        drawableRes = com.aetnox.cooking.R.drawable.ic_mochi_ai,
         titleRu = "ИИ-су-шеф и «Разбор полётов»",
         titleEn = "AI Sous-Chef & Post-Cook Debrief",
         subtitleRu = "Ассистент в готовке, подбор замен продуктов, таймеры и автоправка рецепта в одно касание.",
@@ -336,6 +338,7 @@ fun MochiReleaseDialog(
                     RELEASE_FEATURES.forEach { item ->
                         MochiFeatureRow(
                             icon = item.icon,
+                            drawableRes = item.drawableRes,
                             title = AppLocaleManager.tr(item.titleRu, item.titleEn),
                             subtitle = AppLocaleManager.tr(item.subtitleRu, item.subtitleEn),
                             isNothing = isNothing
@@ -366,7 +369,8 @@ private fun MochiFeatureRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    isNothing: Boolean
+    isNothing: Boolean,
+    drawableRes: Int? = null
 ) {
     val cardColor = if (isNothing) {
         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
@@ -399,12 +403,16 @@ private fun MochiFeatureRow(
                 .background(iconBg),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = iconTint
-            )
+            if (drawableRes != null) {
+                MochiAiIcon(size = 22.dp)
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = iconTint
+                )
+            }
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {

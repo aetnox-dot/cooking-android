@@ -3,6 +3,7 @@ package com.aetnox.cooking.ui.component
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -50,7 +51,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -273,6 +276,7 @@ fun NDPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    drawableRes: Int? = null,
     filled: Boolean = false,
     enabled: Boolean = true,
     small: Boolean = false
@@ -327,7 +331,15 @@ fun NDPill(
             horizontalArrangement = Arrangement.Center,
             modifier = Modifier.padding(horizontal = if (small) 12.dp else 18.dp, vertical = if (small) 6.dp else 10.dp)
         ) {
-            if (icon != null) {
+            if (drawableRes != null) {
+                Image(
+                    painter = painterResource(id = drawableRes),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(if (small) 16.dp else 18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            } else if (icon != null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
@@ -562,7 +574,8 @@ fun NDStepCounter(
 data class NDNavItem(
     val icon: ImageVector,
     val label: String,
-    val testTag: String = ""
+    val testTag: String = "",
+    val drawableRes: Int? = null
 )
 
 /**
@@ -712,19 +725,28 @@ fun CookinBottomNav(
                         }
                         .clickable(
                             interactionSource = interactionSource,
-                            indication = if (isNothing) null else androidx.compose.foundation.LocalIndication.current,
+                            indication = null,
                             role = Role.Tab
                         ) {
                             haptic.performHapticFeedback(CookinHaptic.Tap)
                             onSelect(index)
                         }
                 ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = item.label,
-                        tint = contentColor,
-                        modifier = Modifier.size(21.dp).cookinTogglePop(active, peak = 1.18f)
-                    )
+                    if (item.drawableRes != null) {
+                        Image(
+                            painter = painterResource(id = item.drawableRes),
+                            contentDescription = item.label,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(23.dp).cookinTogglePop(active, peak = 1.18f)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                            tint = contentColor,
+                            modifier = Modifier.size(21.dp).cookinTogglePop(active, peak = 1.18f)
+                        )
+                    }
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = if (isNothing) item.label.uppercase() else item.label,
@@ -887,21 +909,32 @@ fun CookinNavRail(
                             }
                             .clickable(
                                 interactionSource = interactionSource,
-                                indication = if (isNothing) null else androidx.compose.foundation.LocalIndication.current,
+                                indication = null,
                                 role = Role.Tab
                             ) {
                                 haptic.performHapticFeedback(CookinHaptic.Tap)
                                 onSelect(index)
                             }
                     ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = item.label,
-                            tint = contentColor,
-                            modifier = Modifier
-                                .size(if (compact) 19.dp else 21.dp)
-                                .cookinTogglePop(active, peak = 1.18f)
-                        )
+                        if (item.drawableRes != null) {
+                            Image(
+                                painter = painterResource(id = item.drawableRes),
+                                contentDescription = item.label,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .size(if (compact) 21.dp else 23.dp)
+                                    .cookinTogglePop(active, peak = 1.18f)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = item.label,
+                                tint = contentColor,
+                                modifier = Modifier
+                                    .size(if (compact) 19.dp else 21.dp)
+                                    .cookinTogglePop(active, peak = 1.18f)
+                            )
+                        }
                         Spacer(modifier = Modifier.height(if (compact) 2.dp else 3.dp))
                         Text(
                             text = if (isNothing) item.label.uppercase() else item.label,

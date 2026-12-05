@@ -399,7 +399,7 @@ object RecipeExporter {
         return try {
             val cacheDir = java.io.File(context.cacheDir, "backups").apply { mkdirs() }
             val timeStamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.getDefault()).format(java.util.Date())
-            val file = java.io.File(cacheDir, "Cooking_Backup_$timeStamp.json")
+            val file = java.io.File(cacheDir, "Cookin_Backup_$timeStamp.json")
             file.writeText(jsonStr)
             androidx.core.content.FileProvider.getUriForFile(
                 context,

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="27dp"
+    android:viewportWidth="56"
+    android:viewportHeight="64">
+
+    <group
+        android:translateX="-26"
+        android:translateY="-19">
+
+        <!-- Chef hat puffs (white fill + dark cocoa outline) -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:strokeColor="#382820"
+            android:strokeWidth="2.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M41.5,45.5 C34.5,45.5 31.5,39 34.5,33.5 C37,29 42.5,28.5 45.5,30 C47,24.5 52,22 54,22 C56,22 61,24.5 62.5,30 C65.5,28.5 71,29 73.5,33.5 C76.5,39 73.5,45.5 66.5,45.5 L64.5,52.5 C57.5,50.8 50.5,50.8 43.5,52.5 Z" />
+
+        <!-- Hat inner curve line -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#382820"
+            android:strokeWidth="2.4"
+            android:strokeLineCap="round"
+            android:pathData="M46.5,41.5 C50.5,45 57.5,45 61.5,41.5" />
+
+        <!-- Mochi body -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:strokeColor="#382820"
+            android:strokeWidth="2.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M43.5,52.5 C50.5,50.8 57.5,50.8 64.5,52.5 C73.5,56.5 78.5,66 77,74 C75.8,79.5 68,81 54,81 C40,81 32.2,79.5 31,74 C29.5,66 34.5,56.5 43.5,52.5 Z" />
+
+        <!-- Left rosy cheek -->
+        <path
+            android:fillColor="#FAD2D6"
+            android:pathData="M39.5,69.5 A3.5,2.1 0 1,0 46.5,69.5 A3.5,2.1 0 1,0 39.5,69.5 Z" />
+
+        <!-- Right rosy cheek -->
+        <path
+            android:fillColor="#FAD2D6"
+            android:pathData="M61.5,69.5 A3.5,2.1 0 1,0 68.5,69.5 A3.5,2.1 0 1,0 61.5,69.5 Z" />
+
+        <!-- Left eye -->
+        <path
+            android:fillColor="#382820"
+            android:pathData="M46.7,66.2 A1.8,1.8 0 1,0 50.3,66.2 A1.8,1.8 0 1,0 46.7,66.2 Z" />
+
+        <!-- Right eye -->
+        <path
+            android:fillColor="#382820"
+            android:pathData="M57.7,66.2 A1.8,1.8 0 1,0 61.3,66.2 A1.8,1.8 0 1,0 57.7,66.2 Z" />
+
+        <!-- Smile -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#382820"
+            android:strokeWidth="2.0"
+            android:strokeLineCap="round"
+            android:pathData="M51.5,68 C52.8,70.2 55.2,70.2 56.5,68" />
+
+    </group>
+
+</vector>

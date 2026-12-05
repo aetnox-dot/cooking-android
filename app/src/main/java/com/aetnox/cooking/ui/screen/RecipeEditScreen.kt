@@ -223,7 +223,10 @@ fun RecipeEditScreen(
                     actions = {
                         if (!isAiDisabled) {
                             IconButton(onClick = { showGeminiDialog = true }) {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = AppLocaleManager.tr("Заполнить с помощью Шеф-Помощника", "Fill with Chef Assistant"), tint = MaterialTheme.colorScheme.primary)
+                                com.aetnox.cooking.ui.component.MochiAiIcon(
+                                    size = 24.dp,
+                                    contentDescription = AppLocaleManager.tr("Заполнить с помощью Шеф-Помощника", "Fill with Chef Assistant")
+                                )
                             }
                         }
                         Button(
@@ -487,12 +490,7 @@ fun RecipeEditScreen(
                                 modifier = Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(28.dp)
-                                )
+                                com.aetnox.cooking.ui.component.MochiAiIcon(size = 28.dp)
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text(
@@ -1306,7 +1304,7 @@ fun RecipeEditScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                             shape = RoundedCornerShape(10.dp)
                                         ) {
-                                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            com.aetnox.cooking.ui.component.MochiAiIcon(size = 18.dp)
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(AppLocaleManager.tr("Рассчитать КБЖУ через Шеф-Помощника", "Calculate macros with Chef Assistant"), style = MaterialTheme.typography.labelMedium)
                                         }
@@ -1628,7 +1626,7 @@ fun ChefEditorDialog(
         onDismissRequest = { if (!isGenerating) onDismiss() },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                com.aetnox.cooking.ui.component.MochiAiIcon(size = 24.dp)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(AppLocaleManager.tr("Шеф-Помощник редактора", "Editor Chef Assistant"), fontWeight = FontWeight.Bold)
             }
@@ -1802,7 +1800,7 @@ fun ChefEditorDialog(
                 },
                 enabled = !isGenerating
             ) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null)
+                com.aetnox.cooking.ui.component.MochiAiIcon(size = 18.dp)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(AppLocaleManager.tr("Заполнить", "Fill in"))
             }

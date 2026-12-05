@@ -103,14 +103,10 @@ fun CookAssistantSheet(
                 .imePadding()
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.SmartToy,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
+                MochiAiIcon(size = 24.dp)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "🤖 ${AppLocaleManager.tr("Ассистент шефа", "Chef Assistant")}",
+                    text = AppLocaleManager.tr("Ассистент шефа", "Chef Assistant"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )

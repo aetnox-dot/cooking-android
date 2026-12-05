@@ -1121,11 +1121,7 @@ fun ShareAndExportRecipeDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                    MochiAiIcon(size = 24.dp)
                     Text(
                         text = if (needsAiSetup || !hasAnyAi) {
                             AppLocaleManager.tr("Нужен клиентский ИИ", "Client AI Translator")
@@ -1204,7 +1200,7 @@ fun ShareAndExportRecipeDialog(
                         enabled = !isUploading,
                         shape = CircleShape
                     ) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        MochiAiIcon(size = 18.dp)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(AppLocaleManager.tr("Повторить через ИИ", "Retry with AI"))
                     }
@@ -2074,7 +2070,8 @@ fun MultiRecipeBatchDialog(
                                                 "Download AI model & retry"
                                             )
                                         },
-                                        icon = if (hasClientAi && !batchNeedsAiSetup) Icons.Default.AutoAwesome else Icons.Default.Download,
+                                        icon = if (hasClientAi && !batchNeedsAiSetup) null else Icons.Default.Download,
+                                        drawableRes = if (hasClientAi && !batchNeedsAiSetup) com.aetnox.cooking.R.drawable.ic_mochi_ai else null,
                                         filled = true,
                                         small = true,
                                         enabled = !isBatchDownloadingHy,

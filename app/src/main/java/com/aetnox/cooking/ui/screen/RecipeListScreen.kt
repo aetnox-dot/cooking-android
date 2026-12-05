@@ -602,7 +602,7 @@ fun RecipeListScreen(
     val bottomNavItems = remember(currentNavLang) {
         listOf(
             com.aetnox.cooking.ui.component.NDNavItem(Icons.Default.MenuBook, AppLocaleManager.tr("Книга", "Book"), "nav_cookbook"),
-            com.aetnox.cooking.ui.component.NDNavItem(Icons.Default.AutoAwesome, AppLocaleManager.tr("ИИ", "AI"), "nav_ai"),
+            com.aetnox.cooking.ui.component.NDNavItem(Icons.Default.AutoAwesome, AppLocaleManager.tr("ИИ", "AI"), "nav_ai", drawableRes = com.aetnox.cooking.R.drawable.ic_mochi_ai),
             com.aetnox.cooking.ui.component.NDNavItem(Icons.Default.ShoppingCart, AppLocaleManager.tr("Корзина", "Cart"), "nav_cart"),
             com.aetnox.cooking.ui.component.NDNavItem(Icons.Default.Settings, AppLocaleManager.tr("Настройки", "Settings"), "nav_settings")
         )
@@ -1479,7 +1479,7 @@ fun ChefFormatDialog(
         onDismissRequest = { if (!isGenerating) onDismiss() },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                com.aetnox.cooking.ui.component.MochiAiIcon(size = 24.dp)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(AppLocaleManager.tr("Оцифровать рецепт ИИ", "AI Recipe Digitizer"), fontWeight = FontWeight.Bold)
             }
@@ -1557,7 +1557,7 @@ fun ChefFormatDialog(
                 enabled = !isGenerating && rawText.isNotBlank(),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                com.aetnox.cooking.ui.component.MochiAiIcon(size = 18.dp)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(AppLocaleManager.tr("Оцифровать", "Digitize"))
             }
@@ -3898,12 +3898,7 @@ fun AiSearchTab(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.padding(24.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(48.dp)
-                            )
+                            com.aetnox.cooking.ui.component.MochiAiIcon(size = 48.dp)
                             Text(
                                 text = AppLocaleManager.tr("Умный ИИ-поиск", "Smart AI Search"),
                                 style = MaterialTheme.typography.titleMedium,

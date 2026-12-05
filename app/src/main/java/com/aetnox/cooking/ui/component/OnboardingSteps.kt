@@ -857,6 +857,7 @@ internal fun OnboardingFeaturesStep() {
         )
         FeatureHighlightCard(
             icon = Icons.Default.AutoAwesome,
+            drawableRes = com.aetnox.cooking.R.drawable.ic_mochi_ai,
             title = AppLocaleManager.tr("ИИ-су-шеф и оцифровка рецептов", "AI Sous-Chef & Recipe Digitizer"),
             subtitle = AppLocaleManager.tr(
                 "Разбор рецептов из фото и текста, умный подбор меню и автоправки во время готовки.",
@@ -886,7 +887,8 @@ internal fun OnboardingFeaturesStep() {
 private fun FeatureHighlightCard(
     icon: ImageVector,
     title: String,
-    subtitle: String
+    subtitle: String,
+    drawableRes: Int? = null
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -904,12 +906,18 @@ private fun FeatureHighlightCard(
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 modifier = Modifier.size(38.dp)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(9.dp)
-                )
+                if (drawableRes != null) {
+                    Box(contentAlignment = Alignment.Center) {
+                        MochiAiIcon(size = 24.dp)
+                    }
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(9.dp)
+                    )
+                }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(

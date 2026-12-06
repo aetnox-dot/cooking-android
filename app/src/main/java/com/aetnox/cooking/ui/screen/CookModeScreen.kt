@@ -3767,6 +3767,14 @@ private fun CookOverviewMediaCard(
         Column(modifier = Modifier.fillMaxWidth()) {
             if (recipeImages.isNotEmpty()) {
                 val heroUri = recipeImages.first()
+                val heroRequest = remember(heroUri) {
+                    coil.request.ImageRequest.Builder(context.applicationContext)
+                        .data(heroUri)
+                        .size(720, 360)
+                        .precision(coil.size.Precision.INEXACT)
+                        .allowRgb565(true)
+                        .build()
+                }
                 val isHeroVideo = MediaViewerUtils.isVideoUri(heroUri, context)
                 Box(
                     modifier = Modifier
@@ -3777,7 +3785,7 @@ private fun CookOverviewMediaCard(
                     contentAlignment = Alignment.Center
                 ) {
                     AsyncImage(
-                        model = heroUri,
+                        model = heroRequest,
                         contentDescription = recipeTitle,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

@@ -26,7 +26,7 @@ android {
         minSdk = 30
         targetSdk = 36
         versionCode = 20000
-        versionName = "2.0.0 Mochi-rc"
+        versionName = "2.0.0 Mochi"
 
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
         buildConfigField("String", "GEMINI_API_KEY", "\"$localGeminiApiKey\"")

@@ -678,7 +678,7 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
             try {
                 repository.addSampleDemoRecipe()
                 _uiState.value = _uiState.value.copy(
-                    message = AppLocaleManager.tr("Рецепт-образец «Шоколадный Брауни с вишней» добавлен!", "Sample recipe 'Chocolate Cherry Brownie' added!")
+                    message = AppLocaleManager.tr("Рецепт-образец «Шведские булочки с корицей» добавлен!", "Sample recipe 'Swedish Cinnamon Buns' added!")
                 )
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(

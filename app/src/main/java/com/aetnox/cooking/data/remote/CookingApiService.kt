@@ -4,6 +4,7 @@ import com.aetnox.cooking.data.remote.model.*
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
 
@@ -201,5 +202,11 @@ interface CookingApiService {
     suspend fun unblockAuthor(
         @Path("slug") slug: String
     ): Response<SuccessResponse>
+
+    @PATCH("user/slug")
+    suspend fun updateAuthorSlug(
+        @Body body: UpdateSlugRequest
+    ): Response<UpdateSlugResponse>
 }
+
 

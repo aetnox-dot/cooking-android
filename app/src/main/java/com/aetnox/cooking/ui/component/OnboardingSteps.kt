@@ -554,60 +554,6 @@ internal fun OnboardingStyleStep(
                 }
             }
         }
-
-        // Шрифт приложения
-        AdaptiveCard(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            shape = RoundedCornerShape(22.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = AppLocaleManager.tr("Шрифт интерфейса", "Interface Font"),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AppFont.entries.forEach { font ->
-                        AdaptiveFilterPill(
-                            selected = activeFont == font,
-                            onClick = { scope.launch { AppSettingsManager.setAppFont(context, font) } },
-                            label = {
-                                Text(
-                                    text = AppLocaleManager.tr(font.labelRu, font.labelEn),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1
-                                )
-                            }
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = AppLocaleManager.tr("Применять шрифт и внутри рецептов", "Also apply inside recipes"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Switch(
-                        checked = appSettings.useCustomRecipeFont,
-                        onCheckedChange = { enabled ->
-                            scope.launch { AppSettingsManager.setUseCustomRecipeFont(context, enabled) }
-                        }
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -955,6 +901,7 @@ internal fun OnboardingAccountStep(
     val session = backupUiState.userSession
     val googleEmail = session.googleEmail
     val isSignedIn = session.isGoogleAccount && !googleEmail.isNullOrBlank()
+    var showLoginOptionsDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1019,12 +966,7 @@ internal fun OnboardingAccountStep(
 
             if (startupState.googleAuthEnabled) {
                 Button(
-                    onClick = {
-                        backupViewModel?.signInWithGoogle(
-                            context = context,
-                            onError = { err -> Toast.makeText(context, err, Toast.LENGTH_LONG).show() }
-                        )
-                    },
+                    onClick = { showLoginOptionsDialog = true },
                     enabled = !backupUiState.isGoogleSigningIn && backupViewModel != null,
                     shape = CircleShape,
                     modifier = Modifier.fillMaxWidth()
@@ -1036,8 +978,21 @@ internal fun OnboardingAccountStep(
                     } else {
                         Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(AppLocaleManager.tr("Войти через Google", "Sign in with Google"))
+                        Text(AppLocaleManager.tr("Войти", "Sign in"))
                     }
+                }
+                
+                if (showLoginOptionsDialog) {
+                    LoginOptionsDialog(
+                        isSigningIn = backupUiState.isGoogleSigningIn,
+                        onDismissRequest = { showLoginOptionsDialog = false },
+                        onGoogleSignIn = {
+                            backupViewModel?.signInWithGoogle(
+                                context = context,
+                                onError = { err -> Toast.makeText(context, err, Toast.LENGTH_LONG).show() }
+                            )
+                        }
+                    )
                 }
             } else {
                 Surface(

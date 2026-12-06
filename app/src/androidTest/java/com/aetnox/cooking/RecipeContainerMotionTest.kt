@@ -97,6 +97,10 @@ class RecipeContainerMotionTest {
         compose.mainClock.advanceTimeBy(3000)
         compose.onNodeWithTag("card").assertExists()
         compose.onNodeWithTag("chrome").assertExists()
+        org.junit.Assert.assertEquals(
+            "Chrome must return to its resting position after rapid reversals",
+            0f, compose.onNodeWithTag("chrome").fetchSemanticsNode().boundsInRoot.top, 1f
+        )
         compose.onNodeWithTag("detail").assertDoesNotExist()
         compose.runOnUiThread { opened.value = true }
         compose.mainClock.advanceTimeBy(3000)

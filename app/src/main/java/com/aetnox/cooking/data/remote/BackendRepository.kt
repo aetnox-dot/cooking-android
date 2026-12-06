@@ -724,6 +724,17 @@ class BackendRepository(private val appContext: Context) {
         api.unblockAuthor(authorSlug)
     }
 
+    suspend fun updateAuthorSlug(newSlug: String): Result<UpdateSlugResponse> {
+        maintenanceGuard("auth")?.let { return Result.failure(it) }
+        val res = runCall { api.updateAuthorSlug(UpdateSlugRequest(newSlug)) }
+        res.onSuccess { resp ->
+            if (resp.authorSlug.isNotBlank()) {
+                getUserStatus(forceRefresh = true)
+            }
+        }
+        return res
+    }
+
     private fun formatNetworkException(e: Exception): String {
         return NetworkDiagnostics.formatErrorMessage(appContext, e)
     }

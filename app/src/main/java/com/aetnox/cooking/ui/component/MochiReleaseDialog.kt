@@ -247,7 +247,7 @@ fun MochiReleaseDialog(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Cookin 2.0.0 Mochi-rc",
+                            text = "Cookin 2.0.0 Mochi",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = if (isNothing) Color(0xFFD71921) else MaterialTheme.colorScheme.primary
                         )
@@ -290,7 +290,7 @@ fun MochiReleaseDialog(
                     MochiAssemblyAnimation(
                         timeSec = timeSec,
                         squishFactor = squishAnim.value,
-                        isNothingTheme = isNothing,
+                        isNothingTheme = false, // Отключена тёмная тема анимации по просьбе
                         modifier = Modifier.fillMaxSize()
                     )
 

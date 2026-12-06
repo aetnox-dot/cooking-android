@@ -248,7 +248,7 @@ class RecipeRepository(
     }
 
     suspend fun addSampleDemoRecipe(): Long {
-        AppLogger.i("REPO", "addSampleDemoRecipe: creating sample brownie recipe")
+        AppLogger.i("REPO", "addSampleDemoRecipe: creating sample cinnamon buns recipe")
         val sample = SampleData.createSampleRecipeData()
         return recipeDao.saveFullRecipe(
             recipe = sample.recipe,
@@ -261,8 +261,10 @@ class RecipeRepository(
     suspend fun getOrCreateSampleRecipeId(): Long {
         val all = recipeDao.getAllRecipesWithDetailsSync()
         val existingSample = all.find {
+            it.recipe.title.contains("Булочки", ignoreCase = true) ||
+            it.recipe.title.contains("Cinnamon", ignoreCase = true) ||
             it.recipe.title.contains("Брауни", ignoreCase = true) ||
-            it.tags.any { tag -> tag.name.equals("Образец", ignoreCase = true) }
+            it.tags.any { tag -> tag.name.equals("Образец", ignoreCase = true) || tag.name.equals("Sample", ignoreCase = true) }
         }
         val id = existingSample?.recipe?.id ?: addSampleDemoRecipe()
         AppLogger.d("REPO", "getOrCreateSampleRecipeId: resultId=$id")

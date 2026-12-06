@@ -385,7 +385,7 @@ fun OnboardingDialog(
                 MochiAssemblyAnimation(
                     timeSec = animTimeSec,
                     squishFactor = squishAnim.value,
-                    isNothingTheme = isNothing,
+                    isNothingTheme = false, // Отключена тёмная тема анимации по просьбе
                     modifier = Modifier.fillMaxSize()
                 )
 

@@ -922,3 +922,15 @@ data class BlockedAuthorsResponse(
     @SerialName("blocks") val blocks: List<BlockedAuthorDto> = emptyList()
 )
 
+@Serializable
+data class UpdateSlugRequest(
+    @SerialName("slug") val slug: String
+)
+
+@Serializable
+data class UpdateSlugResponse(
+    @SerialName("success") val success: Boolean = true,
+    @SerialName("author_slug") val authorSlug: String = "",
+    @SerialName("changed") val changed: Boolean = false
+)
+

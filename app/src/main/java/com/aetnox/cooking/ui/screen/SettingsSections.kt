@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Build
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Feedback
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Flag
@@ -55,6 +58,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
@@ -391,6 +395,7 @@ fun SettingsSectionContent(
         SettingsSection.ACCOUNT -> {
             val session = uiState.userSession
             val startupState by AppStartupManager.startupState.collectAsState()
+            var showLoginOptionsDialog by remember { mutableStateOf(false) }
 
             AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -490,6 +495,37 @@ fun SettingsSectionContent(
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold
                         )
+
+                        var showEditSlugDialog by rememberSaveable { mutableStateOf(false) }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "${AppLocaleManager.tr("Имя пользователя:", "Username:")} @${session.authorSlug.ifBlank { "—" }}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            OutlinedButton(
+                                onClick = { showEditSlugDialog = true },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(AppLocaleManager.tr("Изменить имя", "Edit Username"), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+
+                        if (showEditSlugDialog) {
+                            com.aetnox.cooking.ui.component.EditAuthorSlugDialog(
+                                currentSlug = session.authorSlug,
+                                onDismiss = { showEditSlugDialog = false },
+                                onSlugUpdated = { viewModel.refreshUserStatus(context) }
+                            )
+                        }
                     } else {
                         if (!startupState.googleAuthEnabled && startupState.configFetchFailed) {
                             LaunchedEffect(Unit) {
@@ -498,11 +534,7 @@ fun SettingsSectionContent(
                         }
                         if (startupState.googleAuthEnabled) {
                             Button(
-                                onClick = {
-                                    viewModel.signInWithGoogle(context, onError = { err ->
-                                        Toast.makeText(context, err, Toast.LENGTH_LONG).show()
-                                    })
-                                },
+                                onClick = { showLoginOptionsDialog = true },
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = !uiState.isGoogleSigningIn,
                                 shape = RoundedCornerShape(12.dp)
@@ -510,19 +542,23 @@ fun SettingsSectionContent(
                                 if (uiState.isGoogleSigningIn) {
                                     CookinLoadingIndicator(modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary)
                                 } else {
-                                    Icon(Icons.Default.Person, contentDescription = null)
+                                    Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null)
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text(AppLocaleManager.tr("Войти через Google", "Sign in with Google"))
+                                    Text(AppLocaleManager.tr("Войти", "Sign in"))
                                 }
                             }
-                            Text(
-                                text = AppLocaleManager.tr(
-                                    "Входя, вы принимаете Политику конфиденциальности и Условия использования.",
-                                    "By signing in, you agree to our Privacy Policy and Terms of Service."
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            
+                            if (showLoginOptionsDialog) {
+                                com.aetnox.cooking.ui.component.LoginOptionsDialog(
+                                    isSigningIn = uiState.isGoogleSigningIn,
+                                    onDismissRequest = { showLoginOptionsDialog = false },
+                                    onGoogleSignIn = {
+                                        viewModel.signInWithGoogle(context, onError = { err ->
+                                            Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                                        })
+                                    }
+                                )
+                            }
                         } else {
                             Text(
                                 text = AppLocaleManager.tr(
@@ -543,7 +579,11 @@ fun SettingsSectionContent(
                         )
                     }
 
-                    if (session.sessionToken != null) {
+                    if (signedInGoogle || session.sessionToken != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AdaptiveDivider()
+                        Spacer(modifier = Modifier.height(4.dp))
+
                         OutlinedButton(
                             onClick = {
                                 viewModel.logoutSession(context) {
@@ -1063,62 +1103,88 @@ fun SettingsSectionContent(
         }
 
         SettingsSection.FONTS_DISPLAY -> {
-            AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = AppLocaleManager.tr("Типографика приложения", "App Typography"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+            val signedInGoogle = uiState.userSession.isGoogleAccount && !uiState.userSession.googleEmail.isNullOrBlank()
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        AppFont.entries.forEach { font ->
-                            FilterChip(
-                                selected = uiState.appSettings.appFont == font,
-                                onClick = {
-                                    coroutineScope.launch {
-                                        AppSettingsManager.setAppFont(context, font)
-                                    }
-                                },
-                                label = {
-                                    Text(
-                                        if (AppLocaleManager.isEnglish) font.labelEn else font.labelRu,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                },
-                                shape = CircleShape
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            if (!signedInGoogle) {
+                AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = AppLocaleManager.tr("Использовать шрифт в рецептах", "Use Custom Font in Recipes"),
-                                style = MaterialTheme.typography.labelMedium,
+                                text = AppLocaleManager.tr("Настройка шрифтов ограничена", "Font Settings Restricted"),
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = AppLocaleManager.tr("Применить выбранный шрифт к шагам рецепта", "Apply selected font to cooking steps"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Text(
+                            text = AppLocaleManager.tr(
+                                "Выбор шрифта интерфейса и шрифтов рецептов доступен только после входа через Google.",
+                                "Interface and recipe font customization is available only after signing in with Google."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                AdaptiveCard(modifier = Modifier.fillMaxWidth(), colors = cardColors, shape = cardShape) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = AppLocaleManager.tr("Типографика приложения", "App Typography"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AppFont.entries.forEach { font ->
+                                FilterChip(
+                                    selected = uiState.appSettings.appFont == font,
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            AppSettingsManager.setAppFont(context, font)
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            if (AppLocaleManager.isEnglish) font.labelEn else font.labelRu,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    shape = CircleShape
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = AppLocaleManager.tr("Использовать шрифт в рецептах", "Use Custom Font in Recipes"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = AppLocaleManager.tr("Применить выбранный шрифт к шагам рецепта", "Apply selected font to cooking steps"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = uiState.appSettings.useCustomRecipeFont,
+                                onCheckedChange = { checked ->
+                                    coroutineScope.launch {
+                                        AppSettingsManager.setUseCustomRecipeFont(context, checked)
+                                    }
+                                }
                             )
                         }
-                        Switch(
-                            checked = uiState.appSettings.useCustomRecipeFont,
-                            onCheckedChange = { checked ->
-                                coroutineScope.launch {
-                                    AppSettingsManager.setUseCustomRecipeFont(context, checked)
-                                }
-                            }
-                        )
                     }
                 }
             }

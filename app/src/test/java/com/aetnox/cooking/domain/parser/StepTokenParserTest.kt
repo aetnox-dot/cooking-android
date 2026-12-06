@@ -43,11 +43,14 @@ class StepTokenParserTest {
         }
 
         assertTrue("Sample recipe must contain ingredient tokens", allStepTokens.isNotEmpty())
-        assertEquals(8, allStepTokens.size)
+        assertEquals(11, allStepTokens.size)
 
         // Check each token matches an ingredient in sample payload
-        val ingredientDisplayNames = samplePayload.ingredients.map { ing ->
-            if (ing.groupName.isNotBlank()) "${ing.name} (${ing.groupName})" else ing.name
+        val ingredientDisplayNames = samplePayload.ingredients.flatMap { ing ->
+            listOf(
+                if (ing.groupName.isNotBlank()) "${ing.name} (${ing.groupName})" else ing.name,
+                "#${ing.refId}"
+            )
         }
 
         for (token in allStepTokens) {

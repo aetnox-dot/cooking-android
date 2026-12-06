@@ -2128,49 +2128,60 @@ private fun InlineGoogleSignInPrompt(
                 color = MaterialTheme.colorScheme.onSecondaryContainer
             )
             if (googleAuthEnabled) {
+                var showLoginOptionsDialog by remember { mutableStateOf(false) }
+
                 NDPill(
                     text = if (isSigningIn) {
                         AppLocaleManager.tr("Вход...", "Signing in...")
                     } else {
-                        AppLocaleManager.tr("Войти через Google", "Sign in with Google")
+                        AppLocaleManager.tr("Войти", "Sign in")
                     },
                     icon = Icons.Default.Cloud,
                     filled = true,
                     small = true,
                     enabled = !isSigningIn,
-                    onClick = {
-                        scope.launch {
-                            isSigningIn = true
-                            val helper = GoogleAuthHelper(context)
-                            val googleRes = helper.signInWithGoogle()
-                            googleRes.onSuccess { account ->
-                                val repo = BackendRepository(context.applicationContext)
-                                val authRes = repo.authWithGoogle(account.idToken, account.email)
-                                authRes.onSuccess {
-                                    Toast.makeText(
-                                        context,
-                                        AppLocaleManager.tr("Выполнен вход: ${account.email}", "Signed in: ${account.email}"),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                    onSignedIn()
+                    onClick = { showLoginOptionsDialog = true }
+                )
+                
+                if (showLoginOptionsDialog) {
+                    LoginOptionsDialog(
+                        isSigningIn = isSigningIn,
+                        onDismissRequest = { showLoginOptionsDialog = false },
+                        onGoogleSignIn = {
+                            scope.launch {
+                                isSigningIn = true
+                                val helper = GoogleAuthHelper(context)
+                                val googleRes = helper.signInWithGoogle()
+                                googleRes.onSuccess { account ->
+                                    val repo = BackendRepository(context.applicationContext)
+                                    val authRes = repo.authWithGoogle(account.idToken, account.email)
+                                    authRes.onSuccess {
+                                        Toast.makeText(
+                                            context,
+                                            AppLocaleManager.tr("Выполнен вход: ${account.email}", "Signed in: ${account.email}"),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        showLoginOptionsDialog = false
+                                        onSignedIn()
+                                    }.onFailure { err ->
+                                        Toast.makeText(
+                                            context,
+                                            err.localizedMessage ?: AppLocaleManager.tr("Ошибка авторизации", "Sign-in error"),
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
                                 }.onFailure { err ->
                                     Toast.makeText(
                                         context,
-                                        err.localizedMessage ?: AppLocaleManager.tr("Ошибка авторизации", "Sign-in error"),
-                                        Toast.LENGTH_LONG
+                                        err.localizedMessage ?: AppLocaleManager.tr("Вход отменён", "Sign-in cancelled"),
+                                        Toast.LENGTH_SHORT
                                     ).show()
                                 }
-                            }.onFailure { err ->
-                                Toast.makeText(
-                                    context,
-                                    err.localizedMessage ?: AppLocaleManager.tr("Вход отменён", "Sign-in cancelled"),
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                isSigningIn = false
                             }
-                            isSigningIn = false
                         }
-                    }
-                )
+                    )
+                }
             } else {
                 Text(
                     text = AppLocaleManager.tr(

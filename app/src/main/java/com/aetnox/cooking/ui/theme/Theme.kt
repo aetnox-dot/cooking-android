@@ -153,7 +153,7 @@ object ThemeManager {
     private const val PREFS_NAME = "cooking_prefs"
     private const val KEY_THEME = "app_theme"
 
-    val currentTheme = mutableStateOf(AppTheme.SYSTEM)
+    val currentTheme = mutableStateOf(if (com.aetnox.cooking.data.local.AppSettingsManager.getDefaultThemeStyle() == com.aetnox.cooking.data.local.AppThemeStyle.NOTHING) AppTheme.NOTHING else AppTheme.MOCHI)
     val currentStyle = mutableStateOf(com.aetnox.cooking.data.local.AppSettingsManager.getDefaultThemeStyle())
 
     fun init(context: Context) {
@@ -170,7 +170,7 @@ object ThemeManager {
         val name = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_THEME, null)
         val defaultStyle = com.aetnox.cooking.data.local.AppSettingsManager.getDefaultThemeStyle()
-        val defaultTheme = if (defaultStyle == com.aetnox.cooking.data.local.AppThemeStyle.NOTHING) AppTheme.NOTHING else AppTheme.SYSTEM
+        val defaultTheme = if (defaultStyle == com.aetnox.cooking.data.local.AppThemeStyle.NOTHING) AppTheme.NOTHING else AppTheme.MOCHI
         return name?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() } ?: defaultTheme
     }
 

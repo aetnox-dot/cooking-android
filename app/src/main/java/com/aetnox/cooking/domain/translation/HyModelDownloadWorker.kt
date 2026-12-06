@@ -38,14 +38,16 @@ class HyModelDownloadWorker(
         val totalBytes = config.sizeBytes.takeIf { it > 0L }
             ?: HyTranslationModelManager.DEFAULT_MODEL_CONFIG.sizeBytes
 
-        setForeground(
-            createForegroundInfo(
-                progressPercent = 0,
-                downloadedBytes = HyTranslationModelManager.getPartialDownloadSize(applicationContext),
-                totalBytes = totalBytes,
-                verifying = false
+        runCatching {
+            setForeground(
+                createForegroundInfo(
+                    progressPercent = 0,
+                    downloadedBytes = HyTranslationModelManager.getPartialDownloadSize(applicationContext),
+                    totalBytes = totalBytes,
+                    verifying = false
+                )
             )
-        )
+        }
 
         var lastNotifiedAt = 0L
         val observerJob = launch {
@@ -163,7 +165,7 @@ class HyModelDownloadWorker(
         }
 
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(createOpenAppIntent())
@@ -200,7 +202,7 @@ class HyModelDownloadWorker(
             errorMessage ?: AppLocaleManager.tr("Нажмите, чтобы повторить загрузку", "Tap to retry download")
         }
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(createOpenAppIntent())

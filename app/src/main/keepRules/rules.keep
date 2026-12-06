@@ -1,26 +1,52 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# --- General Attributes & Signature Preservation ---
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# --- Room Database (Entities, DAOs, Migrations, Database) ---
+-keep class com.aetnox.cooking.data.entity.** { *; }
+-keep class com.aetnox.cooking.data.dao.** { *; }
+-keep class com.aetnox.cooking.data.database.** { *; }
+-keep class * extends androidx.room.RoomDatabase
+-dontwarn androidx.room.**
 
-# --- kotlinx.serialization (сигнатуры сериализаторов для @Serializable-классов экспорта/импорта) ---
--keepattributes *Annotation*, InnerClasses
+# --- kotlinx.serialization & Data Models / DTOs ---
 -keepclassmembers class com.aetnox.cooking.** {
     *** Companion;
 }
 -keepclasseswithmembers class com.aetnox.cooking.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keepclassmembers class com.aetnox.cooking.data.remote.model.** { *; }
+-keepclassmembers class com.aetnox.cooking.domain.exporter.** { *; }
+-keep @kotlinx.serialization.Serializable class com.aetnox.cooking.** { *; }
 -dontnote kotlinx.serialization.**
+
+# --- JNI Native Methods (llama.cpp HY-MT engine) ---
+-keepclasseswithmembers class com.aetnox.cooking.domain.translation.HyMtNativeEngine {
+    native <methods>;
+}
+-keep class com.aetnox.cooking.domain.translation.HyMtNativeEngine { *; }
+
+# --- Retrofit & OkHttp API Services ---
+-keep class com.aetnox.cooking.data.remote.CookingApiService { *; }
+-keepclassmembers interface com.aetnox.cooking.data.remote.CookingApiService { *; }
+-dontwarn retrofit2.**
+-keep class retrofit2.** { *; }
+-keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
+
+# --- ML Kit Translate & Google Play Services Tasks ---
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-keep class com.google.android.gms.** { *; }
+-dontwarn com.google.android.gms.**
+-keep class kotlinx.coroutines.tasks.** { *; }
+
+# --- Media3 / ExoPlayer ---
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**
 
 # --- Android Credential Manager & Google ID ---
 -keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
+
+# --- WorkManager Workers ---
+-keep class com.aetnox.cooking.domain.translation.HyModelDownloadWorker { *; }

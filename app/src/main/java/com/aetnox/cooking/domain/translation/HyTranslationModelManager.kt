@@ -6,16 +6,22 @@ import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.aetnox.cooking.data.remote.model.TranslationModelConfigDto
 import com.aetnox.cooking.ui.util.AppLogger
 import com.aetnox.cooking.ui.util.AppLocaleManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -74,6 +80,9 @@ object HyTranslationModelManager {
 
     private val _downloadState = MutableStateFlow<HyModelDownloadState>(HyModelDownloadState.Idle)
     val downloadState: StateFlow<HyModelDownloadState> = _downloadState.asStateFlow()
+
+    private val observerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var workObserverJob: Job? = null
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -144,6 +153,7 @@ object HyTranslationModelManager {
     }
 
     fun saveRemoteModelConfig(context: Context, config: TranslationModelConfigDto) {
+        if (config.downloadUrl.isBlank()) return
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -156,8 +166,9 @@ object HyTranslationModelManager {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_MODEL_CONFIG, null)
             ?: return DEFAULT_MODEL_CONFIG
-        return runCatching { json.decodeFromString<TranslationModelConfigDto>(raw) }
+        val parsed = runCatching { json.decodeFromString<TranslationModelConfigDto>(raw) }
             .getOrDefault(DEFAULT_MODEL_CONFIG)
+        return if (parsed.downloadUrl.isBlank()) DEFAULT_MODEL_CONFIG else parsed
     }
 
     /**
@@ -189,15 +200,45 @@ object HyTranslationModelManager {
             .build()
         val request = OneTimeWorkRequestBuilder<HyModelDownloadWorker>()
             .setConstraints(constraints)
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
             .build()
 
-        WorkManager.getInstance(appContext).enqueueUniqueWork(
+        val workManager = WorkManager.getInstance(appContext)
+        workManager.enqueueUniqueWork(
             UNIQUE_WORK_NAME,
-            ExistingWorkPolicy.KEEP,
+            ExistingWorkPolicy.REPLACE,
             request
         )
-        AppLogger.i("HyMtDownload", "Enqueued background download (partial=$partial bytes)")
+
+        workObserverJob?.cancel()
+        workObserverJob = observerScope.launch {
+            workManager.getWorkInfoByIdFlow(request.id).collect { info ->
+                if (info == null) return@collect
+                when (info.state) {
+                    WorkInfo.State.FAILED -> {
+                        val current = _downloadState.value
+                        if (current is HyModelDownloadState.Downloading || current is HyModelDownloadState.Verifying) {
+                            _downloadState.value = HyModelDownloadState.Error(
+                                message = AppLocaleManager.tr(
+                                    "Не удалось запустить фоновую загрузку модели. Попробуйте ещё раз.",
+                                    "Failed to run background model download. Please try again."
+                                ),
+                                partialBytes = getPartialDownloadSize(appContext)
+                            )
+                        }
+                    }
+                    WorkInfo.State.CANCELLED -> {
+                        val current = _downloadState.value
+                        if (current is HyModelDownloadState.Downloading || current is HyModelDownloadState.Verifying) {
+                            _downloadState.value = HyModelDownloadState.Idle
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        AppLogger.i("HyMtDownload", "Enqueued background download (partial=$partial bytes, id=${request.id})")
     }
 
     fun cancelBackgroundDownload(context: Context) {
@@ -278,6 +319,7 @@ object HyTranslationModelManager {
                 if (expectedSizeBytes <= 0L || existingBytes < expectedSizeBytes) {
                     val reqBuilder = Request.Builder()
                         .url(configUrl)
+                        .header("User-Agent", "Cookin/2.0 (Android)")
                         .header("Accept-Encoding", "identity")
                     if (existingBytes > 0L) {
                         reqBuilder.header("Range", "bytes=$existingBytes-")

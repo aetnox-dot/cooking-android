@@ -51,7 +51,14 @@ data class SyncSettingsDto(
     val maxBackupCount: Int,
     val defaultMediaPreset: String,
     val handsFreeVoiceEnabled: Boolean,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val appTheme: String? = null,
+    val appFont: String? = null,
+    val useCustomRecipeFont: Boolean? = null,
+    val defaultCookbookSection: String? = null,
+    val readingLanguage: String? = null,
+    val aiSearchMode: String? = null,
+    val viewMode: String? = null
 )
 
 data class SyncResult(
@@ -71,6 +78,7 @@ object DriveSyncManager {
     private const val PREFS_NAME = "cooking_drive_sync_prefs"
     private const val KEY_LAST_INDEX_MODIFIED = "last_cloud_index_modified"
     private const val KEY_LAST_SETTINGS_MODIFIED = "last_cloud_settings_modified"
+    private const val KEY_LAST_SETTINGS_HASH = "last_local_settings_hash"
     private const val KEY_LAST_LOCAL_SYNC_TIME = "last_local_sync_time"
 
     private const val FILE_SYNC_INDEX = "sync_index.json.gz"
@@ -264,6 +272,26 @@ object DriveSyncManager {
             if (settings.syncMode == SyncMode.SETTINGS_ONLY || settings.syncMode == SyncMode.ALL) {
                 onProgress?.invoke(0.15f, "Синхронизация настроек...")
                 val cloudModified = cloudSettingsFile?.modifiedTime.orEmpty()
+                val lastSavedSettingsHash = prefs.getString(KEY_LAST_SETTINGS_HASH, "")
+                val currentDto = SyncSettingsDto(
+                    themeStyle = settings.themeStyle.name,
+                    syncMode = settings.syncMode.name,
+                    maxBackupStorageMb = settings.maxBackupStorageMb,
+                    maxBackupCount = settings.maxBackupCount,
+                    defaultMediaPreset = settings.defaultMediaPreset.name,
+                    handsFreeVoiceEnabled = settings.handsFreeVoiceEnabled,
+                    appTheme = com.aetnox.cooking.ui.theme.ThemeManager.currentTheme.value.name,
+                    appFont = settings.appFont.name,
+                    useCustomRecipeFont = settings.useCustomRecipeFont,
+                    defaultCookbookSection = settings.defaultCookbookSection.name,
+                    readingLanguage = settings.readingLanguage,
+                    aiSearchMode = settings.aiSearchMode,
+                    viewMode = com.aetnox.cooking.ui.util.ViewModeManager.currentViewMode.value.name
+                )
+                val currentSettingsHash = computeSha256(
+                    json.encodeToString(currentDto.copy(updatedAt = 0L)).toByteArray(Charsets.UTF_8)
+                )
+
                 if (cloudSettingsFile != null && cloudModified != lastSavedSettingsModified && cloudModified.isNotBlank()) {
                     AppLogger.i(TAG, "Скачиваем обновлённые настройки из облака (modifiedTime: $cloudModified)...")
                     val bytesRes = GoogleDriveManager.downloadFile(context, cloudSettingsFile.id)
@@ -276,23 +304,46 @@ object DriveSyncManager {
                             AppSettingsManager.setMaxBackupCount(context, settingsDto.maxBackupCount)
                             AppSettingsManager.setDefaultMediaPreset(context, MediaBackupPreset.valueOf(settingsDto.defaultMediaPreset))
                             AppSettingsManager.setHandsFreeVoice(context, settingsDto.handsFreeVoiceEnabled)
+                            settingsDto.appFont?.let { f ->
+                                runCatching { AppSettingsManager.setAppFont(context, AppFont.valueOf(f)) }
+                            }
+                            settingsDto.useCustomRecipeFont?.let { AppSettingsManager.setUseCustomRecipeFont(context, it) }
+                            settingsDto.defaultCookbookSection?.let { sec ->
+                                runCatching { AppSettingsManager.setDefaultCookbookSection(context, DefaultCookbookSection.valueOf(sec)) }
+                            }
+                            settingsDto.readingLanguage?.let { AppSettingsManager.setReadingLanguage(context, it) }
+                            settingsDto.aiSearchMode?.let { AppSettingsManager.setAiSearchMode(context, it) }
+                            settingsDto.appTheme?.let { t ->
+                                runCatching {
+                                    com.aetnox.cooking.ui.theme.ThemeManager.setTheme(
+                                        context,
+                                        com.aetnox.cooking.ui.theme.AppTheme.valueOf(t)
+                                    )
+                                }
+                            }
+                            settingsDto.viewMode?.let { vm ->
+                                runCatching {
+                                    com.aetnox.cooking.ui.util.ViewModeManager.setViewMode(
+                                        context,
+                                        com.aetnox.cooking.ui.component.ViewMode.valueOf(vm)
+                                    )
+                                }
+                            }
                         }
-                        prefs.edit().putString(KEY_LAST_SETTINGS_MODIFIED, cloudModified).apply()
+                        val appliedHash = computeSha256(
+                            json.encodeToString(settingsDto.copy(updatedAt = 0L)).toByteArray(Charsets.UTF_8)
+                        )
+                        prefs.edit()
+                            .putString(KEY_LAST_SETTINGS_MODIFIED, cloudModified)
+                            .putString(KEY_LAST_SETTINGS_HASH, appliedHash)
+                            .apply()
                         settingsUpdated = true
                         AppLogger.i(TAG, "Настройки успешно применены из облака")
                     } else {
                         AppLogger.w(TAG, "Ошибка скачивания файла настроек из облака: ${bytesRes.exceptionOrNull()?.message}")
                     }
-                } else if (cloudSettingsFile == null) {
-                    AppLogger.i(TAG, "Файл настроек в облаке отсутствует. Выгружаем локальные настройки...")
-                    val currentDto = SyncSettingsDto(
-                        themeStyle = settings.themeStyle.name,
-                        syncMode = settings.syncMode.name,
-                        maxBackupStorageMb = settings.maxBackupStorageMb,
-                        maxBackupCount = settings.maxBackupCount,
-                        defaultMediaPreset = settings.defaultMediaPreset.name,
-                        handsFreeVoiceEnabled = settings.handsFreeVoiceEnabled
-                    )
+                } else if (cloudSettingsFile == null || currentSettingsHash != lastSavedSettingsHash) {
+                    AppLogger.i(TAG, "Выгружаем локальные настройки на Google Диск...")
                     val bytes = compressGzip(json.encodeToString(currentDto))
                     val uploadRes = GoogleDriveManager.uploadFile(
                         context = context,
@@ -305,7 +356,10 @@ object DriveSyncManager {
                         cloudSettingsFile?.let { oldFile ->
                             if (oldFile.id != newFile.id) GoogleDriveManager.deleteFile(context, oldFile.id)
                         }
-                        prefs.edit().putString(KEY_LAST_SETTINGS_MODIFIED, newFile.modifiedTime).apply()
+                        prefs.edit()
+                            .putString(KEY_LAST_SETTINGS_MODIFIED, newFile.modifiedTime)
+                            .putString(KEY_LAST_SETTINGS_HASH, currentSettingsHash)
+                            .apply()
                         settingsUpdated = true
                         AppLogger.i(TAG, "Локальные настройки успешно выгружены на Google Диск")
                     }.onFailure { err ->
@@ -717,28 +771,8 @@ object DriveSyncManager {
             val colDao = repository.localCollectionDao
             if (colDao != null && (settings.syncMode == SyncMode.ALL || settings.syncMode == SyncMode.RECIPES_ONLY)) {
                 onProgress?.invoke(0.92f, "Синхронизация подборок...")
-                val localCols = colDao.getAllCollectionsSync()
+                val initialLocalCols = colDao.getAllCollectionsSync()
                 val cloudColFile = driveFilesMap[FILE_SYNC_COLLECTIONS]
-
-                val localColDtos = localCols.map { col ->
-                    val rIds = colDao.getRecipeIdsForCollection(col.collectionId)
-                    val uploadedCover = col.coverUri?.takeIf { it.isNotBlank() }?.let { uri ->
-                        processImageForSyncUpload(context, uri, driveFilesMap, settings.defaultMediaPreset).first
-                    }
-                    BackupCollectionDto(
-                        collectionId = col.collectionId,
-                        title = col.title,
-                        description = col.description,
-                        slug = col.slug,
-                        isPublic = col.isPublic,
-                        accessCode = col.accessCode,
-                        createdAt = col.createdAt,
-                        updatedAt = col.updatedAt,
-                        coverUri = uploadedCover,
-                        isCloud = col.isCloud,
-                        recipeIds = rIds
-                    )
-                }
 
                 if (cloudColFile != null) {
                     val bytesRes = GoogleDriveManager.downloadFile(context, cloudColFile.id)
@@ -746,7 +780,7 @@ object DriveSyncManager {
                         val uncompressedStr = decompressGzip(bytesRes.getOrNull()!!)
                         val cloudColDtos = runCatching { json.decodeFromString<List<BackupCollectionDto>>(uncompressedStr) }.getOrDefault(emptyList())
 
-                        val localColMap = localCols.associateBy { it.collectionId }
+                        val localColMap = initialLocalCols.associateBy { it.collectionId }
                         cloudColDtos.forEach { cDto ->
                             val local = localColMap[cDto.collectionId]
                             if (local == null || cDto.updatedAt > local.updatedAt) {
@@ -772,8 +806,30 @@ object DriveSyncManager {
                     }
                 }
 
-                if (localColDtos.isNotEmpty() || cloudColFile != null) {
-                    val bytes = compressGzip(json.encodeToString(localColDtos))
+                // Перечитываем уже объединённые подборки из Room перед выгрузкой
+                val mergedCols = colDao.getAllCollectionsSync()
+                val mergedColDtos = mergedCols.map { col ->
+                    val rIds = colDao.getRecipeIdsForCollection(col.collectionId)
+                    val uploadedCover = col.coverUri?.takeIf { it.isNotBlank() }?.let { uri ->
+                        processImageForSyncUpload(context, uri, driveFilesMap, settings.defaultMediaPreset).first
+                    }
+                    BackupCollectionDto(
+                        collectionId = col.collectionId,
+                        title = col.title,
+                        description = col.description,
+                        slug = col.slug,
+                        isPublic = col.isPublic,
+                        accessCode = col.accessCode,
+                        createdAt = col.createdAt,
+                        updatedAt = col.updatedAt,
+                        coverUri = uploadedCover,
+                        isCloud = col.isCloud,
+                        recipeIds = rIds
+                    )
+                }
+
+                if (mergedColDtos.isNotEmpty() || cloudColFile != null) {
+                    val bytes = compressGzip(json.encodeToString(mergedColDtos))
                     val oldColFileId = cloudColFile?.id
                     val uploadRes = GoogleDriveManager.uploadFile(
                         context = context,
@@ -795,17 +851,8 @@ object DriveSyncManager {
             val authorDao = repository.favoriteAuthorDao
             if (authorDao != null && (settings.syncMode == SyncMode.ALL || settings.syncMode == SyncMode.RECIPES_ONLY)) {
                 onProgress?.invoke(0.96f, "Синхронизация любимых авторов...")
-                val localAuthors = authorDao.getAllFavoriteAuthorsSync()
+                val initialLocalAuthors = authorDao.getAllFavoriteAuthorsSync()
                 val cloudAuthorFile = driveFilesMap[FILE_SYNC_AUTHORS]
-
-                val localAuthorDtos = localAuthors.map { a ->
-                    BackupAuthorDto(
-                        authorSlug = a.authorSlug,
-                        displayName = a.displayName,
-                        addedAt = a.addedAt,
-                        lastCheckedAt = a.lastCheckedAt
-                    )
-                }
 
                 if (cloudAuthorFile != null) {
                     val bytesRes = GoogleDriveManager.downloadFile(context, cloudAuthorFile.id)
@@ -813,7 +860,7 @@ object DriveSyncManager {
                         val uncompressedStr = decompressGzip(bytesRes.getOrNull()!!)
                         val cloudAuthorDtos = runCatching { json.decodeFromString<List<BackupAuthorDto>>(uncompressedStr) }.getOrDefault(emptyList())
 
-                        val localAuthorSet = localAuthors.map { it.authorSlug }.toSet()
+                        val localAuthorSet = initialLocalAuthors.map { it.authorSlug }.toSet()
                         cloudAuthorDtos.forEach { aDto ->
                             if (!localAuthorSet.contains(aDto.authorSlug)) {
                                 val entity = com.aetnox.cooking.data.entity.FavoriteAuthorEntity(
@@ -829,8 +876,19 @@ object DriveSyncManager {
                     }
                 }
 
-                if (localAuthorDtos.isNotEmpty() || cloudAuthorFile != null) {
-                    val bytes = compressGzip(json.encodeToString(localAuthorDtos))
+                // Перечитываем уже объединённый список авторов из Room перед выгрузкой
+                val mergedAuthors = authorDao.getAllFavoriteAuthorsSync()
+                val mergedAuthorDtos = mergedAuthors.map { a ->
+                    BackupAuthorDto(
+                        authorSlug = a.authorSlug,
+                        displayName = a.displayName,
+                        addedAt = a.addedAt,
+                        lastCheckedAt = a.lastCheckedAt
+                    )
+                }
+
+                if (mergedAuthorDtos.isNotEmpty() || cloudAuthorFile != null) {
+                    val bytes = compressGzip(json.encodeToString(mergedAuthorDtos))
                     val oldAuthorFileId = cloudAuthorFile?.id
                     val uploadRes = GoogleDriveManager.uploadFile(
                         context = context,

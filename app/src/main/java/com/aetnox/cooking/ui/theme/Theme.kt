@@ -45,7 +45,7 @@ enum class AppTheme(
     val versionGroup: ThemeVersionGroup = ThemeVersionGroup.V1_0_0
 ) {
     SYSTEM("Системная (Material You)", "System (Material You)", "Подстраивается под цвета вашего телефона", "Adapts to your device colors", versionGroup = ThemeVersionGroup.CORE),
-    NOTHING("Nothing (Dot Style)", "Nothing (Dot Style)", "Черный монохром #000000, NDot шрифт и акцентный красный #D71921", "Monochrome black #000000, NDot font and #D71921 red accent", alwaysDark = true, versionGroup = ThemeVersionGroup.CORE),
+    NOTHING("Nothing (Dot Style)", "Nothing (Dot Style)", "Черный монохром #000000, Dot Matrix шрифт и акцентный красный #D71921", "Monochrome black #000000, Dot Matrix font and #D71921 red accent", alwaysDark = true, versionGroup = ThemeVersionGroup.CORE),
     MOCHI("Кремовый моти", "Creamy Mochi", "Молочный крем, пудровый розовый и тёплое какао", "Milk cream, dusty rose and warm cocoa", versionGroup = ThemeVersionGroup.V2_0_0),
     HERBAL("Травяная кухня", "Herbal Kitchen", "Изумруд, янтарь и терракота — фирменная палитра", "Emerald, amber and terracotta signature palette"),
     BAKERY("Светлая пекарня", "Light Bakery", "Сливки, карамель и корица", "Cream, caramel and cinnamon"),

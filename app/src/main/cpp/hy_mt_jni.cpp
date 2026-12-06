@@ -122,14 +122,29 @@ Java_com_aetnox_cooking_domain_translation_HyMtNativeEngine_nativeTranslate(
         g_cached_model_path = modelPath;
     }
 
+    const char * tmpl = llama_model_chat_template(g_cached_model, nullptr);
+    std::string effectivePrompt = prompt;
+    if (tmpl != nullptr) {
+        llama_chat_message msg{ "user", prompt.c_str() };
+        std::vector<char> buf(prompt.size() * 2 + 256);
+        int32_t res = llama_chat_apply_template(tmpl, &msg, 1, true, buf.data(), static_cast<int32_t>(buf.size()));
+        if (res > static_cast<int32_t>(buf.size())) {
+            buf.resize(static_cast<size_t>(res) + 1);
+            res = llama_chat_apply_template(tmpl, &msg, 1, true, buf.data(), static_cast<int32_t>(buf.size()));
+        }
+        if (res > 0) {
+            effectivePrompt.assign(buf.data(), static_cast<size_t>(res));
+        }
+    }
+
     const llama_vocab * vocab = llama_model_get_vocab(g_cached_model);
-    const int n_prompt = -llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()), nullptr, 0, true, true);
+    const int n_prompt = -llama_tokenize(vocab, effectivePrompt.c_str(), static_cast<int32_t>(effectivePrompt.size()), nullptr, 0, true, true);
     if (n_prompt <= 0) {
         return env->NewStringUTF("");
     }
 
     std::vector<llama_token> prompt_tokens(n_prompt);
-    if (llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()), prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()), true, true) < 0) {
+    if (llama_tokenize(vocab, effectivePrompt.c_str(), static_cast<int32_t>(effectivePrompt.size()), prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()), true, true) < 0) {
         LOGE("Failed to tokenize prompt");
         return env->NewStringUTF("");
     }
@@ -137,7 +152,7 @@ Java_com_aetnox_cooking_domain_translation_HyMtNativeEngine_nativeTranslate(
     const int safeMaxTokens = std::max(16, static_cast<int>(maxNewTokens));
     const uint32_t batchSize = static_cast<uint32_t>(std::min(n_prompt, 512));
     llama_context_params cparams = llama_context_default_params();
-    cparams.n_ctx = static_cast<uint32_t>(n_prompt + safeMaxTokens + 32);
+    cparams.n_ctx = static_cast<uint32_t>(n_prompt + safeMaxTokens + 64);
     cparams.n_batch = batchSize;
     cparams.n_threads = 4;
     cparams.n_threads_batch = 4;

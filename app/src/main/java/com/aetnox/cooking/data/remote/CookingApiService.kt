@@ -173,5 +173,33 @@ interface CookingApiService {
     suspend fun removeRecipeRating(
         @Path("id") recipeId: String
     ): Response<RateRecipeResponse>
+
+    // ─── КОМПЛАЕНС (УДАЛЕНИЕ АККАУНТА, ЭКСПОРТ, ЖАЛОБЫ, БЛОКИРОВКИ) ───
+
+    @retrofit2.http.HTTP(method = "DELETE", path = "user/account", hasBody = true)
+    suspend fun deleteAccount(
+        @Body body: DeleteAccountRequest = DeleteAccountRequest(confirm = true)
+    ): Response<SuccessResponse>
+
+    @GET("user/export")
+    suspend fun exportUserData(): Response<okhttp3.ResponseBody>
+
+    @POST("reports")
+    suspend fun submitReport(
+        @Body body: SubmitReportRequest
+    ): Response<SubmitReportResponse>
+
+    @GET("user/blocks")
+    suspend fun getBlockedAuthors(): Response<BlockedAuthorsResponse>
+
+    @POST("user/blocks")
+    suspend fun blockAuthor(
+        @Body body: BlockAuthorRequest
+    ): Response<SuccessResponse>
+
+    @retrofit2.http.DELETE("user/blocks/{slug}")
+    suspend fun unblockAuthor(
+        @Path("slug") slug: String
+    ): Response<SuccessResponse>
 }
 

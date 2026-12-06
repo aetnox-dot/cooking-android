@@ -30,8 +30,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Flag
 import com.aetnox.cooking.ui.theme.AlertDialog
 import com.aetnox.cooking.ui.theme.Button
 import androidx.compose.material3.ButtonDefaults
@@ -113,6 +115,8 @@ fun AuthorProfileScreen(
     val collectionsListState = rememberLazyListState()
 
     var previewRecipeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showReportDialog by rememberSaveable { mutableStateOf(false) }
+    var isBlockedAuthor by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(authorSlug) {
         isLoading = true
@@ -141,10 +145,50 @@ fun AuthorProfileScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
+                actions = {
+                    if (!isSelfAuthor) {
+                        if (userSession.sessionToken != null) {
+                            IconButton(onClick = {
+                                scope.launch {
+                                    val repo = com.aetnox.cooking.data.remote.BackendRepository(context.applicationContext)
+                                    val res = if (isBlockedAuthor) repo.unblockAuthor(authorSlug) else repo.blockAuthor(authorSlug)
+                                    res.onSuccess {
+                                        isBlockedAuthor = !isBlockedAuthor
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            if (isBlockedAuthor) AppLocaleManager.tr("Автор заблокирован", "Author blocked")
+                                            else AppLocaleManager.tr("Автор разблокирован", "Author unblocked"),
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            }) {
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.Icons.Default.Block,
+                                    contentDescription = AppLocaleManager.tr("Заблокировать автора", "Block author"),
+                                    tint = if (isBlockedAuthor) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        IconButton(onClick = { showReportDialog = true }) {
+                            Icon(
+                                imageVector = androidx.compose.material.icons.Icons.Default.Flag,
+                                contentDescription = AppLocaleManager.tr("Пожаловаться", "Report")
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
             )
+            if (showReportDialog) {
+                com.aetnox.cooking.ui.component.ReportContentDialog(
+                    targetType = "author",
+                    targetId = authorSlug,
+                    onDismiss = { showReportDialog = false }
+                )
+            }
         }
     ) { padding ->
         CookinCenteredScreenBox(

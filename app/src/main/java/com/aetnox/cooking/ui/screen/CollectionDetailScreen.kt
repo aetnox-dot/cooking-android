@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -135,6 +136,7 @@ fun CollectionDetailScreen(
     var isSaving by remember { mutableStateOf(false) }
     var recipeToRate by remember { mutableStateOf<AuthorRecipeDto?>(null) }
     var previewRecipeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showReportDialog by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(collectionId, accessCode) {
         isLoading = true
@@ -209,6 +211,11 @@ fun CollectionDetailScreen(
                             Icon(Icons.Default.Share, contentDescription = "Share")
                         }
                     }
+                    if (isCloud && !isLocalCollection) {
+                        IconButton(onClick = { showReportDialog = true }) {
+                            Icon(Icons.Default.Flag, contentDescription = AppLocaleManager.tr("Пожаловаться", "Report"))
+                        }
+                    }
                     IconButton(onClick = { showEditSettingsDialog = true }) {
                         Icon(Icons.Default.Edit, contentDescription = "Edit Collection Settings")
                     }
@@ -217,6 +224,13 @@ fun CollectionDetailScreen(
                     containerColor = MaterialTheme.colorScheme.background
                 )
             )
+            if (showReportDialog) {
+                com.aetnox.cooking.ui.component.ReportContentDialog(
+                    targetType = "collection",
+                    targetId = collectionId,
+                    onDismiss = { showReportDialog = false }
+                )
+            }
         }
     ) { padding ->
         CookinCenteredScreenBox(

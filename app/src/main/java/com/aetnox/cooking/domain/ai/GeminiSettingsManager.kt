@@ -79,8 +79,9 @@ object GeminiSettingsManager {
             prefs.edit().putString(KEY_MODEL, finalModel).apply()
         }
 
+        val decryptedKey = com.aetnox.cooking.data.remote.SecureTokenCipher.decrypt(prefs.getString(KEY_API_KEY, null))
         return GeminiSettings(
-            apiKey = prefs.getString(KEY_API_KEY, null)?.ifBlank { null } ?: BuildConfig.GEMINI_API_KEY,
+            apiKey = decryptedKey?.ifBlank { null } ?: BuildConfig.GEMINI_API_KEY,
             model = finalModel,
             customBaseUrl = prefs.getString(KEY_CUSTOM_BASE_URL, null)?.ifBlank { null } ?: DEFAULT_BASE_URL
         )
@@ -95,7 +96,7 @@ object GeminiSettingsManager {
         val trimmedUrl = customBaseUrl.trim()
         val uri = android.net.Uri.parse(trimmedUrl)
         val validUrl = if (trimmedUrl.isNotBlank() &&
-            (uri.scheme == "https" || uri.scheme == "http") &&
+            uri.scheme == "https" &&
             !uri.host.isNullOrBlank()
         ) {
             trimmedUrl
@@ -104,7 +105,7 @@ object GeminiSettingsManager {
         }
 
         getPrefs(context).edit()
-            .putString(KEY_API_KEY, apiKey.trim())
+            .putString(KEY_API_KEY, com.aetnox.cooking.data.remote.SecureTokenCipher.encrypt(apiKey.trim()))
             .putString(KEY_MODEL, model.trim())
             .putString(KEY_CUSTOM_BASE_URL, validUrl)
             .apply()

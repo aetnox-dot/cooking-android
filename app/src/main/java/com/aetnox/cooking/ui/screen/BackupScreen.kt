@@ -38,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ButtonDefaults
@@ -71,6 +72,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.aetnox.cooking.data.local.BackupCreateOptions
 import com.aetnox.cooking.data.local.MediaBackupPreset
 import com.aetnox.cooking.data.local.RecipeDiffGroup
 import com.aetnox.cooking.data.remote.NetworkObserver
@@ -115,8 +117,22 @@ fun BackupScreen(
     val windowLayout = LocalCookinWindowLayout.current
 
     var showCreateDriveBackupDialog by rememberSaveable { mutableStateOf(false) }
+    var isLocalZipExportMode by rememberSaveable { mutableStateOf(false) }
     var newBackupName by rememberSaveable { mutableStateOf("") }
     var selectedPreset by rememberSaveable { mutableStateOf(MediaBackupPreset.BALANCE) }
+    var includeRecipes by rememberSaveable { mutableStateOf(true) }
+    var includeCollections by rememberSaveable { mutableStateOf(true) }
+    var includeAuthors by rememberSaveable { mutableStateOf(true) }
+    var includeSettings by rememberSaveable { mutableStateOf(true) }
+    var includeCart by rememberSaveable { mutableStateOf(true) }
+    var showAdvancedBackupOptions by rememberSaveable { mutableStateOf(false) }
+    val currentCreateOptions = BackupCreateOptions(
+        includeRecipes = includeRecipes,
+        includeCollections = includeCollections,
+        includeAuthors = includeAuthors,
+        includeSettings = includeSettings,
+        includeCart = includeCart
+    )
 
     var showRecipeLanguageDialog by rememberSaveable { mutableStateOf(false) }
     var recipeLanguageSearchQuery by rememberSaveable { mutableStateOf("") }
@@ -134,7 +150,13 @@ fun BackupScreen(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         if (uri != null) {
-            viewModel.exportLocalZip(context, uri, newBackupName.ifBlank { "Cookin_Backup" }, selectedPreset)
+            viewModel.exportLocalZip(
+                context = context,
+                uri = uri,
+                backupName = newBackupName.ifBlank { AppLocaleManager.formatBackupDefaultName() },
+                preset = selectedPreset,
+                options = currentCreateOptions
+            )
         }
     }
 
@@ -274,13 +296,15 @@ fun BackupScreen(
             onShowRecipeLanguageDialog = { showRecipeLanguageDialog = true },
             onRequestDeleteModel = { model -> modelToDelete = model },
             onOpenCreateDriveBackupDialog = {
-                newBackupName = "Cookin_Backup_" + SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                newBackupName = AppLocaleManager.formatBackupDefaultName()
+                isLocalZipExportMode = false
                 showCreateDriveBackupDialog = true
             },
             onRequestDriveAuth = onRequestDriveAuth,
             onLaunchExportZip = {
-                newBackupName = "Cookin_Backup_" + SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                exportZipLauncher.launch("$newBackupName.zip")
+                newBackupName = AppLocaleManager.formatBackupDefaultName()
+                isLocalZipExportMode = true
+                showCreateDriveBackupDialog = true
             },
             onLaunchImportZip = {
                 importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
@@ -864,12 +888,17 @@ fun BackupScreen(
     if (showCreateDriveBackupDialog) {
         AlertDialog(
             onDismissRequest = { showCreateDriveBackupDialog = false },
-            title = { Text(AppLocaleManager.tr("Создание резервной копии", "Create Backup")) },
+            title = {
+                Text(
+                    if (isLocalZipExportMode) AppLocaleManager.tr("Экспорт в ZIP-архив", "Export to ZIP Archive")
+                    else AppLocaleManager.tr("Создание резервной копии", "Create Backup")
+                )
+            },
             text = {
                 Column(
                     modifier = Modifier
                         .widthIn(max = 520.dp)
-                        .heightIn(max = (windowLayout.heightDp * 0.65f).coerceIn(220.dp, 440.dp))
+                        .heightIn(max = (windowLayout.heightDp * 0.68f).coerceIn(240.dp, 480.dp))
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -877,42 +906,117 @@ fun BackupScreen(
                         value = newBackupName,
                         onValueChange = { newBackupName = it },
                         label = { Text(AppLocaleManager.tr("Имя бэкапа", "Backup Name")) },
+                        singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Text(AppLocaleManager.tr("Пресет сжатия медиа:", "Media preset:"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    if (includeRecipes || includeCollections) {
+                        Text(
+                            AppLocaleManager.tr("Пресет сжатия медиа:", "Media preset:"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
 
-                    listOf(
-                        MediaBackupPreset.NO_MEDIA to AppLocaleManager.tr("Без фото (только текст)", "No media (text only)"),
-                        MediaBackupPreset.ECO to AppLocaleManager.tr("Эко (720p WebP 65%)", "Eco (720p WebP 65%)"),
-                        MediaBackupPreset.BALANCE to AppLocaleManager.tr("Баланс (1080p WebP 80%)", "Balance (1080p WebP 80%)"),
-                        MediaBackupPreset.ORIGINAL to AppLocaleManager.tr("Оригинал (без пережатия)", "Original (no compression)")
-                    ).forEach { (preset, label) ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedPreset = preset }
-                                .padding(vertical = 2.dp)
-                        ) {
-                            RadioButton(
-                                selected = selectedPreset == preset,
-                                onClick = { selectedPreset = preset }
+                        listOf(
+                            MediaBackupPreset.NO_MEDIA to AppLocaleManager.tr("Без фото (только текст)", "No media (text only)"),
+                            MediaBackupPreset.ECO to AppLocaleManager.tr("Эко (720p WebP 65%)", "Eco (720p WebP 65%)"),
+                            MediaBackupPreset.BALANCE to AppLocaleManager.tr("Баланс (1080p WebP 80%)", "Balance (1080p WebP 80%)"),
+                            MediaBackupPreset.ORIGINAL to AppLocaleManager.tr("Оригинал (без пережатия)", "Original (no compression)")
+                        ).forEach { (preset, label) ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedPreset = preset }
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                RadioButton(
+                                    selected = selectedPreset == preset,
+                                    onClick = { selectedPreset = preset }
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(label, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+
+                    AdaptiveDivider()
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showAdvancedBackupOptions = !showAdvancedBackupOptions }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = AppLocaleManager.tr("Дополнительные настройки", "Advanced options"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(
+                            imageVector = if (showAdvancedBackupOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showAdvancedBackupOptions) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = AppLocaleManager.tr("Что включить в архив:", "What to include in archive:"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 2.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(label, style = MaterialTheme.typography.bodySmall)
+
+                            listOf(
+                                Triple(includeRecipes, { v: Boolean -> includeRecipes = v }, AppLocaleManager.tr("Рецепты (с фото и шагами)", "Recipes (with photos and steps)")),
+                                Triple(includeCollections, { v: Boolean -> includeCollections = v }, AppLocaleManager.tr("Подборки", "Collections")),
+                                Triple(includeAuthors, { v: Boolean -> includeAuthors = v }, AppLocaleManager.tr("Избранные авторы", "Favorite authors")),
+                                Triple(includeSettings, { v: Boolean -> includeSettings = v }, AppLocaleManager.tr("Настройки приложения", "App settings")),
+                                Triple(includeCart, { v: Boolean -> includeCart = v }, AppLocaleManager.tr("Корзина покупок", "Shopping cart"))
+                            ).forEach { (checked, onToggle, label) ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onToggle(!checked) }
+                                        .padding(vertical = 2.dp)
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = onToggle
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(label, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
                         }
                     }
                 }
             },
             confirmButton = {
                 Button(
+                    enabled = currentCreateOptions.hasAnySelected,
                     onClick = {
+                        val finalName = newBackupName.ifBlank { AppLocaleManager.formatBackupDefaultName() }
+                        newBackupName = finalName
                         showCreateDriveBackupDialog = false
-                        viewModel.createAndUploadDriveBackup(context, newBackupName, selectedPreset)
+                        if (isLocalZipExportMode) {
+                            val fileName = "${AppLocaleManager.sanitizeBackupFileName(finalName)}.zip"
+                            exportZipLauncher.launch(fileName)
+                        } else {
+                            viewModel.createAndUploadDriveBackup(context, finalName, selectedPreset, currentCreateOptions)
+                        }
                     }
                 ) {
-                    Text(AppLocaleManager.tr("Создать", "Create"))
+                    Text(
+                        if (isLocalZipExportMode) AppLocaleManager.tr("Сохранить", "Save")
+                        else AppLocaleManager.tr("Создать", "Create")
+                    )
                 }
             },
             dismissButton = {
@@ -924,21 +1028,40 @@ fun BackupScreen(
     }
 
     uiState.backupDiffResult?.let { diff ->
+        val allDiffItems = remember(diff) { diff.newRecipes + diff.changedRecipes + diff.upToDateRecipes }
+        val hasCartData = diff.cart != null && (diff.cart.customItems.isNotEmpty() || diff.cart.checkedKeys.isNotEmpty())
+        val totalSelected = uiState.selectedRestoreRecipeIds.size +
+            uiState.selectedRestoreCollectionIds.size +
+            uiState.selectedRestoreAuthorSlugs.size +
+            (if (uiState.restoreSettingsChecked && diff.settings != null) 1 else 0) +
+            (if (uiState.restoreCartChecked && hasCartData) 1 else 0)
+
+        var expandRecipes by remember(diff) { mutableStateOf(true) }
+        var expandCollections by remember(diff) { mutableStateOf(true) }
+        var expandAuthors by remember(diff) { mutableStateOf(false) }
+
         AlertDialog(
             onDismissRequest = { viewModel.dismissBackupPreview() },
             title = {
-                Text(
-                    text = "${AppLocaleManager.tr("Выборочное восстановление", "Selective Restore")} (${diff.manifest.backupName})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = AppLocaleManager.tr("Предпросмотр бэкапа", "Backup Preview"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${diff.manifest.backupName} • ${AppLocaleManager.formatBackupDefaultName(diff.manifest.createdAt)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             },
             text = {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 560.dp)
-                        .heightIn(max = (windowLayout.heightDp * 0.65f).coerceIn(220.dp, 420.dp))
+                        .heightIn(max = (windowLayout.heightDp * 0.68f).coerceIn(240.dp, 460.dp))
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -955,29 +1078,229 @@ fun BackupScreen(
                         }
                     }
 
-                    val allDiffItems = (diff.newRecipes + diff.changedRecipes + diff.upToDateRecipes)
-                    allDiffItems.forEach { item ->
-                        val isSelected = uiState.selectedRestoreRecipeIds.contains(item.manifestItem.recipeId)
+                    // 1. Рецепты
+                    if (allDiffItems.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expandRecipes = !expandRecipes }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = uiState.selectedRestoreRecipeIds.size == allDiffItems.size,
+                                onCheckedChange = { viewModel.toggleAllRecipesForRestore() }
+                            )
+                            Text(
+                                text = "${AppLocaleManager.tr("Рецепты", "Recipes")} (${uiState.selectedRestoreRecipeIds.size}/${allDiffItems.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (expandRecipes) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = null
+                            )
+                        }
+
+                        if (expandRecipes) {
+                            allDiffItems.forEach { item ->
+                                val isSelected = uiState.selectedRestoreRecipeIds.contains(item.manifestItem.recipeId)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.toggleSelectRecipeForRestore(item.manifestItem.recipeId) }
+                                        .padding(start = 16.dp, top = 2.dp, bottom = 2.dp)
+                                ) {
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = { viewModel.toggleSelectRecipeForRestore(item.manifestItem.recipeId) }
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(item.manifestItem.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        val badge = when (item.group) {
+                                            RecipeDiffGroup.NEW -> AppLocaleManager.tr("Новый", "New")
+                                            RecipeDiffGroup.CHANGED -> AppLocaleManager.tr("Изменён", "Changed")
+                                            RecipeDiffGroup.UP_TO_DATE -> AppLocaleManager.tr("Без изменений", "Up to date")
+                                        }
+                                        Text(badge, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                        }
+                        AdaptiveDivider()
+                    }
+
+                    // 2. Подборки
+                    if (diff.collections.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expandCollections = !expandCollections }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = uiState.selectedRestoreCollectionIds.size == diff.collections.size,
+                                onCheckedChange = { viewModel.toggleAllCollectionsForRestore() }
+                            )
+                            Text(
+                                text = "${AppLocaleManager.tr("Подборки", "Collections")} (${uiState.selectedRestoreCollectionIds.size}/${diff.collections.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (expandCollections) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = null
+                            )
+                        }
+
+                        if (expandCollections) {
+                            diff.collections.forEach { col ->
+                                val isSelected = uiState.selectedRestoreCollectionIds.contains(col.collectionId)
+                                val rCount = col.recipeIds.size
+                                val countLabel = "$rCount ${AppLocaleManager.trPlural(rCount, "рецепт", "рецепта", "рецептов", "recipe", "recipes")}"
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.toggleSelectCollectionForRestore(col.collectionId) }
+                                        .padding(start = 16.dp, top = 2.dp, bottom = 2.dp)
+                                ) {
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = { viewModel.toggleSelectCollectionForRestore(col.collectionId) }
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(col.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                        Text(countLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                        AdaptiveDivider()
+                    }
+
+                    // 3. Избранные авторы
+                    if (diff.authors.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expandAuthors = !expandAuthors }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = uiState.selectedRestoreAuthorSlugs.size == diff.authors.size,
+                                onCheckedChange = { viewModel.toggleAllAuthorsForRestore() }
+                            )
+                            Text(
+                                text = "${AppLocaleManager.tr("Избранные авторы", "Favorite authors")} (${uiState.selectedRestoreAuthorSlugs.size}/${diff.authors.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (expandAuthors) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = null
+                            )
+                        }
+
+                        if (expandAuthors) {
+                            diff.authors.forEach { author ->
+                                val isSelected = uiState.selectedRestoreAuthorSlugs.contains(author.authorSlug)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.toggleSelectAuthorForRestore(author.authorSlug) }
+                                        .padding(start = 16.dp, top = 2.dp, bottom = 2.dp)
+                                ) {
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = { viewModel.toggleSelectAuthorForRestore(author.authorSlug) }
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(author.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                        Text("@${author.authorSlug}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                        AdaptiveDivider()
+                    }
+
+                    // 4. Настройки приложения
+                    diff.settings?.let { sDto ->
+                        val summaryParts = buildList {
+                            sDto.appTheme?.let { add(it) } ?: add(sDto.themeStyle)
+                            sDto.appFont?.let { add(it) }
+                            sDto.appLanguage?.let { add(it.uppercase()) }
+                            sDto.aiSearchMode?.let { add("AI: $it") }
+                        }.joinToString(" • ")
+
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { viewModel.toggleSelectRecipeForRestore(item.manifestItem.recipeId) }
-                                .padding(vertical = 4.dp)
+                                .clickable { viewModel.toggleRestoreSettings() }
+                                .padding(vertical = 2.dp)
                         ) {
                             Checkbox(
-                                checked = isSelected,
-                                onCheckedChange = { viewModel.toggleSelectRecipeForRestore(item.manifestItem.recipeId) }
+                                checked = uiState.restoreSettingsChecked,
+                                onCheckedChange = { viewModel.toggleRestoreSettings() }
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(item.manifestItem.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                val badge = when (item.group) {
-                                    RecipeDiffGroup.NEW -> AppLocaleManager.tr("Новый", "New")
-                                    RecipeDiffGroup.CHANGED -> AppLocaleManager.tr("Изменён", "Changed")
-                                    RecipeDiffGroup.UP_TO_DATE -> AppLocaleManager.tr("Без изменений", "Up to date")
-                                }
-                                Text(badge, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    text = AppLocaleManager.tr("Настройки приложения", "App settings"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = summaryParts,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        AdaptiveDivider()
+                    }
+
+                    // 5. Корзина покупок
+                    if (hasCartData) {
+                        val cDto = diff.cart!!
+                        val itemsCount = cDto.customItems.size
+                        val checkedCount = cDto.checkedKeys.size
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.toggleRestoreCart() }
+                                .padding(vertical = 2.dp)
+                        ) {
+                            Checkbox(
+                                checked = uiState.restoreCartChecked,
+                                onCheckedChange = { viewModel.toggleRestoreCart() }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = AppLocaleManager.tr("Корзина покупок", "Shopping cart"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = AppLocaleManager.tr(
+                                        "Своих товаров: $itemsCount, отмечено: $checkedCount",
+                                        "Custom items: $itemsCount, checked: $checkedCount"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -989,17 +1312,17 @@ fun BackupScreen(
                         viewModel.executeSelectiveRestore(context) {
                             Toast.makeText(
                                 context,
-                                AppLocaleManager.tr("Выбранные рецепты успешно восстановлены!", "Selected recipes successfully restored!"),
+                                AppLocaleManager.tr("Данные успешно восстановлены!", "Data successfully restored!"),
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
                     },
-                    enabled = uiState.selectedRestoreRecipeIds.isNotEmpty() && !uiState.isRestoringSelective
+                    enabled = totalSelected > 0 && !uiState.isRestoringSelective
                 ) {
                     if (uiState.isRestoringSelective) {
                         CookinLoadingIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary)
                     } else {
-                        Text("${AppLocaleManager.tr("Восстановить", "Restore")} (${uiState.selectedRestoreRecipeIds.size})")
+                        Text("${AppLocaleManager.tr("Восстановить", "Restore")} ($totalSelected)")
                     }
                 }
             },

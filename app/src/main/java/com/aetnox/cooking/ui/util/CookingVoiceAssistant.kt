@@ -2,6 +2,7 @@ package com.aetnox.cooking.ui.util
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -9,6 +10,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import com.aetnox.cooking.data.remote.NetworkObserver
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,7 +80,12 @@ class CookingVoiceAssistant(
 
         shouldKeepListening = true
         consecutiveErrors = 0
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+        val isOnline = NetworkObserver.isOnline(context)
+        speechRecognizer = if (!isOnline && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        }.apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     consecutiveErrors = 0
@@ -133,6 +140,9 @@ class CookingVoiceAssistant(
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 val lang = if (AppLocaleManager.isEnglish) "en-US" else "ru-RU"
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                if (!NetworkObserver.isOnline(context)) {
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                }
             }
             speechRecognizer?.startListening(intent)
             _isListening.value = true

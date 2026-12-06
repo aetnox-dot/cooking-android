@@ -72,7 +72,7 @@ class GoogleAuthHelper(private val context: Context) {
             when {
                 credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL -> {
                     val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
-                    AppLogger.i(TAG, "Google Sign-In успешен для email=${googleIdTokenCredential.id}")
+                    AppLogger.i(TAG, "Google Sign-In успешен")
                     Result.success(
                         GoogleSignInAccount(
                             idToken = googleIdTokenCredential.idToken,

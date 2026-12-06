@@ -215,7 +215,6 @@ import com.aetnox.cooking.data.relation.RecipeWithDetails
 import com.aetnox.cooking.data.remote.model.RecipeMeta
 import com.aetnox.cooking.domain.converter.UnitConverter
 import com.aetnox.cooking.domain.exporter.RecipeExporter
-import com.aetnox.cooking.domain.exporter.ShoppingListExporter
 import com.aetnox.cooking.domain.net.ExperimentalSettingsManager
 import com.aetnox.cooking.domain.parser.ParsedRecipe
 import com.aetnox.cooking.domain.parser.RecipeImportParser
@@ -1417,9 +1416,20 @@ fun RecipeListScreen(
                             val currentInCart = uiState.recipeUiModels
                                 .firstOrNull { it.recipeWithDetails.recipe.id == id }
                                 ?.recipeWithDetails?.recipe?.isInCart ?: false
+                            if (currentInCart) {
+                                CartManager.clearRecipeState(context, id)
+                            }
                             viewModel.toggleRecipeCartStatus(id, currentInCart)
                         },
-                        onClearCart = { viewModel.clearCart() }
+                        onClearCart = { viewModel.clearCart() },
+                        onOpenRecipe = { id, title ->
+                            onRecipeTransitionSource(null)
+                            onNavigateToCookMode(id, "OVERVIEW", title)
+                        },
+                        onStartCooking = { id, title ->
+                            onRecipeTransitionSource(null)
+                            onNavigateToCookMode(id, "STEP_BY_STEP", title)
+                        }
                     )
                 }
                 MainBottomTab.SETTINGS -> {
@@ -1784,1129 +1794,6 @@ fun DownloadCloudRecipeDialog(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun ShoppingListTab(
-    recipes: List<RecipeWithDetails>,
-    onCartToggle: (Long) -> Unit,
-    onClearCart: () -> Unit
-) {
-    val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
-
-    LaunchedEffect(Unit) {
-        CartManager.init(context)
-    }
-
-    val windowLayout = com.aetnox.cooking.ui.theme.LocalCookinWindowLayout.current
-    var customInputText by rememberSaveable { mutableStateOf("") }
-    var showCompletedAccordion by rememberSaveable { mutableStateOf(false) }
-
-    val cartRecipes = remember(recipes) {
-        recipes.filter { it.recipe.isInCart }
-    }
-
-    val recipeServingsMap = CartManager.recipeServings.toMap()
-    val consolidatedIngredients = remember(cartRecipes, recipeServingsMap) {
-        ShoppingListExporter.consolidateIngredients(
-            recipes = cartRecipes,
-            recipeServingsMap = recipeServingsMap
-        )
-    }
-
-    val customItems = CartManager.customItems.value
-
-    val totalItemsCount = consolidatedIngredients.size + customItems.size
-    val checkedIngredientsCount = consolidatedIngredients.count { CartManager.isKeyChecked(it.key) }
-    val checkedCustomCount = customItems.count { it.isChecked }
-    val checkedTotalCount = checkedIngredientsCount + checkedCustomCount
-
-    val progress = if (totalItemsCount > 0) checkedTotalCount.toFloat() / totalItemsCount else 0f
-
-    val activeIngredients = remember(consolidatedIngredients, CartManager.checkedKeys.toMap()) {
-        consolidatedIngredients.filter { !CartManager.isKeyChecked(it.key) }
-    }
-    val completedIngredients = remember(consolidatedIngredients, CartManager.checkedKeys.toMap()) {
-        consolidatedIngredients.filter { CartManager.isKeyChecked(it.key) }
-    }
-    val activeCustom = remember(customItems) {
-        customItems.filter { !it.isChecked }
-    }
-    val completedCustom = remember(customItems) {
-        customItems.filter { it.isChecked }
-    }
-    val completedCount = completedIngredients.size + completedCustom.size
-
-    val shoppingText = remember(cartRecipes, recipeServingsMap, CartManager.checkedKeys.toMap(), customItems) {
-        ShoppingListExporter.generateShoppingListText(
-            recipes = cartRecipes,
-            recipeServingsMap = recipeServingsMap,
-            checkedKeys = CartManager.checkedKeys.keys,
-            customItems = customItems
-        )
-    }
-
-    val footerBottomPadding = if (windowLayout.useNavRail) 12.dp else 90.dp
-
-    val renderActionsFooter: @Composable () -> Unit = {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, bottom = footerBottomPadding),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            com.aetnox.cooking.ui.component.AdaptiveDivider(modifier = Modifier.fillMaxWidth())
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        clipboardManager.setText(AnnotatedString(shoppingText))
-                        Toast.makeText(context, AppLocaleManager.tr("Список покупок скопирован!", "Shopping list copied!"), Toast.LENGTH_SHORT).show()
-                    },
-                    enabled = totalItemsCount > 0,
-                    shape = CircleShape,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(AppLocaleManager.tr("Скопировать", "Copy"), maxLines = 1)
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(android.content.Intent.EXTRA_TEXT, shoppingText)
-                        }
-                        context.startActivity(android.content.Intent.createChooser(sendIntent, AppLocaleManager.tr("Отправить список покупок", "Share shopping list")))
-                    },
-                    enabled = totalItemsCount > 0,
-                    shape = CircleShape,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(AppLocaleManager.tr("Поделиться", "Share"), maxLines = 1)
-                }
-            }
-
-            if (totalItemsCount > 0) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(
-                        onClick = { CartManager.clearCheckedKeys(context) }
-                    ) {
-                        Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(AppLocaleManager.tr("Сбросить галочки", "Clear checks"), style = MaterialTheme.typography.labelSmall)
-                    }
-
-                    TextButton(
-                        onClick = {
-                            CartManager.clearAll(context)
-                            onClearCart()
-                        }
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(AppLocaleManager.tr("Очистить корзину", "Clear cart"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-        }
-    }
-
-    if (windowLayout.isTwoPane && (cartRecipes.isNotEmpty() || customItems.isNotEmpty())) {
-        val leftListState = rememberLazyListState()
-        val rightListState = rememberLazyListState()
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = NdTokens.ScreenPadding),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(0.42f)
-                    .fillMaxHeight()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    com.aetnox.cooking.ui.component.NDSectionTitle(AppLocaleManager.tr("Корзина покупок", "Shopping Cart"))
-                }
-
-                if (totalItemsCount > 0) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = AppLocaleManager.tr(
-                                "Куплено $checkedTotalCount из $totalItemsCount (${(progress * 100).toInt()}%)",
-                                "Purchased $checkedTotalCount of $totalItemsCount (${(progress * 100).toInt()}%)"
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        com.aetnox.cooking.ui.component.NDProgressBar(progress = progress)
-                    }
-                }
-
-                LazyColumn(
-                    state = leftListState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp)
-                ) {
-                    if (recipes.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = AppLocaleManager.tr("Выберите рецепты:", "Select recipes:"),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        TextButton(
-                                            onClick = {
-                                                recipes.filter { !it.recipe.isInCart }.forEach { onCartToggle(it.recipe.id) }
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(AppLocaleManager.tr("Выбрать все", "Select all"), style = MaterialTheme.typography.labelSmall)
-                                        }
-                                        TextButton(
-                                            onClick = {
-                                                recipes.filter { it.recipe.isInCart }.forEach { onCartToggle(it.recipe.id) }
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(AppLocaleManager.tr("Сбросить", "Clear"), style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                }
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    recipes.forEach { item ->
-                                        FilterChip(
-                                            selected = item.recipe.isInCart,
-                                            onClick = { onCartToggle(item.recipe.id) },
-                                            label = {
-                                                Text(
-                                                    item.recipe.title,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    style = MaterialTheme.typography.bodySmall
-                                                )
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (cartRecipes.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = AppLocaleManager.tr("Рецепты в корзине (${cartRecipes.size}):", "Recipes in cart (${cartRecipes.size}):"),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        items(cartRecipes, key = { "left_cart_${it.recipe.id}" }) { item ->
-                            val currentServings = CartManager.getRecipeServings(item.recipe.id, item.recipe.baseServings)
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = item.recipe.title,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            val prev = (currentServings - 1.0).coerceAtLeast(1.0)
-                                            CartManager.setRecipeServings(context, item.recipe.id, prev)
-                                        },
-                                        modifier = Modifier.size(NdTokens.CompactTouch)
-                                    ) {
-                                        Icon(Icons.Default.Remove, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    }
-                                    RollingNumberText(
-                                        text = UnitConverter.formatAmount(currentServings, item.recipe.yieldUnit),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            val next = currentServings + 1.0
-                                            CartManager.setRecipeServings(context, item.recipe.id, next)
-                                        },
-                                        modifier = Modifier.size(NdTokens.CompactTouch)
-                                    ) {
-                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    }
-                                    IconButton(
-                                        onClick = { onCartToggle(item.recipe.id) },
-                                        modifier = Modifier.size(NdTokens.CompactTouch)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = AppLocaleManager.tr("Удалить из корзины", "Remove from cart"),
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            com.aetnox.cooking.ui.component.AdaptiveTextField(
-                                value = customInputText,
-                                onValueChange = { customInputText = it },
-                                placeholder = { Text(AppLocaleManager.tr("Свой товар (напр. салфетки)", "Custom item (e.g. napkins)")) },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true
-                            )
-                            IconButton(
-                                onClick = {
-                                    CartManager.addCustomItem(context, customInputText)
-                                    customInputText = ""
-                                },
-                                enabled = customInputText.isNotBlank(),
-                                modifier = Modifier.size(NdTokens.CompactTouch)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = AppLocaleManager.tr("Добавить", "Add"))
-                            }
-                        }
-                    }
-                }
-
-                renderActionsFooter()
-            }
-
-            LazyColumn(
-                state = rightListState,
-                modifier = Modifier
-                    .weight(0.58f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
-            ) {
-                if (checkedTotalCount == totalItemsCount && totalItemsCount > 0) {
-                    item(key = "all_purchased_2p") {
-                        com.aetnox.cooking.ui.component.AdaptiveCard(
-                            modifier = cookinAnimateItem().fillMaxWidth().cookinSpringPopIn()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Outlined.CheckCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = AppLocaleManager.tr("Всё куплено!", "All items purchased!"),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = AppLocaleManager.tr("Все ингредиенты отмечены в списке.", "All ingredients checked off in list."),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (activeIngredients.isNotEmpty()) {
-                    val groupedActive = activeIngredients.groupBy { it.groupName }
-                    groupedActive.forEach { (groupName, list) ->
-                        val sortedList = list.sortedBy { it.name }
-                        item(key = "grp_2p_$groupName") {
-                            Text(
-                                text = groupName,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = cookinAnimateItem().padding(top = 4.dp)
-                            )
-                        }
-                        items(sortedList, key = { "act_2p_ing_${it.key}" }) { ing ->
-                            val formattedAmt = UnitConverter.formatAmount(ing.totalAmount, ing.unit)
-                            val displayUnit = UnitConverter.formatUnitForDisplay(ing.unit)
-                            Surface(
-                                modifier = cookinAnimateItem()
-                                    .fillMaxWidth()
-                                    .expressivePress(pressedScale = 0.98f)
-                                    .clickable { CartManager.toggleCheckedKey(context, ing.key) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = false,
-                                        onCheckedChange = { CartManager.toggleCheckedKey(context, ing.key) }
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = ing.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        if (ing.notes.isNotEmpty()) {
-                                            Text(
-                                                text = ing.notes.joinToString(", "),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.outline
-                                            )
-                                        }
-                                    }
-                                    if (formattedAmt.isNotEmpty() && ing.totalAmount > 0) {
-                                        Text(
-                                            text = "$formattedAmt $displayUnit",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (activeCustom.isNotEmpty()) {
-                    item(key = "grp_2p_custom") {
-                        Text(
-                            text = AppLocaleManager.tr("Свои покупки", "Custom Purchases"),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = cookinAnimateItem().padding(top = 4.dp)
-                        )
-                    }
-                    items(activeCustom, key = { "act_2p_cust_${it.id}" }) { item ->
-                        Surface(
-                            modifier = cookinAnimateItem()
-                                .fillMaxWidth()
-                                .expressivePress(pressedScale = 0.98f)
-                                .clickable { CartManager.toggleCustomItem(context, item.id) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = false,
-                                    onCheckedChange = { CartManager.toggleCustomItem(context, item.id) }
-                                )
-                                Text(
-                                    text = item.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = { CartManager.removeCustomItem(context, item.id) },
-                                    modifier = Modifier.size(NdTokens.CompactTouch)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = AppLocaleManager.tr("Удалить", "Remove"),
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.outline
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (completedCount > 0) {
-                    item(key = "comp_header_2p") {
-                        Surface(
-                            modifier = cookinAnimateItem()
-                                .fillMaxWidth()
-                                .clickable { showCompletedAccordion = !showCompletedAccordion },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = AppLocaleManager.tr("Куплено ($completedCount)", "Purchased ($completedCount)"),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Icon(
-                                    imageVector = if (showCompletedAccordion) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                    if (showCompletedAccordion) {
-                        items(completedIngredients, key = { "comp_2p_ing_${it.key}" }) { ing ->
-                            Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = true)) {
-                                val formattedAmt = UnitConverter.formatAmount(ing.totalAmount, ing.unit)
-                                val displayUnit = UnitConverter.formatUnitForDisplay(ing.unit)
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { CartManager.toggleCheckedKey(context, ing.key) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Checkbox(
-                                            checked = true,
-                                            onCheckedChange = { CartManager.toggleCheckedKey(context, ing.key) }
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = ing.name,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                textDecoration = TextDecoration.LineThrough,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                            )
-                                        }
-                                        if (formattedAmt.isNotEmpty() && ing.totalAmount > 0) {
-                                            Text(
-                                                text = "$formattedAmt $displayUnit",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                textDecoration = TextDecoration.LineThrough,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        items(completedCustom, key = { "comp_2p_cust_${it.id}" }) { item ->
-                            Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = true)) {
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { CartManager.toggleCustomItem(context, item.id) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Checkbox(
-                                            checked = true,
-                                            onCheckedChange = { CartManager.toggleCustomItem(context, item.id) }
-                                        )
-                                        Text(
-                                            text = item.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            textDecoration = TextDecoration.LineThrough,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        IconButton(
-                                            onClick = { CartManager.removeCustomItem(context, item.id) },
-                                            modifier = Modifier.minimumInteractiveComponentSize().size(NdTokens.CompactTouch)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Close,
-                                                contentDescription = AppLocaleManager.tr("Удалить", "Remove"),
-                                                modifier = Modifier.size(16.dp),
-                                                tint = MaterialTheme.colorScheme.outline
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return
-    }
-
-    CookinCenteredScreenBox(maxWidth = 760.dp) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = NdTokens.ScreenPadding)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp, bottom = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            com.aetnox.cooking.ui.component.NDSectionTitle(AppLocaleManager.tr("Корзина покупок", "Shopping Cart"))
-        }
-
-        if (totalItemsCount > 0) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = AppLocaleManager.tr(
-                        "Куплено $checkedTotalCount из $totalItemsCount (${(progress * 100).toInt()}%)",
-                        "Purchased $checkedTotalCount of $totalItemsCount (${(progress * 100).toInt()}%)"
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                com.aetnox.cooking.ui.component.NDProgressBar(progress = progress)
-            }
-        }
-
-        if (cartRecipes.isEmpty() && customItems.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                com.aetnox.cooking.ui.component.EmptyStateView(
-                    icon = Icons.Outlined.ShoppingCart,
-                    title = AppLocaleManager.tr("Корзина пуста", "Cart is empty"),
-                    description = AppLocaleManager.tr(
-                        "Нажимайте на значок корзины на карточках рецептов, чтобы добавить ингредиенты в единый список покупок.",
-                        "Tap the cart icon on recipe cards to add ingredients to your shopping list."
-                    )
-                )
-            }
-        } else {
-            LazyColumn(
-                state = rememberLazyListState(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)
-            ) {
-                if (checkedTotalCount == totalItemsCount && totalItemsCount > 0) {
-                    item(key = "all_purchased_1p") {
-                        com.aetnox.cooking.ui.component.AdaptiveCard(
-                            modifier = cookinAnimateItem().fillMaxWidth().cookinSpringPopIn()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Outlined.CheckCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = AppLocaleManager.tr("Всё куплено!", "All items purchased!"),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = AppLocaleManager.tr("Все ингредиенты отмечены в списке.", "All ingredients checked off in list."),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (recipes.isNotEmpty()) {
-                    item(key = "cart_select_recipes") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = AppLocaleManager.tr("Выберите рецепты:", "Select recipes:"),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TextButton(
-                                        onClick = {
-                                            recipes.filter { !it.recipe.isInCart }.forEach { onCartToggle(it.recipe.id) }
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(AppLocaleManager.tr("Выбрать все", "Select all"), style = MaterialTheme.typography.labelSmall)
-                                    }
-
-                                    TextButton(
-                                        onClick = {
-                                            recipes.filter { it.recipe.isInCart }.forEach { onCartToggle(it.recipe.id) }
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(AppLocaleManager.tr("Сбросить", "Clear"), style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
-
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(recipes, key = { it.recipe.id }) { item ->
-                                    val isInCart = item.recipe.isInCart
-                                    FilterChip(
-                                        selected = isInCart,
-                                        onClick = { onCartToggle(item.recipe.id) },
-                                        label = {
-                                            Text(
-                                                item.recipe.title,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.bodySmall
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (cartRecipes.isNotEmpty()) {
-                    item(key = "cart_active_recipes") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = AppLocaleManager.tr("Рецепты в корзине (${cartRecipes.size}):", "Recipes in cart (${cartRecipes.size}):"),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(cartRecipes, key = { it.recipe.id }) { item ->
-                                    val currentServings = CartManager.getRecipeServings(item.recipe.id, item.recipe.baseServings)
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-                                        modifier = Modifier.padding(vertical = 2.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = item.recipe.title,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-
-                                            Spacer(modifier = Modifier.width(6.dp))
-
-                                            IconButton(
-                                                onClick = {
-                                                    val prev = (currentServings - 1.0).coerceAtLeast(1.0)
-                                                    CartManager.setRecipeServings(context, item.recipe.id, prev)
-                                                },
-                                                modifier = Modifier.minimumInteractiveComponentSize().size(NdTokens.CompactTouch)
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.Remove,
-                                                    contentDescription = AppLocaleManager.tr("Уменьшить порции", "Decrease servings"),
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-
-                                            RollingNumberText(
-                                                text = UnitConverter.formatAmount(currentServings, item.recipe.yieldUnit),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-
-                                            IconButton(
-                                                onClick = {
-                                                    val next = currentServings + 1.0
-                                                    CartManager.setRecipeServings(context, item.recipe.id, next)
-                                                },
-                                                modifier = Modifier.size(NdTokens.CompactTouch)
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.Add,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-
-                                            Spacer(modifier = Modifier.width(4.dp))
-
-                                            IconButton(
-                                                onClick = { onCartToggle(item.recipe.id) },
-                                                modifier = Modifier.size(NdTokens.CompactTouch)
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.Close,
-                                                    contentDescription = AppLocaleManager.tr("Удалить из корзины", "Remove from cart"),
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        com.aetnox.cooking.ui.component.AdaptiveTextField(
-                            value = customInputText,
-                            onValueChange = { customInputText = it },
-                            placeholder = { Text(AppLocaleManager.tr("Свой товар (напр. салфетки)", "Custom item (e.g. napkins)")) },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true
-                        )
-                        IconButton(
-                            onClick = {
-                                CartManager.addCustomItem(context, customInputText)
-                                customInputText = ""
-                            },
-                            enabled = customInputText.isNotBlank(),
-                            modifier = Modifier.size(NdTokens.CompactTouch)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = AppLocaleManager.tr("Добавить", "Add"))
-                        }
-                    }
-                }
-
-                if (activeIngredients.isNotEmpty()) {
-                    val groupedActive = activeIngredients.groupBy { it.groupName }
-                    groupedActive.forEach { (groupName, list) ->
-                        val sortedList = list.sortedBy { it.name }
-                        item(key = "grp_1p_$groupName") {
-                            Text(
-                                text = groupName,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = cookinAnimateItem().padding(top = 4.dp)
-                            )
-                        }
-                        items(sortedList, key = { "act_1p_ing_${it.key}" }) { ing ->
-                            val formattedAmt = UnitConverter.formatAmount(ing.totalAmount, ing.unit)
-                            val displayUnit = UnitConverter.formatUnitForDisplay(ing.unit)
-
-                            Surface(
-                                modifier = cookinAnimateItem()
-                                    .fillMaxWidth()
-                                    .expressivePress(pressedScale = 0.98f)
-                                    .clickable { CartManager.toggleCheckedKey(context, ing.key) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = false,
-                                        onCheckedChange = { CartManager.toggleCheckedKey(context, ing.key) }
-                                    )
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = ing.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        if (ing.notes.isNotEmpty()) {
-                                            Text(
-                                                text = ing.notes.joinToString(", "),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.outline
-                                            )
-                                        }
-                                    }
-
-                                    if (formattedAmt.isNotEmpty() && ing.totalAmount > 0) {
-                                        Text(
-                                            text = "$formattedAmt $displayUnit",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (activeCustom.isNotEmpty()) {
-                    item(key = "grp_1p_custom") {
-                        Text(
-                            text = AppLocaleManager.tr("Свои покупки", "Custom Purchases"),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = cookinAnimateItem().padding(top = 4.dp)
-                        )
-                    }
-                    items(activeCustom, key = { "act_1p_cust_${it.id}" }) { item ->
-                        Surface(
-                            modifier = cookinAnimateItem()
-                                .fillMaxWidth()
-                                .expressivePress(pressedScale = 0.98f)
-                                .clickable { CartManager.toggleCustomItem(context, item.id) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = false,
-                                    onCheckedChange = { CartManager.toggleCustomItem(context, item.id) }
-                                )
-
-                                Text(
-                                    text = item.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-
-                                IconButton(
-                                    onClick = { CartManager.removeCustomItem(context, item.id) },
-                                    modifier = Modifier.size(NdTokens.CompactTouch)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = AppLocaleManager.tr("Удалить", "Remove"),
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.outline
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (completedCount > 0) {
-                    item(key = "comp_header_1p") {
-                        Surface(
-                            modifier = cookinAnimateItem()
-                                .fillMaxWidth()
-                                .clickable { showCompletedAccordion = !showCompletedAccordion },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = AppLocaleManager.tr("Куплено ($completedCount)", "Purchased ($completedCount)"),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Icon(
-                                    imageVector = if (showCompletedAccordion) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    if (showCompletedAccordion) {
-                        items(completedIngredients, key = { "comp_ing_${it.key}" }) { ing ->
-Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = true)) {
-                            val formattedAmt = UnitConverter.formatAmount(ing.totalAmount, ing.unit)
-                            val displayUnit = UnitConverter.formatUnitForDisplay(ing.unit)
-
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { CartManager.toggleCheckedKey(context, ing.key) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = true,
-                                        onCheckedChange = { CartManager.toggleCheckedKey(context, ing.key) }
-                                    )
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = ing.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            textDecoration = TextDecoration.LineThrough,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                        )
-                                    }
-
-                                    if (formattedAmt.isNotEmpty() && ing.totalAmount > 0) {
-                                        Text(
-                                            text = "$formattedAmt $displayUnit",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            textDecoration = TextDecoration.LineThrough,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        }
-
-                        items(completedCustom, key = { "comp_cust_${it.id}" }) { item ->
-Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = true)) {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { CartManager.toggleCustomItem(context, item.id) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = true,
-                                        onCheckedChange = { CartManager.toggleCustomItem(context, item.id) }
-                                    )
-
-                                    Text(
-                                        text = item.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        textDecoration = TextDecoration.LineThrough,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                        modifier = Modifier.weight(1f)
-                                    )
-
-                                    IconButton(
-                                        onClick = { CartManager.removeCustomItem(context, item.id) },
-                                        modifier = Modifier.minimumInteractiveComponentSize().size(NdTokens.CompactTouch)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = AppLocaleManager.tr("Удалить", "Remove"),
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.outline
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        }
-                    }
-                }
-            }
-        }
-
-        renderActionsFooter()
-    }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun ShoppingListDialog(
-    recipes: List<RecipeWithDetails>,
-    onDismiss: () -> Unit,
-    onCartToggle: (Long) -> Unit,
-    onClearCart: () -> Unit
-) {
-    ShoppingListTab(
-        recipes = recipes,
-        onCartToggle = onCartToggle,
-        onClearCart = onClearCart
-    )
-}
-
-
 @Composable
 private fun RecipeCardActionMenu(
     expanded: Boolean,
@@ -3471,7 +2358,6 @@ fun RecipeGridCardItem(
                         ),
                         shadowElevation = 0.dp,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
                             .size(32.dp)
                             .then(favPress.modifier)
                             .clip(favPress.shape)
@@ -3503,7 +2389,6 @@ fun RecipeGridCardItem(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                             shadowElevation = 0.dp,
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
                                 .size(32.dp)
                                 .then(menuPress.modifier)
                                 .clip(menuPress.shape)
@@ -3715,6 +2600,17 @@ fun AiSearchTab(
     val windowLayout = com.aetnox.cooking.ui.theme.LocalCookinWindowLayout.current
     var inputQuery by rememberSaveable { mutableStateOf("") }
 
+    val singleCost = uiState.getSingleSearchCostForecast()
+    val twoPhaseCost = uiState.getTwoPhaseSearchCostForecast()
+    val effectiveCost = uiState.getEffectiveSearchCostForecast()
+    val effectiveTwoPhase = uiState.isEffectiveTwoPhase()
+    val autoLocalCount = if (uiState.aiSearchScope != "cloud") uiState.recipes.size else 0
+    val autoCost = if (autoLocalCount > 60) twoPhaseCost else singleCost
+    val isNothingTheme = com.aetnox.cooking.ui.theme.ThemeManager.currentTheme.value == com.aetnox.cooking.ui.theme.AppTheme.NOTHING
+    val isOverBudget = !uiState.userSession.sessionToken.isNullOrBlank() && uiState.userSession.aiRequestsRemaining < effectiveCost
+    var showModeMenu by remember { mutableStateOf(false) }
+    var showCostMenu by remember { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
         viewModel.initSessionObserver(context)
     }
@@ -3729,16 +2625,275 @@ fun AiSearchTab(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp, bottom = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            com.aetnox.cooking.ui.component.NDSectionTitle(AppLocaleManager.tr("ИИ-поиск", "AI Search"))
-            com.aetnox.cooking.ui.component.NDSquareIcon(
-                icon = Icons.Outlined.Delete,
-                contentDescription = AppLocaleManager.tr("Очистить чат", "Clear chat"),
-                onClick = { viewModel.clearAiSearch() },
-                size = NdTokens.CompactTouch
+            com.aetnox.cooking.ui.component.NDSectionTitle(
+                title = AppLocaleManager.tr("ИИ-поиск", "AI Search"),
+                modifier = Modifier.weight(1f),
+                fillWidth = false
             )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Выпадающий выбор режима: Авто / Двухфазный / Обычный
+                Box {
+                    val modeLabel = when (uiState.aiSearchMode) {
+                        "two_phase" -> AppLocaleManager.tr("2 фазы", "2-phase")
+                        "single" -> AppLocaleManager.tr("Обычн.", "Std.")
+                        else -> AppLocaleManager.tr("Авто", "Auto")
+                    }
+                    Surface(
+                        onClick = { showModeMenu = true },
+                        shape = CircleShape,
+                        color = if (isNothingTheme) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = if (isNothingTheme) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = modeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ExpandMore,
+                                contentDescription = AppLocaleManager.tr("Режим поиска", "Search mode"),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showModeMenu,
+                        onDismissRequest = { showModeMenu = false },
+                        properties = androidx.compose.ui.window.PopupProperties(focusable = false)
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        text = "${AppLocaleManager.tr("Авто", "Auto")} (${FormatUtils.formatVitaminAi(autoCost, short = true)})",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (uiState.aiSearchMode == "auto") FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                    Text(
+                                        text = AppLocaleManager.tr("Оптимальный режим под вашу книгу", "Optimal mode for your cookbook"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            trailingIcon = if (uiState.aiSearchMode == "auto") {
+                                { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                            } else null,
+                            onClick = {
+                                viewModel.setAiSearchMode(context, "auto")
+                                showModeMenu = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        text = "${AppLocaleManager.tr("Двухфазный", "Two-phase")} (${FormatUtils.formatVitaminAi(twoPhaseCost, short = true)})",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (uiState.aiSearchMode == "two_phase") FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                    Text(
+                                        text = AppLocaleManager.tr("Точнее и экономнее для большой книги", "More accurate for large cookbooks"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            trailingIcon = if (uiState.aiSearchMode == "two_phase") {
+                                { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                            } else null,
+                            onClick = {
+                                viewModel.setAiSearchMode(context, "two_phase")
+                                showModeMenu = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        text = "${AppLocaleManager.tr("Обычный", "Standard")} (${FormatUtils.formatVitaminAi(singleCost, short = true)})",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (uiState.aiSearchMode == "single") FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                    Text(
+                                        text = AppLocaleManager.tr("Быстрый поиск в один шаг", "Fast single-step search"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            trailingIcon = if (uiState.aiSearchMode == "single") {
+                                { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                            } else null,
+                            onClick = {
+                                viewModel.setAiSearchMode(context, "single")
+                                showModeMenu = false
+                            }
+                        )
+                    }
+                }
+
+                // Справа: кликабельная плашка цены запроса с меню баланса
+                Box {
+                    val costBg = when {
+                        isOverBudget && isNothingTheme -> NdTokens.AccentRed.copy(alpha = 0.16f)
+                        isOverBudget -> MaterialTheme.colorScheme.errorContainer
+                        isNothingTheme -> MaterialTheme.colorScheme.surfaceVariant
+                        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    }
+                    val costFg = when {
+                        isOverBudget && isNothingTheme -> NdTokens.AccentRed
+                        isOverBudget -> MaterialTheme.colorScheme.onErrorContainer
+                        isNothingTheme -> MaterialTheme.colorScheme.onSurface
+                        else -> MaterialTheme.colorScheme.onPrimaryContainer
+                    }
+                    Surface(
+                        onClick = { showCostMenu = true },
+                        shape = CircleShape,
+                        color = costBg,
+                        border = if (isNothingTheme) BorderStroke(1.dp, if (isOverBudget) NdTokens.AccentRed else MaterialTheme.colorScheme.outlineVariant) else null
+                    ) {
+                        Text(
+                            text = FormatUtils.formatVitaminAi(effectiveCost, short = true),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = costFg,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = showCostMenu,
+                        onDismissRequest = { showCostMenu = false },
+                        properties = androidx.compose.ui.window.PopupProperties(focusable = false)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .widthIn(min = 220.dp, max = 280.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = AppLocaleManager.tr("Баланс и стоимость", "Balance & cost"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+
+                            val session = uiState.userSession
+                            val balanceValue = if (session.aiRequestsMonthlyLimit > 0) {
+                                "${FormatUtils.formatVitaminAi(session.aiRequestsRemaining)} / ${session.aiRequestsMonthlyLimit} (${session.planName})"
+                            } else {
+                                FormatUtils.formatVitaminAi(session.aiRequestsRemaining)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = AppLocaleManager.tr("Ваш баланс", "Your balance"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = balanceValue,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            if (session.sessionToken.isNullOrBlank() && !session.isGoogleAccount) {
+                                Text(
+                                    text = AppLocaleManager.tr("Войдите в Google в Настройках, чтобы получить квоту", "Sign in with Google in Settings to get quota"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            HorizontalDivider()
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = AppLocaleManager.tr("Этот запрос", "This request"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = FormatUtils.formatVitaminAi(effectiveCost),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            val modeDetail = when (uiState.aiSearchMode) {
+                                "two_phase" -> AppLocaleManager.tr("Двухфазный", "Two-phase")
+                                "single" -> AppLocaleManager.tr("Обычный", "Standard")
+                                else -> if (effectiveTwoPhase) {
+                                    AppLocaleManager.tr("Авто → Двухфазный", "Auto → Two-phase")
+                                } else {
+                                    AppLocaleManager.tr("Авто → Обычный", "Auto → Standard")
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = AppLocaleManager.tr("Режим", "Mode"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = modeDetail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            if (isOverBudget) {
+                                Text(
+                                    text = AppLocaleManager.tr("Недостаточно витаминов ИИ для запроса", "Not enough AI vitamins for this request"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isNothingTheme) NdTokens.AccentRed else MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (uiState.aiSearchMessages.isNotEmpty() || uiState.aiSearchResults.isNotEmpty()) {
+                    com.aetnox.cooking.ui.component.NDSquareIcon(
+                        icon = Icons.Outlined.Delete,
+                        contentDescription = AppLocaleManager.tr("Очистить чат", "Clear chat"),
+                        onClick = { viewModel.clearAiSearch() },
+                        size = NdTokens.CompactTouch
+                    )
+                }
+            }
         }
 
         // Search Intent: Dish Search vs Generate Menu
@@ -3782,35 +2937,6 @@ fun AiSearchTab(
                 selected = uiState.aiSearchScope == "cloud",
                 onClick = { viewModel.setAiSearchScope("cloud") },
                 label = { Text(AppLocaleManager.tr("В облаке", "In Cloud"), style = MaterialTheme.typography.labelSmall) }
-            )
-        }
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        // Mode selection
-        val singleCost = uiState.getSingleSearchCostForecast()
-        val twoPhaseCost = uiState.getTwoPhaseSearchCostForecast()
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            com.aetnox.cooking.ui.component.AdaptiveFilterPill(
-                selected = uiState.aiSearchMode == "auto",
-                onClick = { viewModel.setAiSearchMode("auto") },
-                label = { Text(AppLocaleManager.tr("Авто", "Auto"), style = MaterialTheme.typography.labelSmall) }
-            )
-            com.aetnox.cooking.ui.component.AdaptiveFilterPill(
-                selected = uiState.aiSearchMode == "two_phase",
-                onClick = { viewModel.setAiSearchMode("two_phase") },
-                label = { Text("${AppLocaleManager.tr("Двухфазный", "Two-phase")} (${FormatUtils.formatVitaminAi(twoPhaseCost, short = true)})", style = MaterialTheme.typography.labelSmall) }
-            )
-            com.aetnox.cooking.ui.component.AdaptiveFilterPill(
-                selected = uiState.aiSearchMode == "single",
-                onClick = { viewModel.setAiSearchMode("single") },
-                label = { Text("${AppLocaleManager.tr("Обычный", "Standard")} (${FormatUtils.formatVitaminAi(singleCost, short = true)})", style = MaterialTheme.typography.labelSmall) }
             )
         }
 
@@ -4131,8 +3257,17 @@ Box(modifier = cookinAnimateItem(withPlacement = true, withFadeIn = true)) {
                 value = inputQuery,
                 onValueChange = { inputQuery = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text(AppLocaleManager.tr("Ингредиенты, время, диета...", "Ingredients, cook time, diet...")) },
-                singleLine = true
+                placeholder = {
+                    Text(
+                        text = AppLocaleManager.tr("Ингредиенты, время, диета...", "Ingredients, cook time, diet..."),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                singleLine = false,
+                minLines = 1,
+                maxLines = 5,
+                shape = RoundedCornerShape(24.dp)
             )
 
             IconButton(

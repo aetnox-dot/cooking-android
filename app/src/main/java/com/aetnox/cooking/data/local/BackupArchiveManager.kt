@@ -35,11 +35,32 @@ data class BackupManifestItem(
 
 @Serializable
 data class BackupManifest(
-    val version: Int = 1,
+    val version: Int = 2,
     val createdAt: Long = System.currentTimeMillis(),
     val backupName: String,
     val mediaPreset: String,
-    val recipes: List<BackupManifestItem>
+    val recipes: List<BackupManifestItem>,
+    val collectionsCount: Int = 0,
+    val authorsCount: Int = 0,
+    val hasSettings: Boolean = false,
+    val customCartItemsCount: Int = 0
+)
+
+data class BackupCreateOptions(
+    val includeRecipes: Boolean = true,
+    val includeCollections: Boolean = true,
+    val includeAuthors: Boolean = true,
+    val includeSettings: Boolean = true,
+    val includeCart: Boolean = true
+) {
+    val hasAnySelected: Boolean
+        get() = includeRecipes || includeCollections || includeAuthors || includeSettings || includeCart
+}
+
+@Serializable
+data class BackupCartDto(
+    val customItems: List<com.aetnox.cooking.ui.util.CustomCartItem> = emptyList(),
+    val checkedKeys: List<String> = emptyList()
 )
 
 @Serializable
@@ -130,7 +151,15 @@ data class BackupSettingsDto(
     val maxBackupCount: Int,
     val defaultMediaPreset: String,
     val handsFreeVoiceEnabled: Boolean,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val appTheme: String? = null,
+    val appFont: String? = null,
+    val useCustomRecipeFont: Boolean? = null,
+    val defaultCookbookSection: String? = null,
+    val readingLanguage: String? = null,
+    val aiSearchMode: String? = null,
+    val appLanguage: String? = null,
+    val viewMode: String? = null
 )
 
 enum class RecipeDiffGroup {
@@ -149,8 +178,27 @@ data class BackupDiffResult(
     val manifest: BackupManifest,
     val newRecipes: List<RecipeDiffItem>,
     val changedRecipes: List<RecipeDiffItem>,
-    val upToDateRecipes: List<RecipeDiffItem>
+    val upToDateRecipes: List<RecipeDiffItem>,
+    val collections: List<BackupCollectionDto> = emptyList(),
+    val authors: List<BackupAuthorDto> = emptyList(),
+    val settings: BackupSettingsDto? = null,
+    val cart: BackupCartDto? = null
 )
+
+data class BackupRestoreSelection(
+    val recipeIds: Set<String> = emptySet(),
+    val collectionIds: Set<String> = emptySet(),
+    val authorSlugs: Set<String> = emptySet(),
+    val restoreSettings: Boolean = false,
+    val restoreCart: Boolean = false
+) {
+    val totalSelectedCount: Int
+        get() = recipeIds.size + collectionIds.size + authorSlugs.size +
+            (if (restoreSettings) 1 else 0) + (if (restoreCart) 1 else 0)
+
+    val hasAnySelected: Boolean
+        get() = totalSelectedCount > 0
+}
 
 object BackupArchiveManager {
 
@@ -223,6 +271,7 @@ object BackupArchiveManager {
         collections: List<BackupCollectionDto> = emptyList(),
         authors: List<BackupAuthorDto> = emptyList(),
         settings: BackupSettingsDto? = null,
+        cart: BackupCartDto? = null,
         onProgress: ((Float, String) -> Unit)? = null
     ) = withContext(Dispatchers.IO) {
         val zipOut = ZipOutputStream(outputStream).apply {
@@ -240,7 +289,8 @@ object BackupArchiveManager {
                 ingredients = rwd.ingredients,
                 steps = rwd.steps,
                 notes = r.notes,
-                chefNotes = "${r.chefHeatingType} ${r.chefTemperature} ${r.chefTiming} ${r.chefReadinessSign} ${r.postCookNote}"
+                chefNotes = "${r.chefHeatingType} ${r.chefTemperature} ${r.chefTiming} ${r.chefReadinessSign} ${r.postCookNote}",
+                description = r.description
             )
             BackupManifestItem(
                 recipeId = rcpId,
@@ -251,11 +301,15 @@ object BackupArchiveManager {
         }
 
         val manifest = BackupManifest(
-            version = 1,
+            version = 2,
             createdAt = System.currentTimeMillis(),
             backupName = backupName,
             mediaPreset = preset.name,
-            recipes = manifestItems
+            recipes = manifestItems,
+            collectionsCount = collections.size,
+            authorsCount = authors.size,
+            hasSettings = settings != null,
+            customCartItemsCount = cart?.customItems?.size ?: 0
         )
 
         // Entry #1: manifest.json (всегда первый в архиве!)
@@ -333,7 +387,8 @@ object BackupArchiveManager {
                     gramsPerUnit = ing.gramsPerUnit,
                     note = ing.note,
                     groupName = ing.groupName,
-                    orderIndex = ing.orderIndex
+                    orderIndex = ing.orderIndex,
+                    refId = ing.refId
                 )
             }
 
@@ -341,6 +396,7 @@ object BackupArchiveManager {
             BackupRecipeDto(
                 recipeId = rcpId,
                 title = r.title,
+                description = r.description,
                 prepTimeMinutes = r.prepTimeMinutes,
                 cookTimeMinutes = r.cookTimeMinutes,
                 servingsEnabled = r.servingsEnabled,
@@ -410,6 +466,14 @@ object BackupArchiveManager {
             zipOut.closeEntry()
         }
 
+        if (cart != null && (cart.customItems.isNotEmpty() || cart.checkedKeys.isNotEmpty())) {
+            val cartJson = json.encodeToString(cart)
+            val cartEntry = ZipEntry("cart.json")
+            zipOut.putNextEntry(cartEntry)
+            zipOut.write(cartJson.toByteArray(Charsets.UTF_8))
+            zipOut.closeEntry()
+        }
+
         // 5. Запись медиафайлов в архив
         mediaFiles.forEach { (path, bytes) ->
             val entry = ZipEntry(path)
@@ -440,6 +504,68 @@ object BackupArchiveManager {
         }
         zipIn.close()
         throw IllegalArgumentException("Архив не содержит manifest.json в первой записи")
+    }
+
+    /**
+     * Полный анализ архива для предпросмотра: читает manifest.json, collections.json,
+     * authors.json, settings.json и cart.json без распаковки медиа и recipes.json.
+     */
+    suspend fun inspectBackupArchive(
+        zipFile: File,
+        localRecipes: List<RecipeWithDetails>
+    ): BackupDiffResult = withContext(Dispatchers.IO) {
+        var manifest: BackupManifest? = null
+        var collections: List<BackupCollectionDto> = emptyList()
+        var authors: List<BackupAuthorDto> = emptyList()
+        var settings: BackupSettingsDto? = null
+        var cart: BackupCartDto? = null
+
+        ZipInputStream(zipFile.inputStream().buffered()).use { zipIn ->
+            var entry: ZipEntry? = zipIn.nextEntry
+            while (entry != null) {
+                when (entry.name) {
+                    "manifest.json" -> {
+                        val str = String(zipIn.readBytes(), Charsets.UTF_8)
+                        manifest = json.decodeFromString<BackupManifest>(str)
+                    }
+                    "collections.json" -> {
+                        runCatching {
+                            val str = String(zipIn.readBytes(), Charsets.UTF_8)
+                            collections = json.decodeFromString<List<BackupCollectionDto>>(str)
+                        }
+                    }
+                    "authors.json" -> {
+                        runCatching {
+                            val str = String(zipIn.readBytes(), Charsets.UTF_8)
+                            authors = json.decodeFromString<List<BackupAuthorDto>>(str)
+                        }
+                    }
+                    "settings.json" -> {
+                        runCatching {
+                            val str = String(zipIn.readBytes(), Charsets.UTF_8)
+                            settings = json.decodeFromString<BackupSettingsDto>(str)
+                        }
+                    }
+                    "cart.json" -> {
+                        runCatching {
+                            val str = String(zipIn.readBytes(), Charsets.UTF_8)
+                            cart = json.decodeFromString<BackupCartDto>(str)
+                        }
+                    }
+                }
+                entry = zipIn.nextEntry
+            }
+        }
+
+        val resolvedManifest = manifest
+            ?: throw IllegalArgumentException("Архив не содержит manifest.json")
+        val baseDiff = diffWithLocalDatabase(resolvedManifest, localRecipes)
+        baseDiff.copy(
+            collections = collections,
+            authors = authors,
+            settings = settings,
+            cart = cart
+        )
     }
 
     /**
@@ -474,7 +600,8 @@ object BackupArchiveManager {
                     ingredients = localRwd.ingredients,
                     steps = localRwd.steps,
                     notes = r.notes,
-                    chefNotes = "${r.chefHeatingType} ${r.chefTemperature} ${r.chefTiming} ${r.chefReadinessSign} ${r.postCookNote}"
+                    chefNotes = "${r.chefHeatingType} ${r.chefTemperature} ${r.chefTiming} ${r.chefReadinessSign} ${r.postCookNote}",
+                    description = r.description
                 )
 
                 if (localHash == item.contentHash) {
@@ -502,10 +629,14 @@ object BackupArchiveManager {
     suspend fun restoreSelectedRecipes(
         context: Context,
         zipFile: File,
-        selectedRecipeIds: Set<String>?, // null = восстановить все
+        selectedRecipeIds: Set<String>?, // null = восстановить все, emptySet = пропустить рецепты
         recipeDao: com.aetnox.cooking.data.dao.RecipeDao,
         localCollectionDao: com.aetnox.cooking.data.dao.LocalCollectionDao? = null,
         favoriteAuthorDao: com.aetnox.cooking.data.dao.FavoriteAuthorDao? = null,
+        selectedCollectionIds: Set<String>? = null, // null = восстановить все
+        selectedAuthorSlugs: Set<String>? = null, // null = восстановить все
+        restoreSettings: Boolean = false,
+        restoreCart: Boolean = false,
         onProgress: ((Float, String) -> Unit)? = null
     ) = withContext(Dispatchers.IO) {
         val mediaDir = File(context.filesDir, "recipe_images").apply { mkdirs() }
@@ -513,42 +644,76 @@ object BackupArchiveManager {
         val extractedRecipes = mutableListOf<BackupRecipeDto>()
         var extractedCollections = emptyList<BackupCollectionDto>()
         var extractedAuthors = emptyList<BackupAuthorDto>()
+        var extractedSettings: BackupSettingsDto? = null
+        var extractedCart: BackupCartDto? = null
 
-        // Первый проход: читаем recipes.json, collections.json, authors.json и определяем медиа
+        // Первый проход: читаем recipes.json, collections.json, authors.json, settings.json, cart.json и определяем медиа
         onProgress?.invoke(0.1f, "Анализ содержимого бэкапа...")
         ZipInputStream(zipFile.inputStream().buffered()).use { zipIn ->
             var entry = zipIn.nextEntry
             while (entry != null) {
                 when (entry.name) {
                     "recipes.json" -> {
-                        val str = String(zipIn.readBytes(), Charsets.UTF_8)
-                        val allDtos = json.decodeFromString<List<BackupRecipeDto>>(str)
-                        val filtered = if (selectedRecipeIds != null) {
-                            allDtos.filter { it.recipeId in selectedRecipeIds }
-                        } else {
-                            allDtos
-                        }
-                        extractedRecipes.addAll(filtered)
-                        filtered.forEach { r ->
-                            r.imageUris.filter { it.startsWith("media/") }.forEach { neededMediaFiles.add(it) }
-                            r.steps.forEach { s ->
-                                s.imageUris.filter { it.startsWith("media/") }.forEach { neededMediaFiles.add(it) }
+                        if (selectedRecipeIds == null || selectedRecipeIds.isNotEmpty()) {
+                            val str = String(zipIn.readBytes(), Charsets.UTF_8)
+                            val allDtos = json.decodeFromString<List<BackupRecipeDto>>(str)
+                            val filtered = if (selectedRecipeIds != null) {
+                                allDtos.filter { it.recipeId in selectedRecipeIds }
+                            } else {
+                                allDtos
+                            }
+                            extractedRecipes.addAll(filtered)
+                            filtered.forEach { r ->
+                                r.imageUris.filter { it.startsWith("media/") }.forEach { neededMediaFiles.add(it) }
+                                r.steps.forEach { s ->
+                                    s.imageUris.filter { it.startsWith("media/") }.forEach { neededMediaFiles.add(it) }
+                                }
                             }
                         }
                     }
                     "collections.json" -> {
-                        runCatching {
-                            val str = String(zipIn.readBytes(), Charsets.UTF_8)
-                            extractedCollections = json.decodeFromString<List<BackupCollectionDto>>(str)
-                            extractedCollections.mapNotNull { it.coverUri }
-                                .filter { it.startsWith("media/") }
-                                .forEach { neededMediaFiles.add(it) }
+                        if (selectedCollectionIds == null || selectedCollectionIds.isNotEmpty()) {
+                            runCatching {
+                                val str = String(zipIn.readBytes(), Charsets.UTF_8)
+                                val allCols = json.decodeFromString<List<BackupCollectionDto>>(str)
+                                extractedCollections = if (selectedCollectionIds != null) {
+                                    allCols.filter { it.collectionId in selectedCollectionIds }
+                                } else {
+                                    allCols
+                                }
+                                extractedCollections.mapNotNull { it.coverUri }
+                                    .filter { it.startsWith("media/") }
+                                    .forEach { neededMediaFiles.add(it) }
+                            }
                         }
                     }
                     "authors.json" -> {
-                        runCatching {
-                            val str = String(zipIn.readBytes(), Charsets.UTF_8)
-                            extractedAuthors = json.decodeFromString<List<BackupAuthorDto>>(str)
+                        if (selectedAuthorSlugs == null || selectedAuthorSlugs.isNotEmpty()) {
+                            runCatching {
+                                val str = String(zipIn.readBytes(), Charsets.UTF_8)
+                                val allAuthors = json.decodeFromString<List<BackupAuthorDto>>(str)
+                                extractedAuthors = if (selectedAuthorSlugs != null) {
+                                    allAuthors.filter { it.authorSlug in selectedAuthorSlugs }
+                                } else {
+                                    allAuthors
+                                }
+                            }
+                        }
+                    }
+                    "settings.json" -> {
+                        if (restoreSettings) {
+                            runCatching {
+                                val str = String(zipIn.readBytes(), Charsets.UTF_8)
+                                extractedSettings = json.decodeFromString<BackupSettingsDto>(str)
+                            }
+                        }
+                    }
+                    "cart.json" -> {
+                        if (restoreCart) {
+                            runCatching {
+                                val str = String(zipIn.readBytes(), Charsets.UTF_8)
+                                extractedCart = json.decodeFromString<BackupCartDto>(str)
+                            }
                         }
                     }
                 }
@@ -586,6 +751,7 @@ object BackupArchiveManager {
                 id = existing?.recipe?.id ?: 0L,
                 recipeId = dto.recipeId,
                 title = dto.title,
+                description = dto.description,
                 prepTimeMinutes = dto.prepTimeMinutes,
                 cookTimeMinutes = dto.cookTimeMinutes,
                 servingsEnabled = dto.servingsEnabled,
@@ -625,7 +791,8 @@ object BackupArchiveManager {
                     gramsPerUnit = ing.gramsPerUnit,
                     note = ing.note,
                     groupName = ing.groupName,
-                    orderIndex = ing.orderIndex.takeIf { it > 0 } ?: idx
+                    orderIndex = ing.orderIndex.takeIf { it > 0 } ?: idx,
+                    refId = ing.refId
                 )
             }
 
@@ -682,6 +849,59 @@ object BackupArchiveManager {
                 )
                 favoriteAuthorDao.insertFavoriteAuthor(authorEntity)
             }
+        }
+
+        extractedSettings?.let { sDto ->
+            onProgress?.invoke(0.97f, "Восстановление настроек...")
+            runCatching {
+                AppSettingsManager.setThemeStyle(context, AppThemeStyle.valueOf(sDto.themeStyle))
+                AppSettingsManager.setSyncMode(context, SyncMode.valueOf(sDto.syncMode))
+                AppSettingsManager.setMaxBackupStorageMb(context, sDto.maxBackupStorageMb)
+                AppSettingsManager.setMaxBackupCount(context, sDto.maxBackupCount)
+                AppSettingsManager.setDefaultMediaPreset(context, MediaBackupPreset.valueOf(sDto.defaultMediaPreset))
+                AppSettingsManager.setHandsFreeVoice(context, sDto.handsFreeVoiceEnabled)
+                sDto.appFont?.let { fontName ->
+                    runCatching { AppSettingsManager.setAppFont(context, AppFont.valueOf(fontName)) }
+                }
+                sDto.useCustomRecipeFont?.let { AppSettingsManager.setUseCustomRecipeFont(context, it) }
+                sDto.defaultCookbookSection?.let { secName ->
+                    runCatching { AppSettingsManager.setDefaultCookbookSection(context, DefaultCookbookSection.valueOf(secName)) }
+                }
+                sDto.readingLanguage?.let { AppSettingsManager.setReadingLanguage(context, it) }
+                sDto.aiSearchMode?.let { AppSettingsManager.setAiSearchMode(context, it) }
+                sDto.appTheme?.let { themeName ->
+                    runCatching {
+                        val theme = com.aetnox.cooking.ui.theme.AppTheme.valueOf(themeName)
+                        com.aetnox.cooking.ui.theme.ThemeManager.setTheme(context, theme)
+                    }
+                }
+                sDto.viewMode?.let { vmName ->
+                    runCatching {
+                        val vm = com.aetnox.cooking.ui.component.ViewMode.valueOf(vmName)
+                        com.aetnox.cooking.ui.util.ViewModeManager.setViewMode(context, vm)
+                    }
+                }
+                sDto.appLanguage?.let { langCode ->
+                    val lang = com.aetnox.cooking.ui.util.AppLanguage.entries.find { it.code == langCode }
+                    if (lang != null) {
+                        context.getSharedPreferences("cooking_prefs", Context.MODE_PRIVATE)
+                            .edit()
+                            .putString("app_language", lang.code)
+                            .apply()
+                        com.aetnox.cooking.ui.util.AppLocaleManager.currentLanguage.value = lang
+                        com.aetnox.cooking.ui.util.AppLocaleManager.applyLocale(context, lang.code)
+                    }
+                }
+            }
+        }
+
+        extractedCart?.let { cDto ->
+            onProgress?.invoke(0.99f, "Восстановление корзины...")
+            com.aetnox.cooking.ui.util.CartManager.restoreFromBackup(
+                context = context,
+                items = cDto.customItems,
+                checked = cDto.checkedKeys.toSet()
+            )
         }
 
         onProgress?.invoke(1.0f, "Восстановление успешно завершено!")

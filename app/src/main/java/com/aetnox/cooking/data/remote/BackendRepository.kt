@@ -215,7 +215,7 @@ class BackendRepository(private val appContext: Context) {
                 )
             )
         }.onSuccess { resp ->
-            AppLogger.i("CloudUpload", "uploadRecipe success: recipeId='$recipeId' -> cloudId='${resp.recipeId}', accessCode=${resp.accessCode}")
+            AppLogger.i("CloudUpload", "uploadRecipe success: recipeId='$recipeId' -> cloudId='${resp.recipeId}'")
         }.onFailure { err ->
             val apiErr = err as? ApiException
             AppLogger.e("CloudUpload", "uploadRecipe HTTP/network failure for recipeId='$recipeId': http=${apiErr?.httpCode}, code=${apiErr?.errorCode}, msg=${err.message}", err)
@@ -686,6 +686,43 @@ class BackendRepository(private val appContext: Context) {
                 Result.failure(ApiException(-1, null, formatNetworkException(e)))
             }
         }
+
+    suspend fun deleteAccount(): Result<SuccessResponse> {
+        return runCall { api.deleteAccount(DeleteAccountRequest(confirm = true)) }
+            .onSuccess { SessionManager.clear(appContext) }
+    }
+
+    suspend fun exportUserData(): Result<String> {
+        return try {
+            val response = api.exportUserData()
+            if (response.isSuccessful) {
+                Result.success(response.body()?.string() ?: "{}")
+            } else {
+                Result.failure(parseError(response))
+            }
+        } catch (e: Exception) {
+            Result.failure(ApiException(-1, "NETWORK_ERROR", formatNetworkException(e)))
+        }
+    }
+
+    suspend fun submitReport(
+        targetType: String,
+        targetId: String,
+        reason: String,
+        details: String? = null
+    ): Result<SubmitReportResponse> = runCall {
+        api.submitReport(SubmitReportRequest(targetType, targetId, reason, details?.takeIf { it.isNotBlank() }?.take(1000)))
+    }
+
+    suspend fun getBlockedAuthors(): Result<BlockedAuthorsResponse> = runCall { api.getBlockedAuthors() }
+
+    suspend fun blockAuthor(authorSlug: String): Result<SuccessResponse> = runCall {
+        api.blockAuthor(BlockAuthorRequest(authorSlug))
+    }
+
+    suspend fun unblockAuthor(authorSlug: String): Result<SuccessResponse> = runCall {
+        api.unblockAuthor(authorSlug)
+    }
 
     private fun formatNetworkException(e: Exception): String {
         return NetworkDiagnostics.formatErrorMessage(appContext, e)

@@ -223,4 +223,82 @@ class CookinV2FeaturesTest {
             tmp.delete()
         }
     }
+
+    @Test
+    fun `language detection helpers strip tokens, ignore tags, and infer short scripts`() {
+        val tr = com.aetnox.cooking.domain.translation.RecipeTranslator
+
+        assertEquals(
+            "Добавить и поставить на",
+            tr.stripTokensForLanguageDetection("Добавить @[#1|Бананы] и поставить #[10min|Выпекать] на 180°C")
+        )
+        assertEquals(
+            "Добавить и",
+            tr.stripPlaceholdersForDetection("Добавить __TOK_0__ и __tok_1__")
+        )
+
+        assertEquals("en", tr.inferScriptLanguage("Salt", "ru"))
+        assertEquals("en", tr.inferScriptLanguage("Bake", "ru"))
+        assertEquals("en", tr.inferScriptLanguage("Торт Red Velvet", "ru"))
+        assertEquals("ru", tr.inferScriptLanguage("Остыть", "en"))
+        org.junit.Assert.assertNull(tr.inferScriptLanguage("Соль", "ru"))
+        org.junit.Assert.assertNull(tr.inferScriptLanguage("Salt", "en"))
+
+        val recipeWithTagsOnlyForeign = com.aetnox.cooking.data.relation.RecipeWithDetails(
+            recipe = com.aetnox.cooking.data.entity.RecipeEntity(
+                id = 1L,
+                title = "Медовый торт",
+                description = "Классический торт",
+                chefHeatingType = "Верх-низ",
+                notes = "Подавать охлаждённым"
+            ),
+            ingredients = listOf(
+                com.aetnox.cooking.data.entity.IngredientEntity(
+                    recipeId = 1L,
+                    name = "Мука",
+                    note = "просеянная",
+                    groupName = "Тесто"
+                )
+            ),
+            steps = listOf(
+                com.aetnox.cooking.data.entity.StepEntity(
+                    recipeId = 1L,
+                    stepNumber = 1,
+                    instructionText = "Выпекать @[#1|Мука] #[20min|До румяности]"
+                )
+            ),
+            tags = listOf(
+                com.aetnox.cooking.data.entity.TagEntity(id = 1L, name = "cake"),
+                com.aetnox.cooking.data.entity.TagEntity(id = 2L, name = "dessert")
+            )
+        )
+        val probeBlocks = tr.extractRecipeLanguageProbeBlocks(recipeWithTagsOnlyForeign)
+        assertTrue(probeBlocks.any { it.contains("Медовый торт") })
+        assertTrue(probeBlocks.any { it.contains("До румяности") })
+        assertTrue(probeBlocks.any { it.contains("Верх-низ") })
+        assertTrue(probeBlocks.any { it.contains("Подавать охлаждённым") })
+        assertTrue(probeBlocks.none { it == "cake" || it == "dessert" })
+    }
+
+    @Test
+    fun `translateCulinaryUnit returns null for non ru-en target and parseHyMtOutput handles SU and L keys`() {
+        val tr = com.aetnox.cooking.domain.translation.RecipeTranslator
+        assertEquals("g", tr.translateCulinaryUnit("г", "en"))
+        assertEquals("г", tr.translateCulinaryUnit("g", "ru"))
+        org.junit.Assert.assertNull(tr.translateCulinaryUnit("г", "de"))
+        org.junit.Assert.assertNull(tr.translateCulinaryUnit("tbsp", "fr"))
+
+        val parsed = tr.parseHyMtOutput(
+            """
+            T: Honey Cake
+            SU0: cup
+            L0: First paragraph
+            L1: Second paragraph
+            """.trimIndent()
+        )
+        assertEquals("Honey Cake", parsed["T"])
+        assertEquals("cup", parsed["SU0"])
+        assertEquals("First paragraph", parsed["L0"])
+        assertEquals("Second paragraph", parsed["L1"])
+    }
 }

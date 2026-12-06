@@ -79,6 +79,10 @@ data class BackupUiState(
     val driveBackupProgressFraction: Float = 0f,
     val backupDiffResult: com.aetnox.cooking.data.local.BackupDiffResult? = null,
     val selectedRestoreRecipeIds: Set<String> = emptySet(),
+    val selectedRestoreCollectionIds: Set<String> = emptySet(),
+    val selectedRestoreAuthorSlugs: Set<String> = emptySet(),
+    val restoreSettingsChecked: Boolean = false,
+    val restoreCartChecked: Boolean = false,
     val isPreviewingBackup: Boolean = false,
     val previewTempFile: java.io.File? = null,
     val isRestoringSelective: Boolean = false,
@@ -148,13 +152,13 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                 repo.getUserStatus(forceRefresh = true)
                 _uiState.value = _uiState.value.copy(
                     isActivatingKey = false,
-                    keyActivationMessage = "✅ ${AppLocaleManager.tr("Ключ подписки успешно активирован!", "Subscription key successfully activated!")}"
+                    keyActivationMessage = "✅ ${AppLocaleManager.tr("Код доступа успешно активирован!", "Access code successfully activated!")}"
                 )
             }.onFailure { err ->
                 val msg = if (err is ApiException) {
                     when (err.httpCode) {
-                        400 -> "❌ ${AppLocaleManager.tr("Неверный формат ключа подписки", "Invalid license key format")}"
-                        409 -> "❌ ${AppLocaleManager.tr("Данный ключ подписки уже был активирован ранее", "License key has already been activated")}"
+                        400 -> "❌ ${AppLocaleManager.tr("Неверный формат кода доступа", "Invalid access code format")}"
+                        409 -> "❌ ${AppLocaleManager.tr("Данный код доступа уже был активирован ранее", "Access code has already been activated")}"
                         else -> "❌ ${AppLocaleManager.tr("Ошибка активации:", "Activation error:")} ${err.message}"
                     }
                 } else "❌ ${AppLocaleManager.tr("Ошибка сети:", "Network error:")} ${err.localizedMessage}"
@@ -700,10 +704,22 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                     driveBackups = list
                 )
             }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(
-                    isLoadingDriveBackups = false,
-                    error = err.localizedMessage
-                )
+                if (err is com.aetnox.cooking.data.remote.drive.DriveAuthExpiredException) {
+                    _uiState.value = _uiState.value.copy(
+                        isLoadingDriveBackups = false,
+                        isDriveAuthorized = false,
+                        driveBackups = emptyList(),
+                        error = com.aetnox.cooking.ui.util.AppLocaleManager.tr(
+                            "Сессия Google Диска истекла. Подключите его заново.",
+                            "Google Drive session expired. Please reconnect."
+                        )
+                    )
+                } else {
+                    _uiState.value = _uiState.value.copy(
+                        isLoadingDriveBackups = false,
+                        error = err.localizedMessage
+                    )
+                }
             }
         }
     }
@@ -741,6 +757,7 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
         context: Context,
         backupName: String,
         preset: com.aetnox.cooking.data.local.MediaBackupPreset,
+        options: com.aetnox.cooking.data.local.BackupCreateOptions = com.aetnox.cooking.data.local.BackupCreateOptions(),
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -751,8 +768,8 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                 quotaAlert = null
             )
             try {
-                val allRecipes = repository.recipeDao.getAllRecipesWithDetailsSync()
-                val (cols, authors, settingsDto) = prepareBackupExtraData(context)
+                val allRecipes = if (options.includeRecipes) repository.recipeDao.getAllRecipesWithDetailsSync() else emptyList()
+                val extra = prepareBackupExtraData(context, options)
                 val tempZip = java.io.File(context.cacheDir, "temp_upload_${System.currentTimeMillis()}.zip")
                 tempZip.parentFile?.mkdirs()
 
@@ -763,9 +780,10 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                         preset = preset,
                         recipes = allRecipes,
                         outputStream = fos,
-                        collections = cols,
-                        authors = authors,
-                        settings = settingsDto,
+                        collections = extra.collections,
+                        authors = extra.authors,
+                        settings = extra.settings,
+                        cart = extra.cart,
                         onProgress = { fraction, text ->
                             _uiState.value = _uiState.value.copy(
                                 driveBackupProgressFraction = fraction,
@@ -822,6 +840,7 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
         uri: android.net.Uri,
         backupName: String,
         preset: com.aetnox.cooking.data.local.MediaBackupPreset,
+        options: com.aetnox.cooking.data.local.BackupCreateOptions = com.aetnox.cooking.data.local.BackupCreateOptions(),
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -830,8 +849,8 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                 message = AppLocaleManager.tr("Создание локального архива...", "Creating local archive...")
             )
             try {
-                val allRecipes = repository.recipeDao.getAllRecipesWithDetailsSync()
-                val (cols, authors, settingsDto) = prepareBackupExtraData(context)
+                val allRecipes = if (options.includeRecipes) repository.recipeDao.getAllRecipesWithDetailsSync() else emptyList()
+                val extra = prepareBackupExtraData(context, options)
                 context.contentResolver.openOutputStream(uri)?.use { os ->
                     com.aetnox.cooking.data.local.BackupArchiveManager.createBackupZip(
                         context = context,
@@ -839,9 +858,10 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                         preset = preset,
                         recipes = allRecipes,
                         outputStream = os,
-                        collections = cols,
-                        authors = authors,
-                        settings = settingsDto
+                        collections = extra.collections,
+                        authors = extra.authors,
+                        settings = extra.settings,
+                        cart = extra.cart
                     )
                 }
                 _uiState.value = _uiState.value.copy(
@@ -880,14 +900,13 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
 
                 tempFile.writeBytes(downloadRes.getOrNull()!!)
 
-                val manifest = com.aetnox.cooking.data.local.BackupArchiveManager.readManifestOnly(tempFile.inputStream().buffered())
                 val localRecipes = repository.recipeDao.getAllRecipesWithDetailsSync()
-                val diffResult = com.aetnox.cooking.data.local.BackupArchiveManager.diffWithLocalDatabase(
-                    manifest = manifest,
+                val diffResult = com.aetnox.cooking.data.local.BackupArchiveManager.inspectBackupArchive(
+                    zipFile = tempFile,
                     localRecipes = localRecipes
                 )
 
-                val defaultSelected = (diffResult.newRecipes + diffResult.changedRecipes)
+                val defaultSelectedRecipes = (diffResult.newRecipes + diffResult.changedRecipes)
                     .map { it.manifestItem.recipeId }
                     .toSet()
 
@@ -896,7 +915,11 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                     selectiveRestoreProgressText = null,
                     backupDiffResult = diffResult,
                     previewTempFile = tempFile,
-                    selectedRestoreRecipeIds = defaultSelected
+                    selectedRestoreRecipeIds = defaultSelectedRecipes,
+                    selectedRestoreCollectionIds = diffResult.collections.map { it.collectionId }.toSet(),
+                    selectedRestoreAuthorSlugs = diffResult.authors.map { it.authorSlug }.toSet(),
+                    restoreSettingsChecked = diffResult.settings != null,
+                    restoreCartChecked = diffResult.cart != null && (diffResult.cart.customItems.isNotEmpty() || diffResult.cart.checkedKeys.isNotEmpty())
                 )
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
@@ -924,14 +947,13 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                     }
                 }
 
-                val manifest = com.aetnox.cooking.data.local.BackupArchiveManager.readManifestOnly(tempFile.inputStream().buffered())
                 val localRecipes = repository.recipeDao.getAllRecipesWithDetailsSync()
-                val diffResult = com.aetnox.cooking.data.local.BackupArchiveManager.diffWithLocalDatabase(
-                    manifest = manifest,
+                val diffResult = com.aetnox.cooking.data.local.BackupArchiveManager.inspectBackupArchive(
+                    zipFile = tempFile,
                     localRecipes = localRecipes
                 )
 
-                val defaultSelected = (diffResult.newRecipes + diffResult.changedRecipes)
+                val defaultSelectedRecipes = (diffResult.newRecipes + diffResult.changedRecipes)
                     .map { it.manifestItem.recipeId }
                     .toSet()
 
@@ -940,7 +962,11 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                     selectiveRestoreProgressText = null,
                     backupDiffResult = diffResult,
                     previewTempFile = tempFile,
-                    selectedRestoreRecipeIds = defaultSelected
+                    selectedRestoreRecipeIds = defaultSelectedRecipes,
+                    selectedRestoreCollectionIds = diffResult.collections.map { it.collectionId }.toSet(),
+                    selectedRestoreAuthorSlugs = diffResult.authors.map { it.authorSlug }.toSet(),
+                    restoreSettingsChecked = diffResult.settings != null,
+                    restoreCartChecked = diffResult.cart != null && (diffResult.cart.customItems.isNotEmpty() || diffResult.cart.checkedKeys.isNotEmpty())
                 )
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
@@ -958,65 +984,154 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
         _uiState.value = _uiState.value.copy(selectedRestoreRecipeIds = current)
     }
 
-    fun selectAllForRestore() {
+    fun toggleSelectCollectionForRestore(collectionId: String) {
+        val current = _uiState.value.selectedRestoreCollectionIds.toMutableSet()
+        if (current.contains(collectionId)) current.remove(collectionId) else current.add(collectionId)
+        _uiState.value = _uiState.value.copy(selectedRestoreCollectionIds = current)
+    }
+
+    fun toggleSelectAuthorForRestore(authorSlug: String) {
+        val current = _uiState.value.selectedRestoreAuthorSlugs.toMutableSet()
+        if (current.contains(authorSlug)) current.remove(authorSlug) else current.add(authorSlug)
+        _uiState.value = _uiState.value.copy(selectedRestoreAuthorSlugs = current)
+    }
+
+    fun toggleRestoreSettings() {
+        _uiState.value = _uiState.value.copy(restoreSettingsChecked = !_uiState.value.restoreSettingsChecked)
+    }
+
+    fun toggleRestoreCart() {
+        _uiState.value = _uiState.value.copy(restoreCartChecked = !_uiState.value.restoreCartChecked)
+    }
+
+    fun toggleAllRecipesForRestore() {
         val allIds = _uiState.value.backupDiffResult?.manifest?.recipes?.map { it.recipeId }?.toSet() ?: emptySet()
-        _uiState.value = _uiState.value.copy(selectedRestoreRecipeIds = allIds)
+        val next = if (_uiState.value.selectedRestoreRecipeIds.size == allIds.size) emptySet() else allIds
+        _uiState.value = _uiState.value.copy(selectedRestoreRecipeIds = next)
+    }
+
+    fun toggleAllCollectionsForRestore() {
+        val allIds = _uiState.value.backupDiffResult?.collections?.map { it.collectionId }?.toSet() ?: emptySet()
+        val next = if (_uiState.value.selectedRestoreCollectionIds.size == allIds.size) emptySet() else allIds
+        _uiState.value = _uiState.value.copy(selectedRestoreCollectionIds = next)
+    }
+
+    fun toggleAllAuthorsForRestore() {
+        val allSlugs = _uiState.value.backupDiffResult?.authors?.map { it.authorSlug }?.toSet() ?: emptySet()
+        val next = if (_uiState.value.selectedRestoreAuthorSlugs.size == allSlugs.size) emptySet() else allSlugs
+        _uiState.value = _uiState.value.copy(selectedRestoreAuthorSlugs = next)
+    }
+
+    fun selectAllForRestore() {
+        val diff = _uiState.value.backupDiffResult ?: return
+        _uiState.value = _uiState.value.copy(
+            selectedRestoreRecipeIds = diff.manifest.recipes.map { it.recipeId }.toSet(),
+            selectedRestoreCollectionIds = diff.collections.map { it.collectionId }.toSet(),
+            selectedRestoreAuthorSlugs = diff.authors.map { it.authorSlug }.toSet(),
+            restoreSettingsChecked = diff.settings != null,
+            restoreCartChecked = diff.cart != null && (diff.cart.customItems.isNotEmpty() || diff.cart.checkedKeys.isNotEmpty())
+        )
     }
 
     fun deselectAllForRestore() {
-        _uiState.value = _uiState.value.copy(selectedRestoreRecipeIds = emptySet())
+        _uiState.value = _uiState.value.copy(
+            selectedRestoreRecipeIds = emptySet(),
+            selectedRestoreCollectionIds = emptySet(),
+            selectedRestoreAuthorSlugs = emptySet(),
+            restoreSettingsChecked = false,
+            restoreCartChecked = false
+        )
     }
 
-    private suspend fun prepareBackupExtraData(context: Context): Triple<List<com.aetnox.cooking.data.local.BackupCollectionDto>, List<com.aetnox.cooking.data.local.BackupAuthorDto>, com.aetnox.cooking.data.local.BackupSettingsDto> {
+    private data class BackupExtraData(
+        val collections: List<com.aetnox.cooking.data.local.BackupCollectionDto>,
+        val authors: List<com.aetnox.cooking.data.local.BackupAuthorDto>,
+        val settings: com.aetnox.cooking.data.local.BackupSettingsDto?,
+        val cart: com.aetnox.cooking.data.local.BackupCartDto?
+    )
+
+    private suspend fun prepareBackupExtraData(
+        context: Context,
+        options: com.aetnox.cooking.data.local.BackupCreateOptions
+    ): BackupExtraData {
         val colDao = repository.localCollectionDao
-        val cols = colDao?.getAllCollectionsSync().orEmpty().map { col ->
-            val rIds = colDao?.getRecipeIdsForCollection(col.collectionId).orEmpty()
-            com.aetnox.cooking.data.local.BackupCollectionDto(
-                collectionId = col.collectionId,
-                title = col.title,
-                description = col.description,
-                slug = col.slug,
-                isPublic = col.isPublic,
-                accessCode = col.accessCode,
-                createdAt = col.createdAt,
-                updatedAt = col.updatedAt,
-                coverUri = col.coverUri,
-                isCloud = col.isCloud,
-                recipeIds = rIds
-            )
-        }
+        val cols = if (options.includeCollections) {
+            colDao?.getAllCollectionsSync().orEmpty().map { col ->
+                val rIds = colDao?.getRecipeIdsForCollection(col.collectionId).orEmpty()
+                com.aetnox.cooking.data.local.BackupCollectionDto(
+                    collectionId = col.collectionId,
+                    title = col.title,
+                    description = col.description,
+                    slug = col.slug,
+                    isPublic = col.isPublic,
+                    accessCode = col.accessCode,
+                    createdAt = col.createdAt,
+                    updatedAt = col.updatedAt,
+                    coverUri = col.coverUri,
+                    isCloud = col.isCloud,
+                    recipeIds = rIds
+                )
+            }
+        } else emptyList()
 
         val authorDao = repository.favoriteAuthorDao
-        val authors = authorDao?.getAllFavoriteAuthorsSync().orEmpty().map { a ->
-            com.aetnox.cooking.data.local.BackupAuthorDto(
-                authorSlug = a.authorSlug,
-                displayName = a.displayName,
-                addedAt = a.addedAt,
-                lastCheckedAt = a.lastCheckedAt
+        val authors = if (options.includeAuthors) {
+            authorDao?.getAllFavoriteAuthorsSync().orEmpty().map { a ->
+                com.aetnox.cooking.data.local.BackupAuthorDto(
+                    authorSlug = a.authorSlug,
+                    displayName = a.displayName,
+                    addedAt = a.addedAt,
+                    lastCheckedAt = a.lastCheckedAt
+                )
+            }
+        } else emptyList()
+
+        val settingsDto = if (options.includeSettings) {
+            val appSettings = com.aetnox.cooking.data.local.AppSettingsManager.getSettings(context)
+            com.aetnox.cooking.data.local.BackupSettingsDto(
+                themeStyle = appSettings.themeStyle.name,
+                syncMode = appSettings.syncMode.name,
+                maxBackupStorageMb = appSettings.maxBackupStorageMb,
+                maxBackupCount = appSettings.maxBackupCount,
+                defaultMediaPreset = appSettings.defaultMediaPreset.name,
+                handsFreeVoiceEnabled = appSettings.handsFreeVoiceEnabled,
+                appTheme = com.aetnox.cooking.ui.theme.ThemeManager.currentTheme.value.name,
+                appFont = appSettings.appFont.name,
+                useCustomRecipeFont = appSettings.useCustomRecipeFont,
+                defaultCookbookSection = appSettings.defaultCookbookSection.name,
+                readingLanguage = appSettings.readingLanguage,
+                aiSearchMode = appSettings.aiSearchMode,
+                appLanguage = AppLocaleManager.currentLanguage.value.code,
+                viewMode = com.aetnox.cooking.ui.util.ViewModeManager.currentViewMode.value.name
             )
-        }
+        } else null
 
-        val appSettings = com.aetnox.cooking.data.local.AppSettingsManager.getSettings(context)
-        val settingsDto = com.aetnox.cooking.data.local.BackupSettingsDto(
-            themeStyle = appSettings.themeStyle.name,
-            syncMode = appSettings.syncMode.name,
-            maxBackupStorageMb = appSettings.maxBackupStorageMb,
-            maxBackupCount = appSettings.maxBackupCount,
-            defaultMediaPreset = appSettings.defaultMediaPreset.name,
-            handsFreeVoiceEnabled = appSettings.handsFreeVoiceEnabled
-        )
+        val cartDto = if (options.includeCart) {
+            val (customItems, checkedKeys) = com.aetnox.cooking.ui.util.CartManager.getBackupSnapshot(context)
+            if (customItems.isNotEmpty() || checkedKeys.isNotEmpty()) {
+                com.aetnox.cooking.data.local.BackupCartDto(
+                    customItems = customItems,
+                    checkedKeys = checkedKeys.toList()
+                )
+            } else null
+        } else null
 
-        return Triple(cols, authors, settingsDto)
+        return BackupExtraData(cols, authors, settingsDto, cartDto)
     }
 
     fun executeSelectiveRestore(context: Context, restoreAll: Boolean = false, onSuccess: () -> Unit = {}) {
         val tempFile = _uiState.value.previewTempFile ?: return
-        val selectedIds = if (restoreAll) null else _uiState.value.selectedRestoreRecipeIds
+        val state = _uiState.value
+        val selectedIds = if (restoreAll) null else state.selectedRestoreRecipeIds
+        val selectedCollections = if (restoreAll) null else state.selectedRestoreCollectionIds
+        val selectedAuthors = if (restoreAll) null else state.selectedRestoreAuthorSlugs
+        val doSettings = if (restoreAll) (state.backupDiffResult?.settings != null) else state.restoreSettingsChecked
+        val doCart = if (restoreAll) (state.backupDiffResult?.cart != null) else state.restoreCartChecked
 
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
                 isRestoringSelective = true,
-                selectiveRestoreProgressText = AppLocaleManager.tr("Восстановление рецептов...", "Restoring recipes...")
+                selectiveRestoreProgressText = AppLocaleManager.tr("Восстановление данных...", "Restoring data...")
             )
             try {
                 com.aetnox.cooking.data.local.BackupArchiveManager.restoreSelectedRecipes(
@@ -1026,6 +1141,10 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                     recipeDao = repository.recipeDao,
                     localCollectionDao = repository.localCollectionDao,
                     favoriteAuthorDao = repository.favoriteAuthorDao,
+                    selectedCollectionIds = selectedCollections,
+                    selectedAuthorSlugs = selectedAuthors,
+                    restoreSettings = doSettings,
+                    restoreCart = doCart,
                     onProgress = { _, text ->
                         _uiState.value = _uiState.value.copy(selectiveRestoreProgressText = text)
                     }
@@ -1036,6 +1155,11 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                     selectiveRestoreProgressText = null,
                     backupDiffResult = null,
                     previewTempFile = null,
+                    selectedRestoreRecipeIds = emptySet(),
+                    selectedRestoreCollectionIds = emptySet(),
+                    selectedRestoreAuthorSlugs = emptySet(),
+                    restoreSettingsChecked = false,
+                    restoreCartChecked = false,
                     message = AppLocaleManager.tr("🎉 Восстановление успешно завершено!", "🎉 Restore successfully completed!")
                 )
                 onSuccess()
@@ -1054,7 +1178,11 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
         _uiState.value = _uiState.value.copy(
             backupDiffResult = null,
             previewTempFile = null,
-            selectedRestoreRecipeIds = emptySet()
+            selectedRestoreRecipeIds = emptySet(),
+            selectedRestoreCollectionIds = emptySet(),
+            selectedRestoreAuthorSlugs = emptySet(),
+            restoreSettingsChecked = false,
+            restoreCartChecked = false
         )
     }
 

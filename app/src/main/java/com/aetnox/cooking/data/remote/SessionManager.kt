@@ -122,7 +122,7 @@ object SessionManager {
     suspend fun getToken(context: Context): String? {
         cachedToken?.let { return it }
         val prefs = context.sessionDataStore.data.first()
-        val token = prefs[KEY_SESSION_TOKEN]
+        val token = SecureTokenCipher.decrypt(prefs[KEY_SESSION_TOKEN])
         cachedToken = token
         return token
     }
@@ -131,7 +131,7 @@ object SessionManager {
         return context.sessionDataStore.data.map { prefs ->
             val isGoogle = prefs[KEY_IS_GOOGLE_ACCOUNT] ?: (prefs[KEY_ACCOUNT_ID]?.startsWith("google_") == true)
             UserSessionData(
-                sessionToken = prefs[KEY_SESSION_TOKEN],
+                sessionToken = SecureTokenCipher.decrypt(prefs[KEY_SESSION_TOKEN]),
                 accountId = prefs[KEY_ACCOUNT_ID] ?: "",
                 googleEmail = prefs[KEY_GOOGLE_EMAIL],
                 isGoogleAccount = isGoogle,
@@ -183,7 +183,7 @@ object SessionManager {
     ) {
         val googleFlag = isGoogleAccount ?: (googleEmail != null || accountId.startsWith("google_"))
         context.sessionDataStore.edit { prefs ->
-            prefs[KEY_SESSION_TOKEN] = sessionToken
+            prefs[KEY_SESSION_TOKEN] = SecureTokenCipher.encrypt(sessionToken)
             prefs[KEY_ACCOUNT_ID] = accountId
             prefs[KEY_PLAN_LEVEL] = planLevel
             prefs[KEY_SUBSCRIPTION_UNTIL] = subscriptionUntil

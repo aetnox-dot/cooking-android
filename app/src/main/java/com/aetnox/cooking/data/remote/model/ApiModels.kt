@@ -887,3 +887,38 @@ data class RateRecipeResponse(
     @SerialName("my_rating") val myRating: Int? = null
 )
 
+@Serializable
+data class DeleteAccountRequest(
+    @SerialName("confirm") val confirm: Boolean = true
+)
+
+@Serializable
+data class SubmitReportRequest(
+    @SerialName("target_type") val targetType: String,
+    @SerialName("target_id") val targetId: String,
+    @SerialName("reason") val reason: String,
+    @SerialName("details") val details: String? = null
+)
+
+@Serializable
+data class SubmitReportResponse(
+    @SerialName("success") val success: Boolean = true,
+    @SerialName("report_id") val reportId: String = ""
+)
+
+@Serializable
+data class BlockAuthorRequest(
+    @SerialName("author_slug") val authorSlug: String
+)
+
+@Serializable
+data class BlockedAuthorDto(
+    @SerialName("author_slug") val authorSlug: String? = null,
+    @SerialName("created_at") val createdAt: Long = 0L
+)
+
+@Serializable
+data class BlockedAuthorsResponse(
+    @SerialName("blocks") val blocks: List<BlockedAuthorDto> = emptyList()
+)
+

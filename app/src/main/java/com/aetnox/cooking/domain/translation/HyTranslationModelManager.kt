@@ -393,7 +393,7 @@ object HyTranslationModelManager {
 
     fun getCachedTranslation(context: Context, contentHash: String, targetLang: String): String? {
         if (contentHash.isBlank()) return null
-        val file = File(context.applicationContext.filesDir, "hy_cache/v2_${contentHash}_$targetLang.json")
+        val file = File(context.applicationContext.filesDir, "hy_cache/v3_${contentHash}_$targetLang.json")
         return if (file.exists()) runCatching { file.readText() }.getOrNull() else null
     }
 
@@ -402,7 +402,7 @@ object HyTranslationModelManager {
         val dir = File(context.applicationContext.filesDir, "hy_cache")
         dir.mkdirs()
         runCatching {
-            File(dir, "v2_${contentHash}_$targetLang.json").writeText(jsonPayload)
+            File(dir, "v3_${contentHash}_$targetLang.json").writeText(jsonPayload)
         }
     }
 }

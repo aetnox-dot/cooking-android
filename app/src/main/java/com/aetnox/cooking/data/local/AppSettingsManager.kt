@@ -56,7 +56,8 @@ data class AppSettings(
     val defaultMediaPreset: MediaBackupPreset = MediaBackupPreset.BALANCE,
     val handsFreeVoiceEnabled: Boolean = true,
     val defaultCookbookSection: DefaultCookbookSection = DefaultCookbookSection.RECIPES,
-    val readingLanguage: String = ""
+    val readingLanguage: String = "",
+    val aiSearchMode: String = "auto"
 )
 
 object AppSettingsManager {
@@ -71,6 +72,7 @@ object AppSettingsManager {
     val KEY_HANDS_FREE_VOICE = booleanPreferencesKey("hands_free_voice_enabled")
     val KEY_DEFAULT_COOKBOOK_SECTION = stringPreferencesKey("default_cookbook_section")
     val KEY_READING_LANGUAGE = stringPreferencesKey("reading_language")
+    val KEY_AI_SEARCH_MODE = stringPreferencesKey("ai_search_mode")
 
     /**
      * Автоопределение темы по оболочке:
@@ -114,6 +116,12 @@ object AppSettingsManager {
                 ?: DefaultCookbookSection.RECIPES
 
             val readingLanguage = prefs[KEY_READING_LANGUAGE] ?: ""
+            val rawAiSearchMode = prefs[KEY_AI_SEARCH_MODE]
+            val aiSearchMode = if (rawAiSearchMode in setOf("auto", "two_phase", "single")) {
+                rawAiSearchMode!!
+            } else {
+                "auto"
+            }
 
             AppSettings(
                 themeStyle = themeStyle,
@@ -126,7 +134,8 @@ object AppSettingsManager {
                 defaultMediaPreset = preset,
                 handsFreeVoiceEnabled = handsFree,
                 defaultCookbookSection = defaultSection,
-                readingLanguage = readingLanguage
+                readingLanguage = readingLanguage,
+                aiSearchMode = aiSearchMode
             )
         }
     }
@@ -225,6 +234,13 @@ object AppSettingsManager {
     suspend fun setReadingLanguage(context: Context, langCode: String) {
         context.appSettingsDataStore.edit { prefs ->
             prefs[KEY_READING_LANGUAGE] = langCode
+        }
+    }
+
+    suspend fun setAiSearchMode(context: Context, mode: String) {
+        val normalized = if (mode in setOf("auto", "two_phase", "single")) mode else "auto"
+        context.appSettingsDataStore.edit { prefs ->
+            prefs[KEY_AI_SEARCH_MODE] = normalized
         }
     }
 }

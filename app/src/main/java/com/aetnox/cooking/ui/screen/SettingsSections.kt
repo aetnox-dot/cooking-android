@@ -3,6 +3,7 @@ package com.aetnox.cooking.ui.screen
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -28,6 +29,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
@@ -46,6 +48,7 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Feedback
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
@@ -510,6 +513,14 @@ fun SettingsSectionContent(
                                     Text(AppLocaleManager.tr("Войти через Google", "Sign in with Google"))
                                 }
                             }
+                            Text(
+                                text = AppLocaleManager.tr(
+                                    "Входя, вы принимаете Политику конфиденциальности и Условия использования.",
+                                    "By signing in, you agree to our Privacy Policy and Terms of Service."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         } else {
                             Text(
                                 text = AppLocaleManager.tr(
@@ -555,6 +566,93 @@ fun SettingsSectionContent(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(AppLocaleManager.tr("Выйти из аккаунта", "Sign out of account"))
                             }
+                        }
+
+                        var isExportingCloud by remember { mutableStateOf(false) }
+                        var showDeleteAccountDialog by remember { mutableStateOf(false) }
+                        var isDeletingAccount by remember { mutableStateOf(false) }
+                        val accountScope = rememberCoroutineScope()
+
+                        OutlinedButton(
+                            onClick = {
+                                if (isExportingCloud) return@OutlinedButton
+                                isExportingCloud = true
+                                accountScope.launch {
+                                    val res = com.aetnox.cooking.data.remote.BackendRepository(context.applicationContext).exportUserData()
+                                    isExportingCloud = false
+                                    res.onSuccess { jsonStr ->
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/json"
+                                            putExtra(Intent.EXTRA_SUBJECT, "cookin-data-export.json")
+                                            putExtra(Intent.EXTRA_TEXT, jsonStr)
+                                        }
+                                        runCatching {
+                                            context.startActivity(Intent.createChooser(shareIntent, AppLocaleManager.tr("Сохранить данные", "Save data")))
+                                        }
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, err.message ?: AppLocaleManager.tr("Ошибка экспорта", "Export failed"), Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !isExportingCloud,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(AppLocaleManager.tr("Скачать мои облачные данные", "Download my cloud data"))
+                        }
+
+                        TextButton(
+                            onClick = { showDeleteAccountDialog = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = AppLocaleManager.tr("Удалить аккаунт", "Delete account"),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+
+                        if (showDeleteAccountDialog) {
+                            AlertDialog(
+                                onDismissRequest = { if (!isDeletingAccount) showDeleteAccountDialog = false },
+                                title = { Text(AppLocaleManager.tr("Удалить аккаунт?", "Delete account?")) },
+                                text = {
+                                    Text(
+                                        AppLocaleManager.tr(
+                                            "Все ваши облачные рецепты, подборки и данные профиля будут безвозвратно удалены. Локальные рецепты на устройстве останутся.",
+                                            "All your cloud recipes, collections, and profile data will be permanently deleted. Local recipes on your device will remain."
+                                        )
+                                    )
+                                },
+                                confirmButton = {
+                                    Button(
+                                        enabled = !isDeletingAccount,
+                                        onClick = {
+                                            isDeletingAccount = true
+                                            accountScope.launch {
+                                                val res = com.aetnox.cooking.data.remote.BackendRepository(context.applicationContext).deleteAccount()
+                                                isDeletingAccount = false
+                                                res.onSuccess {
+                                                    showDeleteAccountDialog = false
+                                                    Toast.makeText(context, AppLocaleManager.tr("Аккаунт удалён", "Account deleted"), Toast.LENGTH_SHORT).show()
+                                                }.onFailure { err ->
+                                                    Toast.makeText(context, err.message ?: AppLocaleManager.tr("Ошибка удаления", "Delete failed"), Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Text(AppLocaleManager.tr("Удалить", "Delete"))
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(enabled = !isDeletingAccount, onClick = { showDeleteAccountDialog = false }) {
+                                        Text(AppLocaleManager.tr("Отмена", "Cancel"))
+                                    }
+                                }
+                            )
                         }
                     }
                 }
@@ -748,7 +846,7 @@ fun SettingsSectionContent(
                         Icon(Icons.Default.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = AppLocaleManager.tr("Активация ключа подписки", "Subscription Key Activation"),
+                            text = AppLocaleManager.tr("Активация кода доступа", "Access Code Activation"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -756,8 +854,8 @@ fun SettingsSectionContent(
 
                     Text(
                         text = AppLocaleManager.tr(
-                            "Введите ключ, приобретенный на маркетплейсе (например: RECIPE-7K9A-B2X4).",
-                            "Enter license key purchased from marketplace (e.g.: RECIPE-7K9A-B2X4)."
+                            "Введите код доступа (например: RECIPE-7K9A-B2X4).",
+                            "Enter your access code (e.g.: RECIPE-7K9A-B2X4)."
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -767,7 +865,7 @@ fun SettingsSectionContent(
                         value = keyInputText,
                         onValueChange = onKeyInputChange,
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text(AppLocaleManager.tr("Ключ подписки", "License key")) },
+                        label = { Text(AppLocaleManager.tr("Код доступа", "Access code")) },
                         placeholder = { Text("RECIPE-XXXX-XXXX") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp)
@@ -817,7 +915,7 @@ fun SettingsSectionContent(
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ThemeCard(
-                            title = AppLocaleManager.tr("Nothing OS", "Nothing OS"),
+                            title = AppLocaleManager.tr("Nothing Style", "Nothing Style"),
                             subtitle = AppLocaleManager.tr("Dot Matrix, #000000, #D71921", "Dot Matrix, #000000, #D71921"),
                             selected = activeTheme == AppTheme.NOTHING,
                             modifier = Modifier.weight(1f),
@@ -2283,8 +2381,8 @@ fun SettingsSectionContent(
                     }
                     Text(
                         text = AppLocaleManager.tr(
-                            "Обход блокировок/сбоев системного DNS для сетевых запросов и прямого канала ИИ.",
-                            "Bypass system DNS issues for network requests and direct AI channel."
+                            "Защищённый DNS (DoH) — помогает при сбоях системного DNS для сетевых запросов и прямого канала ИИ.",
+                            "Encrypted DNS (DoH) — helps resolve system DNS issues for network requests and direct AI channel."
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2666,6 +2764,114 @@ fun SettingsSectionContent(
                         if (showMochiReleaseDialog) {
                             com.aetnox.cooking.ui.component.MochiReleaseDialog(
                                 onDismiss = { showMochiReleaseDialog = false }
+                            )
+                        }
+                    }
+
+                    AdaptiveDivider()
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = AppLocaleManager.tr(
+                                "Правовая информация и лицензии",
+                                "Legal & Third-Party Notices"
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = AppLocaleManager.tr(
+                                "Офлайн-перевод использует Google ML Kit (языковые пакеты загружаются с серверов Google) и опциональную модель Tencent HY-MT1.5.",
+                                "Offline translation uses Google ML Kit (language packs are downloaded from Google servers) and the optional Tencent HY-MT1.5 model."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    val legalLinks = listOf(
+                        AppLocaleManager.tr("Политика конфиденциальности", "Privacy Policy") to "https://cooking.aetnox.workers.dev/privacy",
+                        AppLocaleManager.tr("Условия использования", "Terms of Service") to "https://cooking.aetnox.workers.dev/terms",
+                        AppLocaleManager.tr("Лицензии (MIT, Google ML Kit, HY-MT)", "Licenses & Notices (MIT, ML Kit, HY-MT)") to "https://cooking.aetnox.workers.dev/license"
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        legalLinks.forEach { (label, url) ->
+                            Surface(
+                                onClick = {
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    } catch (_: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            AppLocaleManager.tr("Не удалось открыть ссылку", "Could not open link"),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.Language,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        var showOssDialog by remember { mutableStateOf(false) }
+                        OutlinedButton(
+                            onClick = { showOssDialog = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Info, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(AppLocaleManager.tr("Лицензии открытого ПО (офлайн)", "Open-Source Licenses (Offline)"))
+                        }
+
+                        if (showOssDialog) {
+                            AlertDialog(
+                                onDismissRequest = { showOssDialog = false },
+                                title = { Text(AppLocaleManager.tr("Лицензии и уведомления", "Licenses & Notices")) },
+                                text = {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 360.dp)
+                                            .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text("Cookin Application — MIT License\nCopyright (c) 2026 aetnox", style = MaterialTheme.typography.bodySmall)
+                                        Text("llama.cpp — MIT License\nCopyright (c) 2023-2026 The ggml authors", style = MaterialTheme.typography.bodySmall)
+                                        Text("Tencent HY-MT1.5 — Tencent HY Community License Agreement\nCopyright © 2025 Tencent. All Rights Reserved.", style = MaterialTheme.typography.bodySmall)
+                                        Text("Google ML Kit — Google ML Kit Terms & Translation Usage Guidelines", style = MaterialTheme.typography.bodySmall)
+                                        Text("Apache License 2.0 components: AndroidX, Jetpack Compose, Room, Media3 (ExoPlayer), OkHttp, Retrofit, Coil, ZXing, Kotlinx.", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
+                                confirmButton = {
+                                    TextButton(onClick = { showOssDialog = false }) {
+                                        Text(AppLocaleManager.tr("Закрыть", "Close"))
+                                    }
+                                }
                             )
                         }
                     }

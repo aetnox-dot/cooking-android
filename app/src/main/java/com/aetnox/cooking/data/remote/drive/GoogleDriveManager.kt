@@ -27,6 +27,7 @@ data class DriveFileItem(
 )
 
 class DriveStorageQuotaExceededException(message: String) : IOException(message)
+class DriveAuthExpiredException(message: String = "Google Drive authorization expired") : IOException(message)
 
 /**
  * Менеджер взаимодействия с Google Drive API v3 исключительно в пространстве appDataFolder.
@@ -52,7 +53,8 @@ object GoogleDriveManager {
 
     fun getSavedAccessToken(context: Context): String? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val token = prefs.getString(KEY_DRIVE_TOKEN, null)
+        val raw = prefs.getString(KEY_DRIVE_TOKEN, null)
+        val token = com.aetnox.cooking.data.remote.SecureTokenCipher.decrypt(raw)
         val time = prefs.getLong(KEY_DRIVE_TOKEN_TIME, 0L)
         // Токены живут около 1 часа (3600 с), держим окно валидности 50 минут
         if (token.isNullOrBlank() || System.currentTimeMillis() - time > 50 * 60 * 1000L) {
@@ -64,7 +66,7 @@ object GoogleDriveManager {
     fun saveAccessToken(context: Context, token: String) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_DRIVE_TOKEN, token)
+            .putString(KEY_DRIVE_TOKEN, com.aetnox.cooking.data.remote.SecureTokenCipher.encrypt(token))
             .putLong(KEY_DRIVE_TOKEN_TIME, System.currentTimeMillis())
             .apply()
     }
@@ -148,6 +150,7 @@ object GoogleDriveManager {
                 if (!response.isSuccessful) {
                     if (response.code == 401) {
                         clearAccessToken(context)
+                        return@withContext Result.failure(DriveAuthExpiredException())
                     }
                     if (response.code == 403 && bodyString.contains("storageQuotaExceeded")) {
                         throw DriveStorageQuotaExceededException("Google Drive storage quota exceeded")

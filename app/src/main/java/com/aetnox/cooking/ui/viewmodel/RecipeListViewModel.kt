@@ -19,8 +19,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -127,14 +129,26 @@ data class RecipeListUiState(
     val aiSearchError: String? = null,
     val userSession: com.aetnox.cooking.data.remote.UserSessionData = com.aetnox.cooking.data.remote.UserSessionData()
 ) {
+    fun isEffectiveTwoPhase(): Boolean {
+        return when (aiSearchMode) {
+            "two_phase" -> true
+            "single" -> false
+            else -> (if (aiSearchScope != "cloud") recipes.size else 0) > 60
+        }
+    }
+
     fun getSingleSearchCostForecast(): Int {
-        val count = recipes.size
+        val count = if (aiSearchScope != "cloud") recipes.size else 0
         val weight = maxOf(1, kotlin.math.ceil(count / 60.0).toInt())
         return weight * userSession.aiCosts.searchSinglePer60
     }
 
     fun getTwoPhaseSearchCostForecast(): Int {
         return userSession.aiCosts.searchPlan + userSession.aiCosts.searchFinish
+    }
+
+    fun getEffectiveSearchCostForecast(): Int {
+        return if (isEffectiveTwoPhase()) getTwoPhaseSearchCostForecast() else getSingleSearchCostForecast()
     }
 }
 
@@ -152,6 +166,7 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
     private val _cookbookSubTab = MutableStateFlow(CookbookSubTab.RECIPES)
     private var isDefaultSectionLoaded = false
     private var isOnboardingObserverStarted = false
+    private var isSessionObserverStarted = false
     private var isOpeningSampleRecipe = false
 
     // Cloud StateFlows
@@ -995,10 +1010,21 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
     // --- ИИ Диалоговый поиск рецептов ---
 
     fun initSessionObserver(context: Context) {
+        if (isSessionObserverStarted) return
+        isSessionObserverStarted = true
+        val appContext = context.applicationContext
         viewModelScope.launch {
-            com.aetnox.cooking.data.remote.SessionManager.getSessionFlow(context).collect { session ->
+            com.aetnox.cooking.data.remote.SessionManager.getSessionFlow(appContext).collect { session ->
                 _userSession.value = session
             }
+        }
+        viewModelScope.launch {
+            com.aetnox.cooking.data.local.AppSettingsManager.getSettingsFlow(appContext)
+                .map { it.aiSearchMode }
+                .distinctUntilChanged()
+                .collect { savedMode ->
+                    _aiSearchMode.value = savedMode
+                }
         }
     }
 
@@ -1014,8 +1040,12 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
         _aiSearchScope.value = scope
     }
 
-    fun setAiSearchMode(mode: String) {
-        _aiSearchMode.value = mode
+    fun setAiSearchMode(context: Context, mode: String) {
+        val normalized = if (mode in setOf("auto", "two_phase", "single")) mode else "auto"
+        _aiSearchMode.value = normalized
+        viewModelScope.launch {
+            com.aetnox.cooking.data.local.AppSettingsManager.setAiSearchMode(context.applicationContext, normalized)
+        }
     }
 
     fun setAiSearchIntent(intent: String) {

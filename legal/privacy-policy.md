@@ -1,7 +1,7 @@
 # Privacy Policy for Cookin
 
-**Effective Date:** November 23, 2026  
-**Application:** Cookin (Android)  
+**Effective Date:** December 6, 2026  
+**Application:** Cookin (Android & Web Catalog)  
 **Repository:** https://github.com/aetnox-dot/cooking-android  
 **Contact Email:** ferrigproject@gmail.com
 
@@ -21,15 +21,15 @@ Cookin contains **no third-party advertising networks, no behavioral tracking SD
 
 By default, all recipes, ingredients, cooking timers, local tag translation caches, server announcement history, notes, and preferences are stored locally on your device using Android Room (SQLite) and local app storage. Local data never leaves your device unless you explicitly choose to publish a recipe, use AI features, or enable Google Drive backups/sync.
 
-- **On-Device Translation & Language Detection (Google ML Kit):** Recipe translation and language identification run locally on your device using Google ML Kit. When you choose to download an offline language pack (~30 MB per language), the model files are fetched directly from Google servers; your private recipe text is translated on-device and is not transmitted to Cookin servers for translation.
-- **Hands-Free Voice Mode & Timer Notifications:** Optional voice commands and active cooking timer notifications are processed locally on your device. Cookin does not record or upload voice audio to our servers.
+- **On-Device Translation & Language Detection (Google ML Kit & Optional Tencent HY-MT1.5):** Recipe translation and language identification run locally on your device using Google ML Kit or the optional local Tencent HY-MT1.5 (1.8B) model. Offline ML Kit language packs (~30 MB) are downloaded from Google servers; the optional HY-MT1.5 model (~600 MB) is downloaded directly from Hugging Face (`huggingface.co`). Your private recipe text is translated on-device and is not transmitted to Cookin servers for translation.
+- **Hands-Free Voice Mode & Timer Notifications:** Active cooking timer notifications are processed locally on your device. For optional hands-free voice commands, speech recognition uses the system Android speech recognition service (such as Google Speech Services) when an internet connection is available, and falls back to on-device offline recognition when offline (if an offline speech pack is installed on your device). Cookin itself does not record or store your voice audio on its servers.
 
 ### B. Google Sign-In (`openid`, `userinfo.email`, `userinfo.profile`)
 
-If you sign in with your Google Account, Cookin accesses:
+If you choose to sign in with your Google Account, Cookin accesses:
 
-- Your unique Google account identifier (`sub`) to associate your account, active session limit (up to 2 devices), community ratings, and optional subscription quotas.
-- Your email address and basic profile information to authenticate your session and automatically generate your public author handle (prefix before `@`).
+- Your unique Google account identifier (`sub`) to associate your account, active session limit (up to 2 mobile devices and 1 web session), community ratings, and optional quota tiers.
+- Your email address and basic profile information to authenticate your session. For privacy by default, new accounts are assigned a neutral random public handle (`chef-xxxxxxxx`), which you may customize once every 30 days.
 
 ### C. Google Drive Hidden App Folder (`https://www.googleapis.com/auth/drive.appdata`)
 
@@ -38,16 +38,25 @@ When you explicitly enable **Cloud Backups** or **Cloud Sync**, Cookin requests 
 - **Purpose:** Storing compressed recipe backup archives (`.zip`) and optional settings/recipe sync files (`settings.json.gz`, incremental recipe cards, and recipe photos).
 - **Strict Isolation:** Cookin **cannot** view, read, modify, or delete any of your personal files, documents, folders, or photos stored elsewhere on your Google Drive.
 
-### D. Optional Cloud Catalog, App Config, Feedback & AI Features (Cloudflare Workers & D1)
+### D. Backend Infrastructure, Subprocessors & AI Features
 
-- **Published Recipes, Collections & Ratings:** Recipes and collections you explicitly mark as `PUBLIC` or `UNLISTED` (published in English), as well as your recipe ratings, are stored on our backend infrastructure (Cloudflare Workers & Cloudflare D1) so they can be accessed via public links, access codes, or rated by signed-in users.
-- **App Configuration & Announcements:** On startup, the app sends its app version code (`X-App-Version`) to fetch system configuration (minimum supported version, modular maintenance status, and general service announcements). No personal advertising identifiers are sent.
-- **AI Parsing, Search & Kitchen Assistant:** When you submit recipe text, food photos, search queries, or kitchen assistant prompts, that input is transmitted securely over HTTPS to our backend AI gateway solely to generate the requested recipe structure, menu, or cooking answer.
-- **Voluntary Feedback:** Messages you voluntarily submit via the in-app feedback form are stored on our backend (Cloudflare D1) solely to review bug reports, improve the App, and respond to support requests.
+- **Cloud Hosting & Database (Cloudflare):** Our backend and database are hosted on Cloudflare, Inc. We store your account record, device identifiers, session metadata (device model/OS and client type), published recipes/collections, ratings, user block lists, and voluntary feedback.
+- **Rate Limiting & Security Logs:** To prevent abuse and brute-force attacks, IP addresses are temporarily processed for rate limiting and security audit logs. Content reports store only a one-way truncated SHA-256 hash of the IP address.
+- **Third-Party AI Providers (Subprocessors):** When you use AI Digitization (including food photos up to 5 MB), the Kitchen Assistant, or AI Search / Menu Planning (which may include up to 240 titles, tags, and ingredients from your local recipe library), your input is transmitted over HTTPS via our gateway to third-party AI model providers (such as Google Gemini, OpenAI-compatible APIs, or Anthropic Claude) solely to generate the requested response.
+- **AI Request Logs & Voluntary Feedback:** For diagnostics, abuse prevention, and quota accounting, our server temporarily logs brief snippets of AI requests and responses linked to your account, as well as voluntary in-app feedback messages.
 
 ---
 
-## 3. Google API Services User Data Policy (Limited Use Disclosure)
+## 3. Legal Bases (GDPR Art. 6) & International Transfers
+
+- **Contract / Service Provision (Art. 6(1)(b)):** Authentication, session management, cloud publishing, and AI features requested by you.
+- **Legitimate Interests (Art. 6(1)(f)):** Security, rate limiting, fraud/abuse prevention, and content moderation.
+- **Consent (Art. 6(1)(a)):** Optional Google Drive backups and functional favorites cookies on the web catalog.
+- **International Transfers:** Data processed by Cloudflare and third-party AI providers may be transferred to and processed in the United States and other jurisdictions under standard contractual safeguards.
+
+---
+
+## 4. Google API Services User Data Policy (Limited Use Disclosure)
 
 Cookin's use and transfer to any other app of information received from Google APIs will adhere to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the **Limited Use** requirements:
 
@@ -57,16 +66,21 @@ Cookin's use and transfer to any other app of information received from Google A
 
 ---
 
-## 4. Data Retention & Deletion
+## 5. Data Retention, Anonymization & Your Rights
 
-You remain in full control of your data at all times:
-
-- **Backups & Sync Files:** You can delete individual backups, clear all backup archives, or purge sync files directly inside Cookin's backup settings, or revoke Cookin's access at any time via [Google Account Permissions](https://myaccount.google.com/permissions).
-- **Downloaded Translation Models:** You can remove downloaded ML Kit offline language packs at any time in Cookin's settings.
-- **Published Cloud Recipes, Feedback & Account:** You can delete any published recipe or collection directly inside the app, or request full deletion of your backend account record and submitted feedback by emailing [ferrigproject@gmail.com](mailto:ferrigproject@gmail.coms).
+- **Automatic Expiration & Anonymization:** Inactive sessions expire and are purged after **90 days**. AI request logs (snippets and account link), feedback account links, admin audit IP addresses, and closed content reports are automatically **anonymized or deleted after 95 days**.
+- **Export & Portability (GDPR Art. 15 & 20):** You can download a full JSON export of your cloud data at any time in the app's Account Settings or on the [Account Deletion page](https://cooking.aetnox.workers.dev/delete-account).
+- **Account Deletion (GDPR Art. 17):** You can permanently delete your account and all associated cloud data immediately inside the app, on https://cooking.aetnox.workers.dev/delete-account, or by emailing [ferrigproject@gmail.com](mailto:ferrigproject@gmail.com).
+- **Backups & Permissions:** You can purge Google Drive backups in app settings or revoke access via [Google Account Permissions](https://myaccount.google.com/permissions).
 
 ---
 
-## 5. Changes to This Policy
+## 6. Children's Privacy
 
-We may update this Privacy Policy as new features are added to Cookin. Updates will be posted in this repository with a revised effective date.
+Cookin is not directed to children under **13 years of age** (or **16 years of age** in the European Economic Area / UK where required by local law). If you believe a child has provided personal data, please contact [ferrigproject@gmail.com](mailto:ferrigproject@gmail.com) for immediate deletion.
+
+---
+
+## 7. Changes to This Policy
+
+We may update this Privacy Policy as new features are added to Cookin. Updates will be posted on https://cooking.aetnox.workers.dev/privacy and in this repository with a revised effective date.

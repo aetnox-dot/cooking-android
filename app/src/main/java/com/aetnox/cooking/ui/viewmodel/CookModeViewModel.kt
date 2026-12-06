@@ -120,6 +120,7 @@ class CookModeViewModel(
     val uiState: StateFlow<CookModeUiState> = _uiState.asStateFlow()
 
     private val timerJobs = mutableMapOf<Int, Job>()
+    private var detectLangJob: Job? = null
 
     init {
         loadRecipe()
@@ -127,14 +128,42 @@ class CookModeViewModel(
         if (appContext != null) {
             viewModelScope.launch {
                 com.aetnox.cooking.data.local.AppSettingsManager.getSettingsFlow(appContext).collect { settings ->
+                    val prevLang = _uiState.value.appSettings.readingLanguage
                     _uiState.update { it.copy(appSettings = settings) }
+                    val details = _uiState.value.recipeWithDetails
+                    if (details != null && settings.readingLanguage != prevLang) {
+                        recheckForeignLanguage(details, settings)
+                    }
                 }
             }
         }
     }
 
     fun updateAppSettings(settings: com.aetnox.cooking.data.local.AppSettings) {
+        val prevLang = _uiState.value.appSettings.readingLanguage
         _uiState.update { it.copy(appSettings = settings) }
+        val details = _uiState.value.recipeWithDetails
+        if (details != null && settings.readingLanguage != prevLang) {
+            recheckForeignLanguage(details, settings)
+        }
+    }
+
+    private fun recheckForeignLanguage(
+        recipeDetails: RecipeWithDetails,
+        settings: com.aetnox.cooking.data.local.AppSettings = _uiState.value.appSettings
+    ) {
+        detectLangJob?.cancel()
+        detectLangJob = viewModelScope.launch(Dispatchers.IO) {
+            val rawRead = settings.readingLanguage
+            val targetLang = if (rawRead.isBlank() || rawRead == "system") {
+                java.util.Locale.getDefault().language.ifBlank { if (AppLocaleManager.isEnglish) "en" else "ru" }
+            } else {
+                rawRead
+            }
+            val detectedLang = com.aetnox.cooking.domain.translation.RecipeTranslator
+                .detectRecipeForeignLanguage(recipeDetails, targetLang)
+            _uiState.update { it.copy(detectedLanguage = detectedLang) }
+        }
     }
 
     private fun observeActiveTimers() {
@@ -183,17 +212,7 @@ class CookModeViewModel(
                         isLoading = false
                     )
 
-                    viewModelScope.launch(Dispatchers.IO) {
-                        val rawRead = _uiState.value.appSettings.readingLanguage
-                        val targetLang = if (rawRead.isBlank() || rawRead == "system") {
-                            java.util.Locale.getDefault().language.ifBlank { if (AppLocaleManager.isEnglish) "en" else "ru" }
-                        } else {
-                            rawRead
-                        }
-                        val detectedLang = com.aetnox.cooking.domain.translation.RecipeTranslator
-                            .detectRecipeForeignLanguage(recipeDetails, targetLang)
-                        _uiState.update { it.copy(detectedLanguage = detectedLang) }
-                    }
+                    recheckForeignLanguage(recipeDetails)
                 } else {
                     // Рецепт не найден (удалён/некорректный id) — не крутим спиннер бесконечно
                     _uiState.value = _uiState.value.copy(

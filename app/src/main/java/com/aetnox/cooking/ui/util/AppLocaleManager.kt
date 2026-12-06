@@ -3,11 +3,18 @@ package com.aetnox.cooking.ui.util
 import android.app.Activity
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
-enum class AppLanguage(val code: String, val label: String) {
-    RUSSIAN("ru", "Русский"),
-    ENGLISH("en", "English")
+enum class AppLanguage(
+    val code: String,
+    val label: String,
+    val backupDatePattern: String,
+    val backupDateTimePattern: String
+) {
+    RUSSIAN("ru", "Русский", "dd.MM.yyyy", "dd.MM.yyyy HH:mm"),
+    ENGLISH("en", "English", "MM/dd/yyyy", "MM/dd/yyyy HH:mm")
 }
 
 object AppLocaleManager {
@@ -94,5 +101,25 @@ object AppLocaleManager {
         val format = tr(ruFormat, enFormat)
         val locale = if (isEnglish) Locale.US else Locale.getDefault()
         return String.format(locale, format, *args)
+    }
+
+    fun formatBackupDate(timestamp: Long = System.currentTimeMillis()): String {
+        val lang = currentLanguage.value
+        val sdf = SimpleDateFormat(lang.backupDatePattern, Locale.forLanguageTag(lang.code))
+        return sdf.format(Date(timestamp))
+    }
+
+    fun formatBackupDefaultName(timestamp: Long = System.currentTimeMillis()): String {
+        val lang = currentLanguage.value
+        val sdf = SimpleDateFormat(lang.backupDateTimePattern, Locale.forLanguageTag(lang.code))
+        return sdf.format(Date(timestamp))
+    }
+
+    fun sanitizeBackupFileName(backupName: String): String {
+        val cleaned = backupName.trim()
+            .replace(Regex("[\\\\/:*?\"<>|]"), "-")
+            .replace(Regex("\\s+"), " ")
+            .trim('.', '-', ' ')
+        return cleaned.ifBlank { "Cookin_Backup" }
     }
 }

@@ -471,8 +471,8 @@ internal fun OnboardingStyleStep(
                 modifier = Modifier.weight(1f)
             )
             StylePillCard(
-                title = "Nothing OS",
-                subtitle = AppLocaleManager.tr("Монохром, NDot", "Monochrome, NDot"),
+                title = "Nothing Style",
+                subtitle = AppLocaleManager.tr("Монохром, Dot Matrix", "Monochrome, Dot Matrix"),
                 selected = activeStyle == AppThemeStyle.NOTHING,
                 onClick = { ThemeManager.setThemeStyle(context, AppThemeStyle.NOTHING) },
                 modifier = Modifier.weight(1f)

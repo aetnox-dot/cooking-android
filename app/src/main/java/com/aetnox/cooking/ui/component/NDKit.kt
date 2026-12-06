@@ -1125,10 +1125,12 @@ fun AdaptiveTextField(
     singleLine: Boolean = false,
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     minLines: Int = 1,
-    shape: androidx.compose.ui.graphics.Shape = CircleShape
+    shape: androidx.compose.ui.graphics.Shape = if (singleLine) CircleShape else RoundedCornerShape(24.dp)
 ) {
     val isNothingOS = ThemeManager.currentTheme.value == AppTheme.NOTHING
-    val actualShape = if (isNothingOS) CircleShape else shape
+    val actualShape = if (isNothingOS) {
+        if (singleLine) CircleShape else RoundedCornerShape(24.dp)
+    } else shape
     val textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
 
     OutlinedTextField(
@@ -1175,11 +1177,13 @@ fun AdaptiveTextField(
     singleLine: Boolean = false,
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     minLines: Int = 1,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(12.dp),
+    shape: androidx.compose.ui.graphics.Shape = if (singleLine) CircleShape else RoundedCornerShape(24.dp),
     visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None
 ) {
     val isNothingOS = ThemeManager.currentTheme.value == AppTheme.NOTHING
-    val actualShape = if (isNothingOS) RoundedCornerShape(16.dp) else shape
+    val actualShape = if (isNothingOS) {
+        if (singleLine) CircleShape else RoundedCornerShape(24.dp)
+    } else shape
     val textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
 
     OutlinedTextField(

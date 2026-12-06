@@ -540,6 +540,7 @@ object GeminiApiService {
         ingredientGroups: List<String>,
         steps: List<String>,
         tags: List<String>,
+        timerLabels: List<String> = emptyList(),
         chefHeatingType: String,
         chefTemperature: String,
         chefTiming: String,
@@ -562,7 +563,9 @@ object GeminiApiService {
             put("ingredient_notes", org.json.JSONArray(ingredientNotes))
             put("ingredient_groups", org.json.JSONArray(ingredientGroups))
             put("steps", org.json.JSONArray(steps))
-            put("tags", org.json.JSONArray(tags))
+            if (timerLabels.isNotEmpty()) {
+                put("timer_labels", org.json.JSONArray(timerLabels))
+            }
             put("chef_heating", chefHeatingType)
             put("chef_temperature", chefTemperature)
             put("chef_timing", chefTiming)
@@ -571,14 +574,20 @@ object GeminiApiService {
             put("post_cook_note", postCookNote)
             put("raw_notes", rawNotes)
         }
+        val timerLabelsRule = if (timerLabels.isNotEmpty()) {
+            " timer_labels (${timerLabels.size}),"
+        } else {
+            ""
+        }
+        val timerLabelsKey = if (timerLabels.isNotEmpty()) ", timer_labels" else ""
         val prompt = """
             Translate EVERY field of this culinary recipe JSON into natural $langName (code: $targetLanguageCode).
-            Note: input fields may contain mixed languages (for instance, English title/tags/ingredients with Russian steps/notes/units) — translate ALL non-$langName text so EVERY SINGLE field in the output JSON is cleanly in $langName.
+            Note: input fields may contain mixed languages (for instance, English title/ingredients with Russian steps/notes/units) — translate ALL non-$langName text so EVERY SINGLE field in the output JSON is cleanly in $langName.
             CRITICAL RULES:
             - Translate culinary units naturally into $langName (e.g. "порций"/"servings", "г"/"g", "мл"/"ml", "ч. л."/"tsp", "ст. л."/"tbsp", "шт."/"pcs"), including measurement units inside steps!
-            - Preserve ALL protected tokens structure verbatim: @[#N|Name] (translate Name inside @[#N|NewName] keeping #N intact!), #[...] timers (translate optional label after '|' if any, keep duration like 10min intact).
-            - Keep exact array lengths and order for ingredients (${ingredients.size}), ingredient_units (${ingredientUnits.size}), ingredient_selected_units (${ingredientSelectedUnits.size}), ingredient_notes (${ingredientNotes.size}), ingredient_groups (${ingredientGroups.size}), steps (${steps.size}), tags (${tags.size}).
-            - Return ONLY valid JSON with keys: title, description, yield_unit, ingredients, ingredient_units, ingredient_selected_units, ingredient_notes, ingredient_groups, steps, tags, chef_heating, chef_temperature, chef_timing, chef_readiness, notes, post_cook_note, raw_notes.
+            - Preserve ALL placeholders like __TOK_0__, __TOK_1__ verbatim and uppercase! Do NOT translate, remove, or rename __TOK_N__ placeholders.
+            - Keep exact array lengths and order for ingredients (${ingredients.size}), ingredient_units (${ingredientUnits.size}), ingredient_selected_units (${ingredientSelectedUnits.size}), ingredient_notes (${ingredientNotes.size}), ingredient_groups (${ingredientGroups.size}), steps (${steps.size}),$timerLabelsRule.
+            - Return ONLY valid JSON with keys: title, description, yield_unit, ingredients, ingredient_units, ingredient_selected_units, ingredient_notes, ingredient_groups, steps$timerLabelsKey, chef_heating, chef_temperature, chef_timing, chef_readiness, notes, post_cook_note, raw_notes.
 
             Input JSON:
             $inputJson
@@ -599,7 +608,7 @@ object GeminiApiService {
             descriptionEn = if (description.isBlank()) "" else obj.optString("description", description),
             ingredientsEn = readList("ingredients", ingredients),
             stepsEn = readList("steps", steps),
-            tagsEn = readList("tags", tags).map { it.lowercase().trim() },
+            tagsEn = tags,
             ingredientNotesEn = readList("ingredient_notes", ingredientNotes),
             ingredientGroupsEn = readList("ingredient_groups", ingredientGroups),
             chefHeatingTypeEn = if (chefHeatingType.isBlank()) "" else obj.optString("chef_heating", chefHeatingType),
@@ -611,7 +620,8 @@ object GeminiApiService {
             yieldUnitEn = if (yieldUnit.isBlank()) "" else obj.optString("yield_unit", yieldUnit).ifBlank { yieldUnit },
             ingredientUnitsEn = readList("ingredient_units", ingredientUnits),
             ingredientSelectedUnitsEn = readList("ingredient_selected_units", ingredientSelectedUnits),
-            rawNotesEn = if (rawNotes.isBlank()) "" else obj.optString("raw_notes", rawNotes)
+            rawNotesEn = if (rawNotes.isBlank()) "" else obj.optString("raw_notes", rawNotes),
+            timerLabelsEn = if (timerLabels.isEmpty()) emptyList() else readList("timer_labels", timerLabels)
         )
     }
 

@@ -58,7 +58,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
-            buildConfigField("String", "GEMINI_API_KEY", "\"$localGeminiApiKey\"")
+            buildConfigField("String", "GEMINI_API_KEY", "\"\"")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt")
             )

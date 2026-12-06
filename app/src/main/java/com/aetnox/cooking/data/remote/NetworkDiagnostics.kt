@@ -11,7 +11,7 @@ import javax.net.ssl.SSLException
  * Интеллектуальный диагностический модуль сетевых ошибок.
  * Различает:
  *  1. Полное отсутствие сети на устройстве (нет Wi-Fi / Mobile Data)
- *  2. Доступность интернета, но недоступность/блокировку сервера (рекомендация VPN / DoH DNS)
+ *  2. Доступность интернета, но недоступность сервера (ограничение сети провайдера / DoH DNS)
  *  3. Истечение таймаута соединения (30 сек)
  *  4. Ошибки шлюза, SSL и техническое обслуживание (503 / 50x)
  */
@@ -34,8 +34,8 @@ object NetworkDiagnostics {
         return when {
             cause is UnknownHostException ->
                 AppLocaleManager.tr(
-                    "🌐 Сервер приложения недоступен или заблокирован провайдером. Попробуйте включить VPN или настроить DNS (DoH) в настройках приложения.",
-                    "🌐 App server is unavailable or blocked by ISP. Try enabling VPN or configuring DNS (DoH) in app settings."
+                    "🌐 Не удалось подключиться к серверу. Ограничение связи происходит на стороне интернет-провайдера или сетевой инфраструктуры и не зависит от разработчика Cookin. Попробуйте настроить DNS (DoH) в настройках или используйте локальные функции офлайн.",
+                    "🌐 Could not reach the server. Connection restrictions occur on the ISP or network infrastructure side and are beyond the Cookin developer's control. You can try DNS (DoH) in settings or continue using local offline features."
                 )
 
             cause is SocketTimeoutException ->
@@ -46,14 +46,14 @@ object NetworkDiagnostics {
 
             cause is ConnectException ->
                 AppLocaleManager.tr(
-                    "🔌 Не удалось установить соединение с сервером. Возможно, адрес заблокирован — попробуйте включить VPN.",
-                    "🔌 Could not connect to the server. The address might be blocked — try enabling VPN."
+                    "🔌 Не удалось установить соединение с сервером. Ограничение связи происходит на стороне интернет-провайдера или сетевой инфраструктуры и не зависит от разработчика Cookin. Все локальные функции работают офлайн.",
+                    "🔌 Could not connect to the server. Connection restrictions occur on the ISP or network infrastructure side and are beyond the Cookin developer's control. All local features remain available offline."
                 )
 
             cause is SSLException ->
                 AppLocaleManager.tr(
-                    "🔒 Ошибка безопасного соединения (SSL/TLS). Возможна блокировка защищенного шлюза — попробуйте включить VPN.",
-                    "🔒 Secure connection error (SSL/TLS). Protected gateway might be blocked — try enabling VPN."
+                    "🔒 Ошибка защищённого соединения (SSL/TLS). Ограничение связи может происходить на стороне интернет-провайдера или сетевой инфраструктуры и не зависит от разработчика Cookin. Все локальные функции работают офлайн.",
+                    "🔒 Secure connection error (SSL/TLS). Connection restrictions may occur on the ISP or network infrastructure side and are beyond the Cookin developer's control. All local features remain available offline."
                 )
 
             throwable is ApiException -> {

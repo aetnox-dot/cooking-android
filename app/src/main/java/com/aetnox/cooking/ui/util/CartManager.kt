@@ -11,7 +11,8 @@ import kotlinx.serialization.json.Json
 data class CustomCartItem(
     val id: String = java.util.UUID.randomUUID().toString(),
     val name: String,
-    val isChecked: Boolean = false
+    val isChecked: Boolean = false,
+    val quantity: String = ""
 )
 
 object CartManager {
@@ -88,6 +89,9 @@ object CartManager {
         initialized = true
     }
 
+    fun ingredientKey(recipeId: Long, ingredientId: Long, ingredientName: String): String =
+        "r_${recipeId}_${ingredientId}_${ingredientName.trim().lowercase()}"
+
     fun toggleCheckedKey(context: Context, key: String) {
         val current = checkedKeys[key] == true
         if (current) {
@@ -98,14 +102,37 @@ object CartManager {
         saveCheckedKeys(context)
     }
 
+    fun setKeysChecked(context: Context, keys: Collection<String>, checked: Boolean) {
+        if (keys.isEmpty()) return
+        if (checked) {
+            keys.forEach { checkedKeys[it] = true }
+        } else {
+            keys.forEach { checkedKeys.remove(it) }
+        }
+        saveCheckedKeys(context)
+    }
+
+    fun clearRecipeState(context: Context, recipeId: Long) {
+        val prefix = "r_${recipeId}_"
+        val keysToRemove = checkedKeys.keys.filter { it.startsWith(prefix) }
+        var changedChecked = false
+        if (keysToRemove.isNotEmpty()) {
+            keysToRemove.forEach { checkedKeys.remove(it) }
+            changedChecked = true
+        }
+        val changedServings = recipeServings.remove(recipeId) != null
+        if (changedChecked) saveCheckedKeys(context)
+        if (changedServings) saveRecipeServings(context)
+    }
+
     fun isKeyChecked(key: String): Boolean {
         return checkedKeys[key] == true
     }
 
-    fun addCustomItem(context: Context, name: String) {
+    fun addCustomItem(context: Context, name: String, quantity: String = "") {
         val trimmed = name.trim()
         if (trimmed.isBlank()) return
-        val newItem = CustomCartItem(name = trimmed)
+        val newItem = CustomCartItem(name = trimmed, quantity = quantity.trim())
         val updated = customItems.value + newItem
         customItems.value = updated
         saveCustomItems(context)
@@ -126,7 +153,7 @@ object CartManager {
     }
 
     fun setRecipeServings(context: Context, recipeId: Long, servings: Double) {
-        if (servings <= 0.5) return
+        if (servings < 0.5) return
         recipeServings[recipeId] = servings
         saveRecipeServings(context)
     }
@@ -138,6 +165,10 @@ object CartManager {
     fun clearCheckedKeys(context: Context) {
         checkedKeys.clear()
         saveCheckedKeys(context)
+        if (customItems.value.any { it.isChecked }) {
+            customItems.value = customItems.value.map { if (it.isChecked) it.copy(isChecked = false) else it }
+            saveCustomItems(context)
+        }
     }
 
     fun clearCustomItems(context: Context) {
@@ -152,6 +183,36 @@ object CartManager {
         saveCheckedKeys(context)
         saveCustomItems(context)
         saveRecipeServings(context)
+    }
+
+    fun getBackupSnapshot(context: Context): Pair<List<CustomCartItem>, Set<String>> {
+        init(context.applicationContext)
+        return customItems.value.toList() to checkedKeys.filterValues { it }.keys.toSet()
+    }
+
+    fun restoreFromBackup(context: Context, items: List<CustomCartItem>, checked: Set<String>) {
+        val appCtx = context.applicationContext
+        init(appCtx)
+
+        val currentItems = customItems.value.toMutableList()
+        val existingIds = currentItems.map { it.id }.toMutableSet()
+        val existingNames = currentItems.map { it.name.trim().lowercase() }.toMutableSet()
+
+        items.forEach { item ->
+            val normName = item.name.trim().lowercase()
+            if (item.id !in existingIds && normName !in existingNames) {
+                currentItems.add(item)
+                existingIds.add(item.id)
+                existingNames.add(normName)
+            }
+        }
+
+        customItems.value = currentItems
+        checked.forEach { key ->
+            checkedKeys[key] = true
+        }
+        saveCustomItems(appCtx)
+        saveCheckedKeys(appCtx)
     }
 
     private fun saveCheckedKeys(context: Context) {

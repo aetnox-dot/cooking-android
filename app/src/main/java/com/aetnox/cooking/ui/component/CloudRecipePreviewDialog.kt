@@ -114,6 +114,7 @@ fun CloudRecipePreviewDialog(
     var isTranslatingPreview by remember { mutableStateOf(false) }
     var translatedByAi by remember { mutableStateOf(false) }
     var previewTranslateError by remember { mutableStateOf<String?>(null) }
+    var showReportDialog by remember { mutableStateOf(false) }
 
     val targetPreviewLang = remember(appSettings?.readingLanguage, AppLocaleManager.isEnglish) {
         val raw = appSettings?.readingLanguage.orEmpty()
@@ -857,6 +858,33 @@ fun CloudRecipePreviewDialog(
                                     )
                                 }
                             }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = AppLocaleManager.tr(
+                                    "Рецепт опубликован пользователем — проверяйте аллергены и термообработку.",
+                                    "User-submitted recipe — verify allergens and safe cooking temperatures."
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { showReportDialog = true }) {
+                                Text(AppLocaleManager.tr("Пожаловаться", "Report"))
+                            }
+                        }
+
+                        if (showReportDialog) {
+                            ReportContentDialog(
+                                targetType = "recipe",
+                                targetId = effectiveCloudId,
+                                onDismiss = { showReportDialog = false }
+                            )
                         }
                     }
                 }

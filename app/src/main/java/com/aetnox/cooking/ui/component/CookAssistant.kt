@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Restaurant
@@ -102,13 +103,34 @@ fun CookAssistantSheet(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                MochiAiIcon(size = 24.dp)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = AppLocaleManager.tr("Ассистент шефа", "Chef Assistant"),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+            var showAiReportDialog by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MochiAiIcon(size = 24.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = AppLocaleManager.tr("Ассистент шефа · ИИ", "Chef Assistant · AI"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                IconButton(onClick = { showAiReportDialog = true }) {
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Default.Flag,
+                        contentDescription = AppLocaleManager.tr("Пожаловаться на ответ ИИ", "Report AI output"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (showAiReportDialog) {
+                ReportContentDialog(
+                    targetType = "ai_output",
+                    targetId = "cook_assistant",
+                    onDismiss = { showAiReportDialog = false }
                 )
             }
 

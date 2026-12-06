@@ -22,6 +22,10 @@ Get the latest APK directly from the [GitHub Releases Page](https://github.com/a
 3466faeef394a35e96fafd27b2230d5ca1374489685503a07c3e1f189a4700f6
 ```
 
+### 🔒 Antivirus Scan Reports
+- [VirusTotal](https://www.virustotal.com/gui/file/3466faeef394a35e96fafd27b2230d5ca1374489685503a07c3e1f189a4700f6/detection) — APK security scan report
+- [Koodous](https://koodous.com/apks/3466faeef394a35e96fafd27b2230d5ca1374489685503a07c3e1f189a4700f6/general-information) — APK static & behavioral analysis
+
 ---
 
 ## 🌟 Key Features

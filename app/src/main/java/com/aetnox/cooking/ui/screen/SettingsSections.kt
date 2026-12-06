@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -569,9 +571,36 @@ fun SettingsSectionContent(
                         }
 
                         var isExportingCloud by remember { mutableStateOf(false) }
+                        var pendingCloudExportJson by remember { mutableStateOf<String?>(null) }
                         var showDeleteAccountDialog by remember { mutableStateOf(false) }
                         var isDeletingAccount by remember { mutableStateOf(false) }
                         val accountScope = rememberCoroutineScope()
+
+                        val createCloudExportLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.CreateDocument("application/json")
+                        ) { uri ->
+                            val jsonToSave = pendingCloudExportJson
+                            pendingCloudExportJson = null
+                            if (uri != null && jsonToSave != null) {
+                                runCatching {
+                                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                                        out.write(jsonToSave.toByteArray(Charsets.UTF_8))
+                                    } ?: error("Cannot open output stream")
+                                }.onSuccess {
+                                    Toast.makeText(
+                                        context,
+                                        AppLocaleManager.tr("Облачные данные сохранены", "Cloud data saved"),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.message ?: AppLocaleManager.tr("Не удалось сохранить файл", "Failed to save file"),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
 
                         OutlinedButton(
                             onClick = {
@@ -581,14 +610,8 @@ fun SettingsSectionContent(
                                     val res = com.aetnox.cooking.data.remote.BackendRepository(context.applicationContext).exportUserData()
                                     isExportingCloud = false
                                     res.onSuccess { jsonStr ->
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "application/json"
-                                            putExtra(Intent.EXTRA_SUBJECT, "cookin-data-export.json")
-                                            putExtra(Intent.EXTRA_TEXT, jsonStr)
-                                        }
-                                        runCatching {
-                                            context.startActivity(Intent.createChooser(shareIntent, AppLocaleManager.tr("Сохранить данные", "Save data")))
-                                        }
+                                        pendingCloudExportJson = jsonStr
+                                        createCloudExportLauncher.launch("cookin-cloud-data.json")
                                     }.onFailure { err ->
                                         Toast.makeText(context, err.message ?: AppLocaleManager.tr("Ошибка экспорта", "Export failed"), Toast.LENGTH_SHORT).show()
                                     }

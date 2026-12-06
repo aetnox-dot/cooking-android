@@ -2,6 +2,7 @@ package com.aetnox.cooking.ui.screen
 
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
+import com.aetnox.cooking.ui.theme.performCookinHaptic
 
 import com.aetnox.cooking.ui.viewmodel.BackupViewModel
 import com.aetnox.cooking.ui.component.BatchActionMode
@@ -70,9 +71,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.aetnox.cooking.ui.component.OnboardingTourOverlay
+import com.aetnox.cooking.ui.component.QuickStartCard
+import com.aetnox.cooking.ui.component.TourTargetId
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -348,9 +356,13 @@ fun RecipeListScreen(
         factory = BackupViewModel.Factory(repository)
     )
     val currentViewMode by ViewModeManager.currentViewMode
+    val tourTargets = remember { mutableStateMapOf<TourTargetId, Rect>() }
+    val isTourActive by OnboardingManager.tourActiveFlow.collectAsState()
+    val isQuickStartDismissed by OnboardingManager.quickStartDismissedFlow.collectAsState()
 
     LaunchedEffect(Unit) {
         launch { CartManager.initAsync(context) }
+        OnboardingManager.isQuickStartDismissed(context)
         viewModel.initSettingsObserver(context)
         viewModel.checkOnboardingOnLaunch(context)
         launch {
@@ -397,6 +409,12 @@ fun RecipeListScreen(
             onOpenSampleRecipe = {
                 viewModel.dismissOnboarding(context)
                 viewModel.openSampleRecipe { id -> onRecipeTransitionSource(null); onNavigateToCookMode(id, "OVERVIEW", null) }
+            },
+            onStartTour = {
+                viewModel.dismissOnboarding(context)
+                activeBottomTab = MainBottomTab.COOKBOOK
+                viewModel.setCookbookSubTab(com.aetnox.cooking.ui.viewmodel.CookbookSubTab.RECIPES)
+                OnboardingManager.startTour()
             }
         )
     }
@@ -607,6 +625,7 @@ fun RecipeListScreen(
         )
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Row(modifier = Modifier.fillMaxSize()) {
         if (useNavRail) {
             com.aetnox.cooking.ui.component.CookinNavRail(
@@ -619,6 +638,7 @@ fun RecipeListScreen(
                 },
                 compact = windowLayout.isCompactHeight,
                 modifier = Modifier
+                    .onGloballyPositioned { tourTargets[TourTargetId.NAVIGATION] = it.boundsInRoot() }
                     .cookinSharedOverlay(zIndexInOverlay = 2f)
                     .recipeChromeMotion(flightHidden = flightHidden)
             )
@@ -740,7 +760,12 @@ fun RecipeListScreen(
                     shape = CircleShape,
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.padding(bottom = fabBottomPadding).cookinSharedOverlay(zIndexInOverlay = 2f).recipeChromeMotion(flightHidden = flightHidden).testTag("action_106")
+                    modifier = Modifier
+                        .padding(bottom = fabBottomPadding)
+                        .onGloballyPositioned { tourTargets[TourTargetId.ADD_RECIPE] = it.boundsInRoot() }
+                        .cookinSharedOverlay(zIndexInOverlay = 2f)
+                        .recipeChromeMotion(flightHidden = flightHidden)
+                        .testTag("action_106")
                 ) {
                     Icon(
                         Icons.Default.Add,
@@ -995,12 +1020,27 @@ fun RecipeListScreen(
 
                             val recipeModels = uiState.recipeUiModels
 
+                            val hasActiveFilter = uiState.searchQuery.isNotBlank() || uiState.statusFilter != null || uiState.selectedTags.isNotEmpty() || uiState.maxTimeMinutes != null || uiState.onlyFavorites || uiState.maxCalories != null
+                            val showQuickStartCard = recipeModels.size <= 1 && isQuickStartDismissed == false && !hasActiveFilter
+                            val quickStartBlock: @Composable () -> Unit = {
+                                QuickStartCard(
+                                    onAddRecipeClick = { onNavigateToEdit(null) },
+                                    onOpenSampleClick = {
+                                        viewModel.openSampleRecipe { id ->
+                                            onRecipeTransitionSource(null)
+                                            onNavigateToCookMode(id, "OVERVIEW", null)
+                                        }
+                                    },
+                                    onStartTourClick = { OnboardingManager.startTour() },
+                                    onDismiss = { OnboardingManager.setQuickStartDismissed(context, true) }
+                                )
+                            }
                             if (uiState.isLoading) {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     CookinLoadingIndicator()
                                 }
                             } else if (recipeModels.isEmpty()) {
-                                val hasFilters = uiState.searchQuery.isNotBlank() || uiState.statusFilter != null || uiState.selectedTags.isNotEmpty() || uiState.maxTimeMinutes != null || uiState.onlyFavorites || uiState.maxCalories != null
+                                val hasFilters = hasActiveFilter
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     com.aetnox.cooking.ui.component.EmptyStateView(
                                         icon = Icons.Default.MenuBook,
@@ -1023,10 +1063,19 @@ fun RecipeListScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    if (showQuickStartCard) {
+                                        item(span = { GridItemSpan(maxLineSpan) }, key = "quick_start_card") {
+                                            quickStartBlock()
+                                        }
+                                    }
                                     itemsIndexed(recipeModels, key = { _, it -> it.recipeWithDetails.recipe.id }, contentType = { _, _ -> "recipe" }) { index, item ->
                                         RecipeGridCardItem(
                                             itemUiModel = item,
-                                            modifier = Modifier.sharedRecipeCard(item.recipeWithDetails.recipe.id).then(cookinAnimateItem(withPlacement = true, withFadeIn = false)).cookinStaggeredEntrance(index),
+                                            modifier = Modifier
+                                                .then(if (index == 0) Modifier.onGloballyPositioned { tourTargets[TourTargetId.FIRST_RECIPE] = it.boundsInRoot() } else Modifier)
+                                                .sharedRecipeCard(item.recipeWithDetails.recipe.id)
+                                                .then(cookinAnimateItem(withPlacement = true, withFadeIn = false))
+                                                .cookinStaggeredEntrance(index),
                                             onCardClick = { onRecipeTransitionSource(item.recipeWithDetails); onNavigateToCookMode(item.recipeWithDetails.recipe.id, "OVERVIEW", null) },
                                             onCookClick = { onRecipeTransitionSource(item.recipeWithDetails); onNavigateToCookMode(item.recipeWithDetails.recipe.id, "STEP_BY_STEP", null) },
                                             onEditClick = { onNavigateToEdit(item.recipeWithDetails.recipe.id) },
@@ -1047,10 +1096,19 @@ fun RecipeListScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    if (showQuickStartCard) {
+                                        item(span = { GridItemSpan(maxLineSpan) }, key = "quick_start_card") {
+                                            quickStartBlock()
+                                        }
+                                    }
                                     itemsIndexed(recipeModels, key = { _, it -> it.recipeWithDetails.recipe.id }, contentType = { _, _ -> "recipe" }) { index, item ->
                                         RecipeCardItem(
                                             itemUiModel = item,
-                                            modifier = Modifier.sharedRecipeCard(item.recipeWithDetails.recipe.id).then(cookinAnimateItem(withPlacement = true, withFadeIn = false)).cookinStaggeredEntrance(index),
+                                            modifier = Modifier
+                                                .then(if (index == 0) Modifier.onGloballyPositioned { tourTargets[TourTargetId.FIRST_RECIPE] = it.boundsInRoot() } else Modifier)
+                                                .sharedRecipeCard(item.recipeWithDetails.recipe.id)
+                                                .then(cookinAnimateItem(withPlacement = true, withFadeIn = false))
+                                                .cookinStaggeredEntrance(index),
                                             onCardClick = { onRecipeTransitionSource(item.recipeWithDetails); onNavigateToCookMode(item.recipeWithDetails.recipe.id, "OVERVIEW", null) },
                                             onCookClick = { onRecipeTransitionSource(item.recipeWithDetails); onNavigateToCookMode(item.recipeWithDetails.recipe.id, "STEP_BY_STEP", null) },
                                             onEditClick = { onNavigateToEdit(item.recipeWithDetails.recipe.id) },
@@ -1069,10 +1127,19 @@ fun RecipeListScreen(
                                     contentPadding = PaddingValues(top = 8.dp, bottom = listBottomPadding),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    if (showQuickStartCard) {
+                                        item(key = "quick_start_card") {
+                                            quickStartBlock()
+                                        }
+                                    }
                                     itemsIndexed(recipeModels, key = { _, it -> it.recipeWithDetails.recipe.id }, contentType = { _, _ -> "recipe" }) { index, item ->
                                         RecipeCardItem(
                                             itemUiModel = item,
-                                            modifier = Modifier.sharedRecipeCard(item.recipeWithDetails.recipe.id).then(cookinAnimateItem(withPlacement = true, withFadeIn = false)).cookinStaggeredEntrance(index),
+                                            modifier = Modifier
+                                                .then(if (index == 0) Modifier.onGloballyPositioned { tourTargets[TourTargetId.FIRST_RECIPE] = it.boundsInRoot() } else Modifier)
+                                                .sharedRecipeCard(item.recipeWithDetails.recipe.id)
+                                                .then(cookinAnimateItem(withPlacement = true, withFadeIn = false))
+                                                .cookinStaggeredEntrance(index),
                                             onCardClick = { onRecipeTransitionSource(item.recipeWithDetails); onNavigateToCookMode(item.recipeWithDetails.recipe.id, "OVERVIEW", null) },
                                             onCookClick = { onRecipeTransitionSource(item.recipeWithDetails); onNavigateToCookMode(item.recipeWithDetails.recipe.id, "STEP_BY_STEP", null) },
                                             onEditClick = { onNavigateToEdit(item.recipeWithDetails.recipe.id) },
@@ -1272,7 +1339,10 @@ fun RecipeListScreen(
                                                     focusedBorderColor = MaterialTheme.colorScheme.primary,
                                                     unfocusedBorderColor = if (isNothingTheme) MaterialTheme.colorScheme.outlineVariant else Color.Transparent
                                                 ),
-                                                modifier = Modifier.weight(1f).testTag("input_201")
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .onGloballyPositioned { tourTargets[TourTargetId.SEARCH] = it.boundsInRoot() }
+                                                    .testTag("input_201")
                                             )
 
                                             val filterActive = activeAdvancedCount > 0 || isFilterSheetVisuallyOpen
@@ -1328,7 +1398,7 @@ fun RecipeListScreen(
                                                             interactionSource = filterSource,
                                                             indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current,
                                                             onClick = {
-                                                                filterHaptics.performHapticFeedback(com.aetnox.cooking.ui.theme.CookinHaptic.Tap)
+                                                                filterHaptics.performCookinHaptic(com.aetnox.cooking.ui.theme.CookinHaptic.Tap)
                                                                 showFilterSection = true
                                                             }
                                                         )
@@ -1464,9 +1534,20 @@ fun RecipeListScreen(
                 if (next == MainBottomTab.SETTINGS && activeBottomTab != next) settingsReturnTab = activeBottomTab
                 activeBottomTab = next
             },
-            modifier = Modifier.align(Alignment.BottomCenter).cookinSharedOverlay(zIndexInOverlay = 2f).recipeChromeMotion(flightHidden = flightHidden)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .onGloballyPositioned { tourTargets[TourTargetId.NAVIGATION] = it.boundsInRoot() }
+                .cookinSharedOverlay(zIndexInOverlay = 2f)
+                .recipeChromeMotion(flightHidden = flightHidden)
         )
     }
+    }
+    }
+    if (isTourActive && !uiState.isShowingOnboardingDialog && activeBottomTab == MainBottomTab.COOKBOOK) {
+        OnboardingTourOverlay(
+            targets = tourTargets,
+            onFinish = { OnboardingManager.completeTour(context) }
+        )
     }
     }
 }
@@ -2365,7 +2446,7 @@ fun RecipeGridCardItem(
                                 interactionSource = favSource,
                                 indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
                             ) {
-                                gridHaptics.performHapticFeedback(
+                                gridHaptics.performCookinHaptic(
                                     if (recipe.isFavorite) com.aetnox.cooking.ui.theme.CookinHaptic.ToggleOff
                                     else com.aetnox.cooking.ui.theme.CookinHaptic.ToggleOn
                                 )
@@ -2396,7 +2477,7 @@ fun RecipeGridCardItem(
                                     interactionSource = menuSource,
                                     indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
                                 ) {
-                                    gridHaptics.performHapticFeedback(com.aetnox.cooking.ui.theme.CookinHaptic.Tap)
+                                    gridHaptics.performCookinHaptic(com.aetnox.cooking.ui.theme.CookinHaptic.Tap)
                                     menuLoaded = true
                                     showMenu = true
                                 }

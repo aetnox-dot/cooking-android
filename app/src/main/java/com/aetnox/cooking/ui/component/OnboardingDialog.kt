@@ -67,7 +67,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.aetnox.cooking.data.local.AppSettings
 import com.aetnox.cooking.data.local.AppSettingsManager
-import com.aetnox.cooking.domain.translation.MlKitLanguageManager
 import com.aetnox.cooking.ui.theme.AlertDialog
 import com.aetnox.cooking.ui.theme.Button
 import com.aetnox.cooking.ui.theme.CookinCenteredScreenBox
@@ -84,14 +83,8 @@ import com.aetnox.cooking.ui.theme.isNothingTheme
 import com.aetnox.cooking.ui.util.AppLocaleManager
 import com.aetnox.cooking.ui.viewmodel.BackupUiState
 import com.aetnox.cooking.ui.viewmodel.BackupViewModel
-import com.google.mlkit.nl.translate.TranslateLanguage
-import com.google.mlkit.nl.translate.TranslateRemoteModel
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private enum class OnboardingStage(
     val titleRu: String,
@@ -102,42 +95,28 @@ private enum class OnboardingStage(
     INTRO(
         titleRu = "Добро пожаловать в Cookin",
         titleEn = "Welcome to Cookin",
-        subtitleRu = "Готовим твою персональную кулинарную книгу...",
-        subtitleEn = "Preparing your personal cookbook..."
+        subtitleRu = "Твоя уютная кулинарная книга",
+        subtitleEn = "Your personal smart cookbook"
     ),
-    LANGUAGE(
-        titleRu = "Язык и перевод",
-        titleEn = "Language & Translation",
-        subtitleRu = "Выберите язык интерфейса и офлайн-перевода рецептов",
-        subtitleEn = "Pick your interface language and offline recipe translation"
+    WELCOME(
+        titleRu = "Язык и стиль",
+        titleEn = "Language & Style",
+        subtitleRu = "Выбери удобный язык и внешний вид",
+        subtitleEn = "Pick your language and look"
     ),
-    STYLE(
-        titleRu = "Стиль и палитра",
-        titleEn = "Style & Palette",
-        subtitleRu = "Все темы, шрифты и превью работают в реальном времени",
-        subtitleEn = "All themes, fonts and live previews update instantly"
-    ),
-    FEATURES(
-        titleRu = "Что умеет Cookin",
-        titleEn = "What Cookin Can Do",
-        subtitleRu = "Умная готовка, ИИ-помощник, облачный хаб и корзина",
-        subtitleEn = "Smart cook mode, AI assistant, Cloud Hub and grocery cart"
-    ),
-    ACCOUNT(
-        titleRu = "Аккаунт и облако",
-        titleEn = "Account & Cloud",
-        subtitleRu = "Синхронизация и бэкапы через Google — по желанию",
-        subtitleEn = "Optional sync and backups with your Google account"
+    HOW_IT_WORKS(
+        titleRu = "Три главные вещи",
+        titleEn = "Three simple things",
+        subtitleRu = "Без сложных меню — вот как всё устроено",
+        subtitleEn = "No clutter — here is how it works"
     ),
     READY(
-        titleRu = "Всё готово к готовке!",
-        titleEn = "Ready to Cook!",
-        subtitleRu = "Настройки сохранены — откройте книгу или демо-рецепт",
-        subtitleEn = "Your setup is saved — open your cookbook or try the sample dish"
+        titleRu = "Всё готово!",
+        titleEn = "You're all set!",
+        subtitleRu = "Покажем кнопки на главном экране или сразу откроем рецепт",
+        subtitleEn = "Let's take a quick look around or jump right in"
     )
 }
-
-private val mlKitBackgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -145,7 +124,8 @@ fun OnboardingDialog(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     backupViewModel: BackupViewModel? = null,
-    onOpenSampleRecipe: () -> Unit = {}
+    onOpenSampleRecipe: () -> Unit = {},
+    onStartTour: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -156,10 +136,8 @@ fun OnboardingDialog(
     var currentStage by rememberSaveable { mutableStateOf(OnboardingStage.INTRO) }
     val setupStages = remember {
         listOf(
-            OnboardingStage.LANGUAGE,
-            OnboardingStage.STYLE,
-            OnboardingStage.FEATURES,
-            OnboardingStage.ACCOUNT,
+            OnboardingStage.WELCOME,
+            OnboardingStage.HOW_IT_WORKS,
             OnboardingStage.READY
         )
     }
@@ -188,10 +166,10 @@ fun OnboardingDialog(
     }
 
     // После сборки логотипа в интро плавно поднимаем его вверх и переходим к настройке
-    val introFinished = animTimeSec >= MochiTimeline.TOTAL + 0.85f
+    val introFinished = animTimeSec >= MochiTimeline.TOTAL + 0.55f
     LaunchedEffect(currentStage, introFinished) {
         if (currentStage == OnboardingStage.INTRO && introFinished) {
-            currentStage = OnboardingStage.LANGUAGE
+            currentStage = OnboardingStage.WELCOME
         }
     }
 
@@ -205,50 +183,18 @@ fun OnboardingDialog(
     )
     val backupUiState = backupViewModel?.uiState?.collectAsState()?.value ?: BackupUiState()
 
-    var downloadedMlKitModels by remember { mutableStateOf<List<TranslateRemoteModel>>(emptyList()) }
-    var downloadingLangCode by remember { mutableStateOf<String?>(null) }
-    var mlKitStatusMessage by remember { mutableStateOf<String?>(null) }
-
     LaunchedEffect(Unit) {
         backupViewModel?.initSessionObserver(context)
-        downloadedMlKitModels = MlKitLanguageManager.getDownloadedModels()
-    }
-
-    val startBackgroundModelDownload: (String) -> Unit = { langCode ->
-        if (langCode.isNotBlank() && langCode != "system" && langCode != TranslateLanguage.ENGLISH) {
-            downloadingLangCode = langCode
-            mlKitStatusMessage = AppLocaleManager.tr(
-                "Загрузка языкового пакета в фоне (~30 МБ)...",
-                "Downloading language pack in background (~30 MB)..."
-            )
-            mlKitBackgroundScope.launch {
-                val res = MlKitLanguageManager.downloadModel(langCode)
-                val updated = MlKitLanguageManager.getDownloadedModels()
-                withContext(Dispatchers.Main) {
-                    downloadingLangCode = null
-                    downloadedMlKitModels = updated
-                    mlKitStatusMessage = res.fold(
-                        onSuccess = {
-                            AppLocaleManager.tr(
-                                "Языковой пакет готов для офлайн-перевода",
-                                "Language pack is ready for offline translation"
-                            )
-                        },
-                        onFailure = { err ->
-                            AppLocaleManager.tr(
-                                "Не удалось загрузить пакет: ${err.localizedMessage ?: "ошибка сети"}",
-                                "Failed to download pack: ${err.localizedMessage ?: "network error"}"
-                            )
-                        }
-                    )
-                }
-            }
-        }
     }
 
     val finishOnboarding: () -> Unit = {
         MochiReleaseTracker.markReleaseDialogSeen(context)
         onDismissRequest()
+    }
+
+    val finishWithTour: () -> Unit = {
+        MochiReleaseTracker.markReleaseDialogSeen(context)
+        onStartTour()
     }
 
     val finishWithSample: () -> Unit = {
@@ -261,7 +207,7 @@ fun OnboardingDialog(
         if (animTimeSec < MochiTimeline.TOTAL) {
             animTimeSec = MochiTimeline.TOTAL
         }
-        currentStage = OnboardingStage.LANGUAGE
+        currentStage = OnboardingStage.WELCOME
     }
 
     val isIntro = currentStage == OnboardingStage.INTRO
@@ -501,27 +447,14 @@ fun OnboardingDialog(
 
                                 when (stage) {
                                     OnboardingStage.INTRO -> Unit
-                                    OnboardingStage.LANGUAGE -> OnboardingLanguageStep(
-                                        appSettings = appSettings,
-                                        downloadedModels = downloadedMlKitModels,
-                                        downloadingLangCode = downloadingLangCode,
-                                        statusMessage = mlKitStatusMessage,
-                                        onDownloadPack = startBackgroundModelDownload
-                                    )
-                                    OnboardingStage.STYLE -> OnboardingStyleStep(appSettings = appSettings)
-                                    OnboardingStage.FEATURES -> OnboardingFeaturesStep()
-                                    OnboardingStage.ACCOUNT -> OnboardingAccountStep(
+                                    OnboardingStage.WELCOME -> OnboardingWelcomeStep(appSettings = appSettings)
+                                    OnboardingStage.HOW_IT_WORKS -> OnboardingBasicsStep()
+                                    OnboardingStage.READY -> OnboardingReadyStep(
                                         backupViewModel = backupViewModel,
                                         backupUiState = backupUiState,
-                                        onContinueWithoutAccount = {
-                                            haptic.performHapticFeedback(CookinHaptic.Tap)
-                                            currentStage = OnboardingStage.READY
-                                        }
-                                    )
-                                    OnboardingStage.READY -> OnboardingReadyStep(
-                                        backupUiState = backupUiState,
-                                        onFinish = finishOnboarding,
-                                        onOpenSampleRecipe = finishWithSample
+                                        onStartTour = finishWithTour,
+                                        onOpenSampleRecipe = finishWithSample,
+                                        onFinish = finishOnboarding
                                     )
                                 }
                             }

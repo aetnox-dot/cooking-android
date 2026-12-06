@@ -98,8 +98,9 @@ class BackendRepository(private val appContext: Context) {
             )
         }
         val now = System.currentTimeMillis()
-        if (!forceRefresh && (cachedUserStatus != null) && (now - lastStatusFetchTime < 5000L)) {
-            return Result.success(cachedUserStatus!!)
+        val cached = cachedUserStatus
+        if (!forceRefresh && cached != null && (now - lastStatusFetchTime < 5000L)) {
+            return Result.success(cached)
         }
         return runCall {
             api.getUserStatus()

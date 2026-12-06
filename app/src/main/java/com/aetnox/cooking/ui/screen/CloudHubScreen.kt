@@ -419,7 +419,7 @@ internal fun CatalogTab(
 
         res.onSuccess { resp ->
             val list = if (resp is com.aetnox.cooking.data.remote.model.RecipeSearchResponse) resp.results else (resp as com.aetnox.cooking.data.remote.model.RecipesListResponse).recipes
-            recipes = if (reset) list else recipes + list
+            recipes = (if (reset) list else recipes + list).distinctBy { it.recipeId }
             hasMore = if (resp is com.aetnox.cooking.data.remote.model.RecipeSearchResponse) resp.hasMore else (resp as com.aetnox.cooking.data.remote.model.RecipesListResponse).hasMore
             currentPage = page
             if (resp is com.aetnox.cooking.data.remote.model.RecipeSearchResponse) {
@@ -767,7 +767,7 @@ internal fun CollectionsTab(
         isLoading = true
         val res = repository.getPublicCollections(page = page, limit = 20, query = searchQuery.trim())
         res.onSuccess { resp ->
-            collections = if (reset) resp.collections else collections + resp.collections
+            collections = (if (reset) resp.collections else collections + resp.collections).distinctBy { it.collectionId }
             hasMore = resp.hasMore
             currentPage = page
         }
@@ -1051,7 +1051,7 @@ internal fun AllAuthorsSegment(
 
         val res = repository.getAuthors(page = page, limit = 20, query = searchQuery.trim())
         res.onSuccess { resp ->
-            authors = if (reset) resp.authors else authors + resp.authors
+            authors = (if (reset) resp.authors else authors + resp.authors).distinctBy { it.authorSlug }
             hasMore = resp.hasMore
             currentPage = page
         }

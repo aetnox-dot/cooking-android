@@ -16,19 +16,18 @@ import androidx.compose.ui.Modifier
 /** Retargetable Material 3 transition; outgoing content stays composed until exit ends. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun <T : Enum<T>> CookinTabTransition(
+inline fun <reified T : Enum<T>> CookinTabTransition(
     targetTab: T,
     modifier: Modifier = Modifier,
     vertical: Boolean = false,
-    content: @Composable (T) -> Unit
+    crossinline content: @Composable (T) -> Unit
 ) {
+    val entries = enumValues<T>()
     CookinTabTransition(targetTab.ordinal, modifier, vertical = vertical) { index ->
-        content(enumValuesFor(targetTab)[index])
+        val safeIndex = index.coerceIn(0, entries.lastIndex)
+        content(entries[safeIndex])
     }
 }
-
-// Enum entries are supplied by the instance's declaring class, without requiring reified callers.
-private fun <T : Enum<T>> enumValuesFor(value: T): Array<T> = value.declaringJavaClass.enumConstants!!
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable

@@ -664,7 +664,8 @@ class RecipeRepository(
             tags = current.tags.map { it.name }
         )
 
-        return recipeDao.getRecipeWithDetailsByIdSync(recipeId)!!
+        return recipeDao.getRecipeWithDetailsByIdSync(recipeId)
+            ?: current.copy(recipe = updatedRecipe, ingredients = updatedIngredients)
     }
 
     suspend fun saveRecipesAsCollection(collectionName: String, recipeIds: List<Long>) {

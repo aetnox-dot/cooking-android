@@ -383,7 +383,7 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
             }
         }
 
-        val uiModels = filtered.map { item ->
+        val uiModels = filtered.distinctBy { it.recipe.id }.map { item ->
             val recipe = item.recipe
             val existingModel = uiModelCache[recipe.id]
             if (existingModel != null && existingModel.recipeWithDetails === item) {

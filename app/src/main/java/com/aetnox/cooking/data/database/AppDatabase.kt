@@ -227,14 +227,18 @@ abstract class AppDatabase : RoomDatabase() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)
                             CoroutineScope(Dispatchers.IO).launch {
-                                val database = getInstance(context)
-                                val sample = SampleData.createSampleRecipeData()
-                                database.recipeDao().saveFullRecipe(
-                                    recipe = sample.recipe,
-                                    ingredients = sample.ingredients,
-                                    steps = sample.steps,
-                                    tags = sample.tags
-                                )
+                                runCatching {
+                                    val database = getInstance(context)
+                                    val sample = SampleData.createSampleRecipeData()
+                                    database.recipeDao().saveFullRecipe(
+                                        recipe = sample.recipe,
+                                        ingredients = sample.ingredients,
+                                        steps = sample.steps,
+                                        tags = sample.tags
+                                    )
+                                }.onFailure { e ->
+                                    com.aetnox.cooking.ui.util.AppLogger.e("DB", "Failed to populate sample data", e)
+                                }
                             }
                         }
 

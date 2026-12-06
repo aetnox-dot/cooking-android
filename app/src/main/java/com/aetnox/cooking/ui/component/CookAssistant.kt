@@ -201,7 +201,7 @@ fun CookAssistantSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(bottom = 10.dp)
             ) {
-                items(quickQuestions, key = { it }) { question ->
+                items(quickQuestions.distinct(), key = { it }) { question ->
                     SuggestionChip(
                         onClick = { viewModel.askAssistant(context, question) },
                         label = { Text(question, style = MaterialTheme.typography.labelMedium) }

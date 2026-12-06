@@ -111,10 +111,20 @@ class RecipeEditViewModel(
             if (item != null) {
                 originalRecipe = item.recipe
                 val r = item.recipe
-                val ingUi = item.ingredients.mapIndexed { idx, ing ->
+                val usedRefIds = mutableSetOf<Int>()
+                var nextRefId = (item.ingredients.maxOfOrNull { it.refId } ?: 0).coerceAtLeast(0)
+                val ingUi = item.ingredients.map { ing ->
+                    val assignedRefId = if (ing.refId > 0 && usedRefIds.add(ing.refId)) {
+                        ing.refId
+                    } else {
+                        do {
+                            nextRefId++
+                        } while (!usedRefIds.add(nextRefId))
+                        nextRefId
+                    }
                     IngredientUiItem(
                         id = ing.id,
-                        refId = if (ing.refId > 0) ing.refId else (idx + 1),
+                        refId = assignedRefId,
                         name = ing.name,
                         amountStr = if (ing.amount > 0) UnitConverter.formatAmount(ing.amount, ing.unit) else "",
                         unit = ing.unit,

@@ -488,10 +488,14 @@ fun CookingNavHost(
                                 navController.navigateWithMotion("${CookingRoutes.COOK_MODE}/$longId?initialTab=OVERVIEW")
                             } else {
                                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
-                                    val r = repository.getRecipeByAnyId(recipeId)
-                                    if (r != null) {
-                                        recipeTransitionSource.value = null
-                                        navController.navigateWithMotion("${CookingRoutes.COOK_MODE}/${r.recipe.id}?initialTab=OVERVIEW")
+                                    runCatching {
+                                        val r = repository.getRecipeByAnyId(recipeId)
+                                        if (r != null) {
+                                            recipeTransitionSource.value = null
+                                            navController.navigateWithMotion("${CookingRoutes.COOK_MODE}/${r.recipe.id}?initialTab=OVERVIEW")
+                                        }
+                                    }.onFailure { e ->
+                                        AppLogger.w("NAV", "CollectionDetail -> Recipe lookup failed for $recipeId", e)
                                     }
                                 }
                             }

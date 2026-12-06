@@ -62,6 +62,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -382,8 +383,8 @@ fun CookModeScreen(
                     }
                     VoiceCommand.STOP -> {
                         val activeStep = sortedSteps.getOrNull(uiState.activeStepIndex - 1)
-                        if (activeStep != null && uiState.stepTimers[activeStep.stepNumber]?.isRunning == true) {
-                            val timer = uiState.stepTimers[activeStep.stepNumber]!!
+                        val timer = activeStep?.let { uiState.stepTimers[it.stepNumber] }
+                        if (activeStep != null && timer?.isRunning == true) {
                             viewModel.startOrPauseStepTimer(context, activeStep.stepNumber, timer.totalSeconds)
                         }
                     }
@@ -2791,7 +2792,7 @@ fun StepCardWithBadges(
             if (stepImages.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(stepImages, key = { it }) { uriStr ->
+                    itemsIndexed(stepImages, key = { idx, uri -> "${idx}_$uri" }) { _, uriStr ->
                         val isVideo = MediaViewerUtils.isVideoUri(uriStr, context)
                         Box(
                             modifier = Modifier
@@ -3316,7 +3317,7 @@ private fun CookStepMediaGallery(
 ) {
     val context = LocalContext.current
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(uris, key = { it }) { uriStr ->
+        itemsIndexed(uris, key = { idx, uri -> "${idx}_$uri" }) { _, uriStr ->
             val isVideo = MediaViewerUtils.isVideoUri(uriStr, context)
             Box(
                 modifier = Modifier

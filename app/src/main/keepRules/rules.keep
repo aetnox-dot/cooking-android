@@ -3,6 +3,7 @@
 
 # --- Room Database (Entities, DAOs, Migrations, Database) ---
 -keep class com.aetnox.cooking.data.entity.** { *; }
+-keep class com.aetnox.cooking.data.relation.** { *; }
 -keep class com.aetnox.cooking.data.dao.** { *; }
 -keep class com.aetnox.cooking.data.database.** { *; }
 -keep class * extends androidx.room.RoomDatabase
@@ -12,6 +13,7 @@
 -keepclassmembers class com.aetnox.cooking.** {
     *** Companion;
 }
+-keep,includedescriptorclasses class com.aetnox.cooking.**$$serializer { *; }
 -keepclasseswithmembers class com.aetnox.cooking.** {
     kotlinx.serialization.KSerializer serializer(...);
 }

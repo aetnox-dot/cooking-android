@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -420,7 +421,7 @@ fun RecipeEditScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(uiState.imageUris, key = { it }) { uriStr ->
+                                itemsIndexed(uiState.imageUris, key = { idx, uri -> "${idx}_$uri" }) { _, uriStr ->
                                     val isVideo = MediaViewerUtils.isVideoUri(uriStr, context)
                                     Box(
                                         modifier = Modifier
@@ -762,7 +763,7 @@ fun RecipeEditScreen(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(suggestedTags, key = { it }) { tag ->
+                                    items(suggestedTags.distinct(), key = { it }) { tag ->
                                         AssistChip(
                                             onClick = {
                                                 viewModel.addTag(tag)
@@ -934,7 +935,7 @@ fun RecipeEditScreen(
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        items(validIngredients, key = { it.refId }) { ing ->
+                                        items(validIngredients.distinctBy { it.refId }, key = { it.refId }) { ing ->
                                             val displayName = if (ing.groupName.isNotBlank()) "${ing.name} (${ing.groupName})" else ing.name
                                             AssistChip(
                                                 onClick = {
@@ -1135,7 +1136,7 @@ fun RecipeEditScreen(
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
-                                                    items(autocompleteCandidates, key = { it.refId }) { ing ->
+                                                    items(autocompleteCandidates.distinctBy { it.refId }, key = { it.refId }) { ing ->
                                                         val label = if (ing.groupName.isNotBlank()) "${ing.name} (${ing.groupName})" else ing.name
                                                         AssistChip(
                                                             onClick = {
@@ -1153,7 +1154,7 @@ fun RecipeEditScreen(
                                     if (stepItem.imageUris.isNotEmpty()) {
                                         Spacer(modifier = Modifier.height(6.dp))
                                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            items(stepItem.imageUris, key = { it }) { uriStr ->
+                                            itemsIndexed(stepItem.imageUris, key = { idx, uri -> "${idx}_$uri" }) { _, uriStr ->
                                                 val isVideo = MediaViewerUtils.isVideoUri(uriStr, context)
                                                 Box(
                                                     modifier = Modifier
@@ -1401,7 +1402,7 @@ fun RecipeEditScreen(
                             if (uiState.imageUris.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(8.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(uiState.imageUris, key = { it }) { uriStr ->
+                                    itemsIndexed(uiState.imageUris, key = { idx, uri -> "${idx}_$uri" }) { _, uriStr ->
                                         val isVideo = MediaViewerUtils.isVideoUri(uriStr, context)
                                         Box(
                                             modifier = Modifier

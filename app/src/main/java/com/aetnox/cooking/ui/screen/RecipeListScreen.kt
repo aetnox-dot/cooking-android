@@ -1724,7 +1724,7 @@ fun CloudRecipeItemCard(
             if (!item.tags.isNullOrEmpty()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(item.tags, key = { it }) { tag ->
+                    items(item.tags.distinct(), key = { it }) { tag ->
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,

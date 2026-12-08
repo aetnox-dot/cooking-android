@@ -16,15 +16,15 @@
 
 Get the latest APK directly from the [GitHub Releases Page](https://github.com/aetnox-dot/cooking-android/releases).
 
-**v2.0.0 «Mochi»** (`versionCode 20000`) — SHA-256:
+**v2.1.0** (`versionCode 20100`) — SHA-256:
 
 ```
-3466faeef394a35e96fafd27b2230d5ca1374489685503a07c3e1f189a4700f6
+f345c5180c69fb628ff7f72eb4679a8ca2a35e6ddc8dcd6de028651635da2579
 ```
 
 ### 🔒 Antivirus Scan Reports
-- [VirusTotal](https://www.virustotal.com/gui/file/3466faeef394a35e96fafd27b2230d5ca1374489685503a07c3e1f189a4700f6/detection) — APK security scan report
-- [Koodous](https://koodous.com/apks/3466faeef394a35e96fafd27b2230d5ca1374489685503a07c3e1f189a4700f6/general-information) — APK static & behavioral analysis
+- [VirusTotal](https://www.virustotal.com/gui/file/f345c5180c69fb628ff7f72eb4679a8ca2a35e6ddc8dcd6de028651635da2579?nocache=1) — APK security scan report
+- [Koodous](https://koodous.com/apks/f345c5180c69fb628ff7f72eb4679a8ca2a35e6ddc8dcd6de028651635da2579/general-information) — APK static & behavioral analysis
 
 ---
 

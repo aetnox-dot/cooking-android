@@ -35,6 +35,7 @@ data class ConfigFeaturesDto(
     @SerialName("assistant_enabled") val assistantEnabled: Boolean = true,
     @SerialName("ai_search_enabled") val aiSearchEnabled: Boolean = true,
     @SerialName("feedback_enabled") val feedbackEnabled: Boolean = true,
+    @SerialName("translate_enabled") val translateEnabled: Boolean = true,
     @SerialName("google_auth_enabled") val googleAuthEnabled: Boolean = false
 )
 
@@ -47,7 +48,8 @@ data class MaintenanceModuleFlagsDto(
     @SerialName("cloud_rating") val cloudRating: Boolean = false,
     @SerialName("ai_parse") val aiParse: Boolean = false,
     @SerialName("ai_search") val aiSearch: Boolean = false,
-    @SerialName("ai_assistant") val aiAssistant: Boolean = false
+    @SerialName("ai_assistant") val aiAssistant: Boolean = false,
+    @SerialName("translate") val translate: Boolean = false
 )
 
 /**
@@ -108,7 +110,9 @@ data class AuthResponse(
     @SerialName("account_id") val accountId: String,
     @SerialName("plan_level") val planLevel: Int,
     @SerialName("subscription_until") val subscriptionUntil: Long,
-    @SerialName("author_slug") val authorSlug: String? = null
+    @SerialName("author_slug") val authorSlug: String? = null,
+    @SerialName("analytics_level") val analyticsLevel: String? = null,
+    @SerialName("has_explicit_choice") val hasExplicitChoice: Boolean? = null
 )
 
 @Serializable
@@ -134,7 +138,9 @@ data class UserStatusResponse(
     @SerialName("monthly_resets_at") val monthlyResetsAt: Long = 0L,
     @SerialName("quotas") val quotas: UserQuotasDto,
     @SerialName("features") val features: UserFeaturesDto,
-    @SerialName("ai_costs") val aiCosts: AiCostsDto? = null
+    @SerialName("ai_costs") val aiCosts: AiCostsDto? = null,
+    @SerialName("analytics_level") val analyticsLevel: String? = null,
+    @SerialName("has_explicit_choice") val hasExplicitChoice: Boolean? = null
 )
 
 @Serializable
@@ -661,6 +667,10 @@ object ApiErrorCodes {
     const val SEARCH_SESSION_NOT_FOUND = "SEARCH_SESSION_NOT_FOUND"
     const val SEARCH_SESSION_EXPIRED = "SEARCH_SESSION_EXPIRED"
 
+    // Серверный шлюз перевода (v2.1)
+    const val TRANSLATE_QUOTA_EXCEEDED = "TRANSLATE_QUOTA_EXCEEDED"
+    const val TRANSLATE_FAILED = "TRANSLATE_FAILED"
+
     // ИИ-каскад (502/500)
     const val AI_UNAVAILABLE = "AI_UNAVAILABLE"
     const val AI_OVERLOADED = "AI_OVERLOADED"
@@ -933,4 +943,73 @@ data class UpdateSlugResponse(
     @SerialName("author_slug") val authorSlug: String = "",
     @SerialName("changed") val changed: Boolean = false
 )
+
+// --- Аналитика и шлюз перевода (v2.1) ---
+
+@Serializable
+data class UpdateAnalyticsRequest(
+    @SerialName("analytics_level") val analyticsLevel: String,
+    @SerialName("has_explicit_choice") val hasExplicitChoice: Boolean = true
+)
+
+@Serializable
+data class UpdateAnalyticsResponse(
+    @SerialName("success") val success: Boolean = true,
+    @SerialName("analytics_level") val analyticsLevel: String? = null,
+    @SerialName("has_explicit_choice") val hasExplicitChoice: Boolean? = null
+)
+
+@Serializable
+data class TranslatedIngredientFieldDto(
+    @SerialName("name") val name: String = "",
+    @SerialName("note") val note: String = "",
+    @SerialName("groupName") val groupName: String = "",
+    @SerialName("unit") val unit: String = "",
+    @SerialName("selectedUnit") val selectedUnit: String = ""
+)
+
+@Serializable
+data class RecipeTranslateFieldsDto(
+    @SerialName("title") val title: String = "",
+    @SerialName("description") val description: String = "",
+    @SerialName("yieldUnit") val yieldUnit: String = "",
+    @SerialName("ingredients") val ingredients: List<TranslatedIngredientFieldDto> = emptyList(),
+    @SerialName("steps") val steps: List<String> = emptyList(),
+    @SerialName("timerLabels") val timerLabels: List<String> = emptyList(),
+    @SerialName("chefHeatingType") val chefHeatingType: String = "",
+    @SerialName("chefTemperature") val chefTemperature: String = "",
+    @SerialName("chefTiming") val chefTiming: String = "",
+    @SerialName("chefReadinessSign") val chefReadinessSign: String = "",
+    @SerialName("notes") val notes: String = "",
+    @SerialName("postCookNote") val postCookNote: String = "",
+    @SerialName("rawNotes") val rawNotes: String = "",
+    @SerialName("tags") val tags: List<String> = emptyList()
+)
+
+@Serializable
+data class RecipeTranslateRequest(
+    @SerialName("recipe_id") val recipeId: String,
+    @SerialName("target_lang") val targetLang: String,
+    @SerialName("content_hash") val contentHash: String,
+    @SerialName("source_lang") val sourceLang: String = "auto",
+    @SerialName("translate_tags") val translateTags: Boolean = false,
+    @SerialName("recipe") val recipe: RecipeTranslateFieldsDto
+)
+
+@Serializable
+data class RecipeTranslateResponse(
+    @SerialName("success") val success: Boolean = true,
+    @SerialName("cached") val cached: Boolean = false,
+    @SerialName("recipe_id") val recipeId: String? = null,
+    @SerialName("target_lang") val targetLang: String? = null,
+    @SerialName("source_lang") val sourceLang: String? = null,
+    @SerialName("content_hash") val contentHash: String? = null,
+    @SerialName("provider") val provider: String? = null,
+    @SerialName("remaining_today") val remainingToday: Int? = null,
+    @SerialName("translated") val translated: RecipeTranslateFieldsDto? = null,
+    @SerialName("translation") val translation: RecipeTranslateFieldsDto? = null
+) {
+    val effectiveTranslation: RecipeTranslateFieldsDto?
+        get() = translated ?: translation
+}
 

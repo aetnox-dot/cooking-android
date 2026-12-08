@@ -207,6 +207,18 @@ interface CookingApiService {
     suspend fun updateAuthorSlug(
         @Body body: UpdateSlugRequest
     ): Response<UpdateSlugResponse>
+
+    // ─── АНАЛИТИКА И СЕРВЕРНЫЙ ШЛЮЗ ПЕРЕВОДА (V2.1) ───
+
+    @PATCH("user/analytics")
+    suspend fun updateAnalyticsPreferences(
+        @Body body: UpdateAnalyticsRequest
+    ): Response<UpdateAnalyticsResponse>
+
+    @POST("recipe/translate")
+    suspend fun translateRecipe(
+        @Body body: RecipeTranslateRequest
+    ): Response<RecipeTranslateResponse>
 }
 
 

@@ -81,11 +81,24 @@ class CookingVoiceAssistant(
         shouldKeepListening = true
         consecutiveErrors = 0
         val isOnline = NetworkObserver.isOnline(context)
-        speechRecognizer = if (!isOnline && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        } else {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        }.apply {
+        val recognizer = try {
+            if (!isOnline && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) }
+                    .getOrElse { SpeechRecognizer.createSpeechRecognizer(context) }
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(context)
+            }
+        } catch (_: Exception) {
+            null
+        }
+
+        if (recognizer == null) {
+            shouldKeepListening = false
+            _isListening.value = false
+            return
+        }
+
+        speechRecognizer = recognizer.apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     consecutiveErrors = 0

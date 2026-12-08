@@ -154,9 +154,9 @@ object TimerNotificationManager {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(contentPendingIntent)
-            .addAction(0, AppLocaleManager.tr("+1 мин", "+1 min"), addMinPendingIntent)
-            .addAction(0, if (isPaused) AppLocaleManager.tr("Продолжить", "Resume") else AppLocaleManager.tr("Пауза", "Pause"), togglePendingIntent)
-            .addAction(0, AppLocaleManager.tr("Сбросить", "Reset"), resetPendingIntent)
+            .addAction(R.drawable.ic_notification, AppLocaleManager.tr("+1 мин", "+1 min"), addMinPendingIntent)
+            .addAction(R.drawable.ic_notification, if (isPaused) AppLocaleManager.tr("Продолжить", "Resume") else AppLocaleManager.tr("Пауза", "Pause"), togglePendingIntent)
+            .addAction(R.drawable.ic_notification, AppLocaleManager.tr("Сбросить", "Reset"), resetPendingIntent)
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
@@ -272,8 +272,8 @@ object TimerNotificationManager {
             .setOngoing(false)
             .setAutoCancel(true)
             .setContentIntent(contentPendingIntent)
-            .addAction(0, AppLocaleManager.tr("+1 мин", "+1 min"), addMinPendingIntent)
-            .addAction(0, AppLocaleManager.tr("Сбросить", "Reset"), resetPendingIntent)
+            .addAction(R.drawable.ic_notification, AppLocaleManager.tr("+1 мин", "+1 min"), addMinPendingIntent)
+            .addAction(R.drawable.ic_notification, AppLocaleManager.tr("Сбросить", "Reset"), resetPendingIntent)
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())

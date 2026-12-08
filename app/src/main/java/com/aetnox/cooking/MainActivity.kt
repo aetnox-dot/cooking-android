@@ -48,13 +48,29 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(startupBgArgb))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            splashScreen.setOnExitAnimationListener { splashView ->
-                splashView.setBackgroundColor(startupBgArgb)
-                splashView.animate()
-                    .alpha(0f)
-                    .setDuration(180L)
-                    .withEndAction { splashView.remove() }
-                    .start()
+            runCatching {
+                splashScreen.setOnExitAnimationListener { splashView ->
+                    runCatching {
+                        splashView.setBackgroundColor(startupBgArgb)
+                        splashView.animate()
+                            .alpha(0f)
+                            .setDuration(180L)
+                            .withEndAction {
+                                runCatching {
+                                    if (splashView.parent != null) {
+                                        splashView.remove()
+                                    }
+                                }
+                            }
+                            .start()
+                    }.onFailure {
+                        runCatching {
+                            if (splashView.parent != null) {
+                                splashView.remove()
+                            }
+                        }
+                    }
+                }
             }
         }
         com.aetnox.cooking.ui.theme.CookinAnimationSettings.refreshAsync(this)

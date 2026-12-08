@@ -168,6 +168,7 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
     private var isOnboardingObserverStarted = false
     private var isSessionObserverStarted = false
     private var isOpeningSampleRecipe = false
+    private var localSearchTrackJob: kotlinx.coroutines.Job? = null
 
     // Cloud StateFlows
     private val _activeMainTab = MutableStateFlow(MainTab.LOCAL)
@@ -599,6 +600,17 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
     fun onSearchQueryChanged(query: String) {
         AppLogger.d("SEARCH_DBG", "ViewModel onSearchQueryChanged: query='$query', previous='${_searchQuery.value}'")
         _searchQuery.value = query
+        localSearchTrackJob?.cancel()
+        if (query.trim().length >= 2) {
+            localSearchTrackJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(700L)
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.trackSearch(
+                    mode = "local_fts",
+                    scope = "local",
+                    resultsCount = uiState.value.recipes.size
+                )
+            }
+        }
     }
 
     fun onCloudSearchQueryChanged(query: String) {
@@ -628,6 +640,11 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
                 _isSearchingCloud.value = false
                 _cloudSearchResults.value = res.results
                 _cloudSearchMessage.value = msg
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.trackSearch(
+                    mode = "cloud_text",
+                    scope = "cloud",
+                    resultsCount = res.results.size
+                )
             }.onFailure { err ->
                 AppLogger.w("NET", "searchCloudRecipes failed: ${err.localizedMessage}", err)
                 _isSearchingCloud.value = false
@@ -743,18 +760,22 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
     fun onTagToggled(tagName: String) {
         val current = _selectedTags.value
         _selectedTags.value = if (current.contains(tagName)) current - tagName else current + tagName
+        trackCurrentFilters()
     }
 
     fun onStatusFilterSelected(status: String?) {
         _statusFilter.value = status
+        trackCurrentFilters()
     }
 
     fun onMaxTimeFilterSelected(minutes: Int?) {
         _maxTimeMinutes.value = minutes
+        trackCurrentFilters()
     }
 
     fun onOnlyFavoritesToggled(onlyFav: Boolean) {
         _onlyFavorites.value = onlyFav
+        trackCurrentFilters()
     }
 
     fun toggleRecipeFavorite(recipeId: Long, currentIsFavorite: Boolean) {
@@ -777,10 +798,22 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
 
     fun onMaxCaloriesFilterSelected(calories: Int?) {
         _maxCalories.value = calories
+        trackCurrentFilters()
     }
 
     fun onSortModeSelected(sortMode: SortMode) {
         _sortMode.value = sortMode
+        trackCurrentFilters()
+    }
+
+    private fun trackCurrentFilters() {
+        com.aetnox.cooking.domain.analytics.AnalyticsManager.trackFilter(
+            hasTags = _selectedTags.value.isNotEmpty(),
+            hasStatus = _statusFilter.value != null,
+            onlyFavorites = _onlyFavorites.value,
+            hasMaxTime = _maxTimeMinutes.value != null,
+            sortMode = _sortMode.value.name
+        )
     }
 
     fun clearAllFilters() {
@@ -1207,6 +1240,11 @@ class RecipeListViewModel(val repository: RecipeRepository) : ViewModel() {
                     "single" -> false
                     else -> currentRecipes.size > 60 // "auto" mode
                 }
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.trackSearch(
+                    mode = if (useTwoPhase) "ai_two_phase" else "ai_single",
+                    scope = scope,
+                    resultsCount = currentRecipes.size
+                )
 
                 if (useTwoPhase) {
                     var planResult = repo.aiSearchPlan(

@@ -37,6 +37,7 @@ data class StartupState(
     val assistantEnabled: Boolean = true,
     val aiSearchEnabled: Boolean = true,
     val feedbackEnabled: Boolean = true,
+    val translateEnabled: Boolean = true,
     val googleAuthEnabled: Boolean = false,
     val accountNotFound: Boolean = false,
     val configFetchFailed: Boolean = false,
@@ -64,7 +65,8 @@ object AppStartupManager {
         "cloud_rating",
         "ai_parse",
         "ai_search",
-        "ai_assistant"
+        "ai_assistant",
+        "translate"
     )
 
     fun updateOnlineStatus(isOnline: Boolean) {
@@ -82,6 +84,7 @@ object AppStartupManager {
             "ai_parse" -> t("ИИ-оцифровка рецептов", "AI recipe digitizing")
             "ai_search" -> t("ИИ-поиск", "AI search")
             "ai_assistant" -> t("Кухонный ассистент", "Cooking assistant")
+            "translate" -> t("Серверный перевод", "Server translation")
             else -> moduleName
         }
     }
@@ -122,6 +125,7 @@ object AppStartupManager {
             "ai_parse" -> flags.copy(aiParse = true)
             "ai_search" -> flags.copy(aiSearch = true)
             "ai_assistant" -> flags.copy(aiAssistant = true)
+            "translate" -> flags.copy(translate = true)
             else -> flags
         }
         val cleanMsg = serverMessage?.takeIf { it.isNotBlank() && it != "MAINTENANCE" }
@@ -154,6 +158,7 @@ object AppStartupManager {
             "ai_parse" -> mod.modules.aiParse
             "ai_search" -> mod.modules.aiSearch
             "ai_assistant" -> mod.modules.aiAssistant
+            "translate" -> mod.modules.translate
             else -> false
         }
     }
@@ -400,6 +405,7 @@ object AppStartupManager {
         val assistantEnabled = config.features?.assistantEnabled ?: true
         val aiSearchEnabled = config.features?.aiSearchEnabled ?: true
         val feedbackEnabled = config.features?.feedbackEnabled ?: true
+        val translateEnabled = config.features?.translateEnabled ?: true
         val googleAuthEnabled = config.features?.googleAuthEnabled ?: false
         config.translationModel?.let { tm ->
             com.aetnox.cooking.domain.translation.HyTranslationModelManager.saveRemoteModelConfig(context, tm)
@@ -425,6 +431,7 @@ object AppStartupManager {
                 assistantEnabled = assistantEnabled,
                 aiSearchEnabled = aiSearchEnabled,
                 feedbackEnabled = feedbackEnabled,
+                translateEnabled = translateEnabled,
                 googleAuthEnabled = googleAuthEnabled,
                 isServerUnavailable = false,
                 configFetchFailed = false
@@ -451,6 +458,7 @@ object AppStartupManager {
                 assistantEnabled = assistantEnabled,
                 aiSearchEnabled = aiSearchEnabled,
                 feedbackEnabled = feedbackEnabled,
+                translateEnabled = translateEnabled,
                 googleAuthEnabled = googleAuthEnabled,
                 isServerUnavailable = false,
                 configFetchFailed = false
@@ -471,7 +479,8 @@ object AppStartupManager {
             "cloud_rating" to (flags?.cloudRating ?: false),
             "ai_parse" to (flags?.aiParse ?: false),
             "ai_search" to (flags?.aiSearch ?: false),
-            "ai_assistant" to (flags?.aiAssistant ?: false)
+            "ai_assistant" to (flags?.aiAssistant ?: false),
+            "translate" to (flags?.translate ?: false)
         )
         var anyNewModuleIncident = false
         moduleStates.forEach { (id, isDown) ->
@@ -534,78 +543,89 @@ object AppStartupManager {
         // без конкуренции с инициализацией OkHttp/Retrofit/TLS на CPU (критично на бюджетных устройствах).
         kotlinx.coroutines.delay(400L)
         kotlinx.coroutines.withContext(Dispatchers.IO) {
-            val isOnlineNow = NetworkObserver.isOnline(appContext)
-            _startupState.value = _startupState.value.copy(isChecking = true, isOnline = isOnlineNow, error = null)
+            try {
+                val isOnlineNow = NetworkObserver.isOnline(appContext)
+                _startupState.value = _startupState.value.copy(isChecking = true, isOnline = isOnlineNow, error = null)
 
-            if (!isOnlineNow) {
-                _startupState.value = _startupState.value.copy(isChecking = false)
-                return@withContext
-            }
+                if (!isOnlineNow) {
+                    _startupState.value = _startupState.value.copy(isChecking = false, isSessionReady = true)
+                    return@withContext
+                }
 
-            val repo = BackendRepository(appContext)
+                val repo = BackendRepository(appContext)
 
-            // 1. GET /app/config
-            val configResult = repo.getAppConfig()
-            configResult.onSuccess { config ->
-                applyAppConfig(appContext, config)
-            }.onFailure { err ->
-                val formattedError = NetworkDiagnostics.formatErrorMessage(appContext, err)
-                if (err is ApiException) {
-                    if (err.httpCode == 503 || err.errorCode == ApiErrorCodes.MAINTENANCE) {
-                        if (err.module.isNullOrBlank()) {
-                            // Глобальные техработы: /app/config сам отвечает 503,
-                            // текст сервера берём из тела (поле "message").
-                            reportGlobalMaintenance(appContext, err.message)
-                            _startupState.value = _startupState.value.copy(
-                                isChecking = false,
-                                isSessionReady = true
-                            )
-                            return@withContext
-                        } else {
-                            reportModuleMaintenance(err.module, appContext, err.message)
+                // 1. GET /app/config
+                val configResult = repo.getAppConfig()
+                configResult.onSuccess { config ->
+                    applyAppConfig(appContext, config)
+                }.onFailure { err ->
+                    val formattedError = NetworkDiagnostics.formatErrorMessage(appContext, err)
+                    if (err is ApiException) {
+                        if (err.httpCode == 503 || err.errorCode == ApiErrorCodes.MAINTENANCE) {
+                            if (err.module.isNullOrBlank()) {
+                                // Глобальные техработы: /app/config сам отвечает 503,
+                                // текст сервера берём из тела (поле "message").
+                                reportGlobalMaintenance(appContext, err.message)
+                                _startupState.value = _startupState.value.copy(
+                                    isChecking = false,
+                                    isSessionReady = true
+                                )
+                                return@withContext
+                            } else {
+                                reportModuleMaintenance(err.module, appContext, err.message)
+                                _startupState.value = _startupState.value.copy(
+                                    isChecking = false,
+                                    isSessionReady = true,
+                                    isServerUnavailable = false
+                                )
+                                return@withContext
+                            }
+                        }
+                        if (err.httpCode == 426 || err.errorCode == ApiErrorCodes.UPGRADE_REQUIRED) {
                             _startupState.value = _startupState.value.copy(
                                 isChecking = false,
                                 isSessionReady = true,
-                                isServerUnavailable = false
+                                isUpdateRequired = true
                             )
                             return@withContext
                         }
                     }
-                    if (err.httpCode == 426 || err.errorCode == ApiErrorCodes.UPGRADE_REQUIRED) {
-                        _startupState.value = _startupState.value.copy(
-                            isChecking = false,
-                            isSessionReady = true,
-                            isUpdateRequired = true
-                        )
-                        return@withContext
+                    // Интернет есть, но сервер не ответил или вернул 5xx/ошибку соединения
+                    _startupState.value = _startupState.value.copy(
+                        isChecking = false,
+                        isSessionReady = true,
+                        isServerUnavailable = true,
+                        configFetchFailed = true,
+                        error = formattedError
+                    )
+                }
+
+                // 2. Проверка сессии: без токена сессии нет — в настройках показывается
+                //    кнопка входа через Google. Молча сессию не создаём.
+                val token = SessionManager.getToken(appContext)
+                if (token != null) {
+                    val statusRes = repo.getUserStatus()
+                    statusRes.onFailure { err ->
+                        if (err is ApiException && (err.errorCode == ApiErrorCodes.SESSION_NOT_FOUND || err.errorCode == "ACCOUNT_NOT_FOUND" || err.httpCode == 404)) {
+                            _startupState.value = _startupState.value.copy(accountNotFound = true)
+                        }
                     }
                 }
-                // Интернет есть, но сервер не ответил или вернул 5xx/ошибку соединения
+
                 _startupState.value = _startupState.value.copy(
                     isChecking = false,
-                    isSessionReady = true,
-                    isServerUnavailable = true,
-                    configFetchFailed = true,
-                    error = formattedError
+                    isSessionReady = true
+                )
+            } finally {
+                val snap = SessionManager.getSessionSnapshot(appContext)
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.onProfileInitialized(
+                    context = appContext,
+                    level = snap.analyticsLevel,
+                    accountId = snap.accountId.takeIf { it.isNotBlank() && snap.sessionToken != null },
+                    email = snap.googleEmail,
+                    chefName = snap.authorSlug
                 )
             }
-
-            // 2. Проверка сессии: без токена сессии нет — в настройках показывается
-            //    кнопка входа через Google. Молча сессию не создаём.
-            val token = SessionManager.getToken(appContext)
-            if (token != null) {
-                val statusRes = repo.getUserStatus()
-                statusRes.onFailure { err ->
-                    if (err is ApiException && (err.errorCode == ApiErrorCodes.SESSION_NOT_FOUND || err.errorCode == "ACCOUNT_NOT_FOUND" || err.httpCode == 404)) {
-                        _startupState.value = _startupState.value.copy(accountNotFound = true)
-                    }
-                }
-            }
-
-            _startupState.value = _startupState.value.copy(
-                isChecking = false,
-                isSessionReady = true
-            )
         }
     }
 
@@ -649,6 +669,7 @@ object AppStartupManager {
     /** Аккаунт удалён на сервере: чистим локальную сессию — вход заново через Google. */
     suspend fun resetDeletedAccount(context: Context) {
         SessionManager.clear(context)
+        com.aetnox.cooking.domain.analytics.AnalyticsManager.onLogout(context)
         _startupState.value = _startupState.value.copy(accountNotFound = false)
     }
 }

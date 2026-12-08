@@ -21,11 +21,13 @@ import androidx.room.migration.Migration
 import com.aetnox.cooking.data.dao.FavoriteAuthorDao
 import com.aetnox.cooking.data.dao.LocalCollectionDao
 import com.aetnox.cooking.data.dao.SyncTombstoneDao
+import com.aetnox.cooking.data.dao.TranslatedRecipeCacheDao
 import com.aetnox.cooking.data.entity.FavoriteAuthorEntity
 import com.aetnox.cooking.data.entity.LocalCollectionEntity
 import com.aetnox.cooking.data.entity.LocalCollectionRecipeCrossRef
 import com.aetnox.cooking.data.entity.RecipeFtsEntity
 import com.aetnox.cooking.data.entity.SyncTombstoneEntity
+import com.aetnox.cooking.data.entity.TranslatedRecipeCacheEntity
 
 @Database(
     entities = [
@@ -38,10 +40,11 @@ import com.aetnox.cooking.data.entity.SyncTombstoneEntity
         FavoriteAuthorEntity::class,
         LocalCollectionEntity::class,
         LocalCollectionRecipeCrossRef::class,
-        SyncTombstoneEntity::class,
-        ServerNotificationEntity::class
+                SyncTombstoneEntity::class,
+        ServerNotificationEntity::class,
+        TranslatedRecipeCacheEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -51,6 +54,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun localCollectionDao(): LocalCollectionDao
     abstract fun syncTombstoneDao(): SyncTombstoneDao
     abstract fun serverNotificationDao(): ServerNotificationDao
+    abstract fun translatedRecipeCacheDao(): TranslatedRecipeCacheDao
 
     companion object {
         @Volatile
@@ -214,6 +218,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `translated_recipes_cache` (
+                        `recipe_id` TEXT NOT NULL,
+                        `target_lang` TEXT NOT NULL,
+                        `content_hash` TEXT NOT NULL,
+                        `translated_payload_json` TEXT NOT NULL,
+                        `source_provider` TEXT NOT NULL DEFAULT 'server',
+                        `created_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`recipe_id`, `target_lang`, `content_hash`)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_translated_recipes_cache_recipe_id` ON `translated_recipes_cache` (`recipe_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_translated_recipes_cache_created_at` ON `translated_recipes_cache` (`created_at`)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -221,7 +243,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "cooking_recipes.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                     .fallbackToDestructiveMigration()
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {

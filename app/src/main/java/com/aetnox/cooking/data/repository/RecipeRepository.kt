@@ -20,7 +20,8 @@ class RecipeRepository(
     val favoriteAuthorDao: com.aetnox.cooking.data.dao.FavoriteAuthorDao? = null,
     val localCollectionDao: com.aetnox.cooking.data.dao.LocalCollectionDao? = null,
     val syncTombstoneDao: com.aetnox.cooking.data.dao.SyncTombstoneDao? = null,
-    val backendRepo: com.aetnox.cooking.data.remote.BackendRepository? = null
+    val backendRepo: com.aetnox.cooking.data.remote.BackendRepository? = null,
+    val translatedRecipeCacheDao: com.aetnox.cooking.data.dao.TranslatedRecipeCacheDao? = null
 ) {
 
     val allRecipes: Flow<List<RecipeWithDetails>> = recipeDao.getAllRecipesWithDetails()
@@ -296,31 +297,9 @@ class RecipeRepository(
             )
             if (migratedText != step.instructionText) step.copy(instructionText = migratedText) else step
         }
-        val migratedDetails = recipeWithDetails.copy(steps = migratedSteps)
 
-        val foreignLang = com.aetnox.cooking.domain.translation.RecipeTranslator.detectRecipeForeignLanguage(
-            migratedDetails,
-            cleanTarget
-        )
-
-        val engineMode = com.aetnox.cooking.domain.translation.HyTranslationModelManager.getEngineMode(context)
-        val useHyMt = engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT &&
-            com.aetnox.cooking.domain.translation.HyTranslationModelManager.isModelDownloaded(context)
-
-        if (!useHyMt && foreignLang != null) {
-            val dlSource = com.aetnox.cooking.domain.translation.MlKitLanguageManager.downloadModel(foreignLang)
-            val dlTarget = com.aetnox.cooking.domain.translation.MlKitLanguageManager.downloadModel(cleanTarget)
-            if (dlSource.isFailure || dlTarget.isFailure) {
-                return Result.failure(
-                    IllegalStateException(
-                        com.aetnox.cooking.ui.util.AppLocaleManager.tr(
-                            "Не удалось скачать языковой пакет ML Kit",
-                            "Failed to download ML Kit language pack"
-                        )
-                    )
-                )
-            }
-        }
+        var usedProvider = "server"
+        var wasCached = false
 
         val batch = com.aetnox.cooking.domain.translation.RecipeTranslator.translateRecipeBatch(
             context = context,
@@ -328,7 +307,19 @@ class RecipeRepository(
             ingredients = recipeWithDetails.ingredients,
             steps = migratedSteps,
             tags = recipeWithDetails.tags.map { it.name },
-            targetLanguage = cleanTarget
+            targetLanguage = cleanTarget,
+            allowRoomCache = true,
+            onProviderUsed = { provider, cached ->
+                usedProvider = provider
+                wasCached = cached
+            }
+        )
+
+        com.aetnox.cooking.domain.analytics.AnalyticsManager.trackTranslation(
+            targetLang = cleanTarget,
+            provider = usedProvider,
+            cached = wasCached,
+            contextScreen = "cook_mode"
         )
 
         val transIngredients = recipeWithDetails.ingredients.mapIndexed { idx, ing ->
@@ -440,7 +431,9 @@ class RecipeRepository(
             syncTombstoneDao?.insertTombstone(com.aetnox.cooking.data.entity.SyncTombstoneEntity(recipeId = rcpId, deletedAt = System.currentTimeMillis()))
             if (!recipe.cloudId.isNullOrBlank()) {
                 syncTombstoneDao?.insertTombstone(com.aetnox.cooking.data.entity.SyncTombstoneEntity(recipeId = recipe.cloudId, deletedAt = System.currentTimeMillis()))
+                translatedRecipeCacheDao?.deleteByRecipeId(recipe.cloudId)
             }
+            translatedRecipeCacheDao?.deleteByRecipeId(rcpId)
         }
         recipeDao.deleteRecipeWithFts(id)
     }

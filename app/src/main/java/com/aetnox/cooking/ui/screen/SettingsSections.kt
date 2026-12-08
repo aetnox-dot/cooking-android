@@ -7,6 +7,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -51,6 +52,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Feedback
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Flag
@@ -63,6 +66,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
@@ -139,6 +143,8 @@ import com.aetnox.cooking.ui.theme.Button
 import com.aetnox.cooking.ui.theme.TextButton
 import com.aetnox.cooking.ui.theme.CookinLoadingIndicator
 import com.aetnox.cooking.ui.theme.CustomThemeManager
+import com.aetnox.cooking.ui.theme.cookinCollapseOut
+import com.aetnox.cooking.ui.theme.cookinExpandIn
 import com.aetnox.cooking.ui.theme.FilterChip
 import com.aetnox.cooking.ui.theme.IconButton
 import com.aetnox.cooking.ui.theme.NdTokens
@@ -579,6 +585,11 @@ fun SettingsSectionContent(
                         )
                     }
 
+                    var showPrivacySection by remember { mutableStateOf(false) }
+                    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+                    var isDeletingAccount by remember { mutableStateOf(false) }
+                    val accountScope = rememberCoroutineScope()
+
                     if (signedInGoogle || session.sessionToken != null) {
                         Spacer(modifier = Modifier.height(4.dp))
                         AdaptiveDivider()
@@ -609,114 +620,153 @@ fun SettingsSectionContent(
                                 Text(AppLocaleManager.tr("Выйти из аккаунта", "Sign out of account"))
                             }
                         }
+                    }
 
-                        var isExportingCloud by remember { mutableStateOf(false) }
-                        var pendingCloudExportJson by remember { mutableStateOf<String?>(null) }
-                        var showDeleteAccountDialog by remember { mutableStateOf(false) }
-                        var isDeletingAccount by remember { mutableStateOf(false) }
-                        val accountScope = rememberCoroutineScope()
+                    // Неприметный разворачиваемый пункт «Конфиденциальность»
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showPrivacySection = !showPrivacySection }
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PrivacyTip,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = AppLocaleManager.tr("Конфиденциальность", "Privacy"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (uiState.isUpdatingAnalytics) {
+                                CookinLoadingIndicator(modifier = Modifier.size(14.dp))
+                            }
+                        }
+                        Icon(
+                            imageVector = if (showPrivacySection) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
 
-                        val createCloudExportLauncher = rememberLauncherForActivityResult(
-                            contract = ActivityResultContracts.CreateDocument("application/json")
-                        ) { uri ->
-                            val jsonToSave = pendingCloudExportJson
-                            pendingCloudExportJson = null
-                            if (uri != null && jsonToSave != null) {
-                                runCatching {
-                                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                                        out.write(jsonToSave.toByteArray(Charsets.UTF_8))
-                                    } ?: error("Cannot open output stream")
-                                }.onSuccess {
-                                    Toast.makeText(
-                                        context,
-                                        AppLocaleManager.tr("Облачные данные сохранены", "Cloud data saved"),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }.onFailure { err ->
-                                    Toast.makeText(
-                                        context,
-                                        err.message ?: AppLocaleManager.tr("Не удалось сохранить файл", "Failed to save file"),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                    AnimatedVisibility(
+                        visible = showPrivacySection,
+                        enter = cookinExpandIn(),
+                        exit = cookinCollapseOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = AppLocaleManager.tr(
+                                    "Аналитика и приватность",
+                                    "Analytics & Privacy"
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            com.aetnox.cooking.ui.component.AnalyticsLevelSelector(
+                                selectedLevel = session.analyticsLevel,
+                                enabled = !uiState.isUpdatingAnalytics,
+                                onSelectLevel = { level ->
+                                    viewModel.updateAnalyticsLevel(context, level)
+                                }
+                            )
+
+                            if (session.pendingAnalyticsSync && session.sessionToken != null) {
+                                Text(
+                                    text = AppLocaleManager.tr(
+                                        "Ожидает синхронизации с сервером.",
+                                        "Waiting to sync with server."
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            uiState.analyticsStatusMessage?.let { statusMsg ->
+                                Text(
+                                    text = statusMsg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            if (signedInGoogle || session.sessionToken != null) {
+                                AdaptiveDivider()
+                                TextButton(
+                                    onClick = { showDeleteAccountDialog = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = AppLocaleManager.tr("Удалить аккаунт", "Delete account"),
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
                                 }
                             }
                         }
+                    }
 
-                        OutlinedButton(
-                            onClick = {
-                                if (isExportingCloud) return@OutlinedButton
-                                isExportingCloud = true
-                                accountScope.launch {
-                                    val res = com.aetnox.cooking.data.remote.BackendRepository(context.applicationContext).exportUserData()
-                                    isExportingCloud = false
-                                    res.onSuccess { jsonStr ->
-                                        pendingCloudExportJson = jsonStr
-                                        createCloudExportLauncher.launch("cookin-cloud-data.json")
-                                    }.onFailure { err ->
-                                        Toast.makeText(context, err.message ?: AppLocaleManager.tr("Ошибка экспорта", "Export failed"), Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !isExportingCloud,
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Default.Download, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(AppLocaleManager.tr("Скачать мои облачные данные", "Download my cloud data"))
-                        }
-
-                        TextButton(
-                            onClick = { showDeleteAccountDialog = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = AppLocaleManager.tr("Удалить аккаунт", "Delete account"),
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-
-                        if (showDeleteAccountDialog) {
-                            AlertDialog(
-                                onDismissRequest = { if (!isDeletingAccount) showDeleteAccountDialog = false },
-                                title = { Text(AppLocaleManager.tr("Удалить аккаунт?", "Delete account?")) },
-                                text = {
-                                    Text(
-                                        AppLocaleManager.tr(
-                                            "Все ваши облачные рецепты, подборки и данные профиля будут безвозвратно удалены. Локальные рецепты на устройстве останутся.",
-                                            "All your cloud recipes, collections, and profile data will be permanently deleted. Local recipes on your device will remain."
-                                        )
+                    if (showDeleteAccountDialog) {
+                        AlertDialog(
+                            onDismissRequest = { if (!isDeletingAccount) showDeleteAccountDialog = false },
+                            title = { Text(AppLocaleManager.tr("Удалить аккаунт?", "Delete account?")) },
+                            text = {
+                                Text(
+                                    AppLocaleManager.tr(
+                                        "Все ваши облачные рецепты, подборки и данные профиля будут безвозвратно удалены. Локальные рецепты на устройстве останутся.",
+                                        "All your cloud recipes, collections, and profile data will be permanently deleted. Local recipes on your device will remain."
                                     )
-                                },
-                                confirmButton = {
-                                    Button(
-                                        enabled = !isDeletingAccount,
-                                        onClick = {
-                                            isDeletingAccount = true
-                                            accountScope.launch {
-                                                val res = com.aetnox.cooking.data.remote.BackendRepository(context.applicationContext).deleteAccount()
-                                                isDeletingAccount = false
-                                                res.onSuccess {
-                                                    showDeleteAccountDialog = false
-                                                    Toast.makeText(context, AppLocaleManager.tr("Аккаунт удалён", "Account deleted"), Toast.LENGTH_SHORT).show()
-                                                }.onFailure { err ->
-                                                    Toast.makeText(context, err.message ?: AppLocaleManager.tr("Ошибка удаления", "Delete failed"), Toast.LENGTH_SHORT).show()
-                                                }
+                                )
+                            },
+                            confirmButton = {
+                                Button(
+                                    enabled = !isDeletingAccount,
+                                    onClick = {
+                                        isDeletingAccount = true
+                                        accountScope.launch {
+                                            val res = com.aetnox.cooking.data.remote.BackendRepository(context.applicationContext).deleteAccount()
+                                            isDeletingAccount = false
+                                            res.onSuccess {
+                                                showDeleteAccountDialog = false
+                                                Toast.makeText(context, AppLocaleManager.tr("Аккаунт удалён", "Account deleted"), Toast.LENGTH_SHORT).show()
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, err.message ?: AppLocaleManager.tr("Ошибка удаления", "Delete failed"), Toast.LENGTH_SHORT).show()
                                             }
                                         }
-                                    ) {
-                                        Text(AppLocaleManager.tr("Удалить", "Delete"))
                                     }
-                                },
-                                dismissButton = {
-                                    TextButton(enabled = !isDeletingAccount, onClick = { showDeleteAccountDialog = false }) {
-                                        Text(AppLocaleManager.tr("Отмена", "Cancel"))
-                                    }
+                                ) {
+                                    Text(AppLocaleManager.tr("Удалить", "Delete"))
                                 }
-                            )
-                        }
+                            },
+                            dismissButton = {
+                                TextButton(enabled = !isDeletingAccount, onClick = { showDeleteAccountDialog = false }) {
+                                    Text(AppLocaleManager.tr("Отмена", "Cancel"))
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -959,6 +1009,7 @@ fun SettingsSectionContent(
                     }
                 }
             }
+
         }
 
         SettingsSection.THEME_ICON -> {
@@ -1100,6 +1151,7 @@ fun SettingsSectionContent(
                     }
                 }
             }
+
         }
 
         SettingsSection.FONTS_DISPLAY -> {
@@ -1251,6 +1303,7 @@ fun SettingsSectionContent(
                     }
                 }
             }
+
         }
 
         SettingsSection.LANGUAGE_TRANSLATION -> {
@@ -1348,8 +1401,8 @@ fun SettingsSectionContent(
                     Text(
                         text = if (engineMode == com.aetnox.cooking.domain.translation.TranslationEngineMode.FAST_ML_KIT) {
                             AppLocaleManager.tr(
-                                "Лёгкие языковые пакеты ML Kit (~30 МБ на язык). Быстрый перевод без нагрузки на память.",
-                                "Lightweight ML Kit language packs (~30 MB per language). Fast translation with low memory usage."
+                                "Перевод через защищённый серверный шлюз Cookin с кэшированием. Языковые пакеты ML Kit (~30 МБ) используются как аварийный офлайн-резерв без сети.",
+                                "Translation via Cookin's secure server gateway with caching. ML Kit language packs (~30 MB) act as an offline fallback when there is no connection."
                             )
                         } else {
                             AppLocaleManager.tr(
@@ -1634,6 +1687,7 @@ fun SettingsSectionContent(
                     }
                 }
             }
+
         }
 
         SettingsSection.COOKING_HINTS -> {
@@ -1773,6 +1827,7 @@ fun SettingsSectionContent(
                     }
                 }
             }
+
         }
 
         SettingsSection.CLOUD_JSON -> {
@@ -2004,6 +2059,7 @@ fun SettingsSectionContent(
                     }
                 }
             }
+
         }
 
         SettingsSection.DRIVE_SYNC -> {
@@ -2293,6 +2349,7 @@ fun SettingsSectionContent(
                     }
                 }
             }
+
         }
 
         SettingsSection.AI_NETWORK_LAB -> {
@@ -2526,6 +2583,7 @@ fun SettingsSectionContent(
                     }
                 }
             }
+
         }
 
         SettingsSection.ABOUT_FEEDBACK -> {
@@ -2966,6 +3024,7 @@ fun SettingsSectionContent(
                     }
                 }
             }
+
         }
     }
 }

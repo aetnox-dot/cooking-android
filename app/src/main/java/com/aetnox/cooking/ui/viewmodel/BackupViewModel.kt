@@ -62,6 +62,8 @@ data class BackupUiState(
     val isSendingFeedback: Boolean = false,
     val feedbackStatusMessage: String? = null,
     val isLoggingOut: Boolean = false,
+    val isUpdatingAnalytics: Boolean = false,
+    val analyticsStatusMessage: String? = null,
 
     // Cloud Backup (v2)
     val isUploadingCloudBackup: Boolean = false,
@@ -576,6 +578,43 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
         }
     }
 
+    fun updateAnalyticsLevel(
+        context: Context,
+        level: com.aetnox.cooking.domain.analytics.AnalyticsLevel,
+        markExplicitChoice: Boolean = true,
+        onDone: () -> Unit = {}
+    ) {
+        if (_uiState.value.isUpdatingAnalytics) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isUpdatingAnalytics = true,
+                analyticsStatusMessage = null
+            )
+            val repo = BackendRepository(context.applicationContext)
+            val res = repo.updateAnalyticsPreferences(level, markExplicitChoice)
+            val hasSession = SessionManager.getToken(context.applicationContext) != null
+            val msg = when {
+                res.isSuccess -> AppLocaleManager.tr(
+                    "Режим приватности сохранён.",
+                    "Privacy preference saved."
+                )
+                !hasSession -> AppLocaleManager.tr(
+                    "Режим приватности сохранён локально.",
+                    "Privacy preference saved locally."
+                )
+                else -> AppLocaleManager.tr(
+                    "Сохранено локально (синхронизируется при подключении к серверу).",
+                    "Saved locally (will sync when server is reachable)."
+                )
+            }
+            _uiState.value = _uiState.value.copy(
+                isUpdatingAnalytics = false,
+                analyticsStatusMessage = msg
+            )
+            onDone()
+        }
+    }
+
     fun uploadRecipeToCloud(context: Context, recipeId: Long, isPublic: Boolean, onResult: (Result<String>) -> Unit) {
         viewModelScope.launch {
             try {
@@ -620,8 +659,11 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                     isExporting = false,
                     message = AppLocaleManager.tr("Бэкап успешно создан!", "Backup successfully created!")
                 )
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.trackBackupAction("json_export", success = true)
                 onJsonReady(jsonStr)
             } catch (e: Exception) {
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.trackBackupAction("json_export", success = false)
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.trackNonFatalError("settings_backup", e, "exportFullBackup")
                 _uiState.value = _uiState.value.copy(
                     isExporting = false,
                     error = "${AppLocaleManager.tr("Ошибка при создании бэкапа:", "Error creating backup:")} ${e.localizedMessage}"
@@ -639,8 +681,11 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                     isImporting = false,
                     message = AppLocaleManager.tr("База данных успешно восстановлена!", "Database successfully restored!")
                 )
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.trackBackupAction("json_import", success = true)
                 onSuccess()
             } catch (e: Exception) {
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.trackBackupAction("json_import", success = false)
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.trackNonFatalError("settings_backup", e, "importFullBackup")
                 _uiState.value = _uiState.value.copy(
                     isImporting = false,
                     error = "${AppLocaleManager.tr("Ошибка при импорте базы данных:", "Error importing database:")} ${e.localizedMessage}"
@@ -815,9 +860,12 @@ class BackupViewModel(private val repository: RecipeRepository) : ViewModel() {
                         driveBackupProgressText = null,
                         message = AppLocaleManager.tr("✅ Бэкап «$backupName» успешно выгружен на Google Диск!", "✅ Backup '$backupName' successfully uploaded to Google Drive!")
                     )
+                    com.aetnox.cooking.domain.analytics.AnalyticsManager.trackBackupAction("drive_upload", success = true, mediaPreset = preset.name)
                     loadDriveBackups(context)
                     onSuccess()
                 }.onFailure { err ->
+                    com.aetnox.cooking.domain.analytics.AnalyticsManager.trackBackupAction("drive_upload", success = false, mediaPreset = preset.name)
+                    com.aetnox.cooking.domain.analytics.AnalyticsManager.trackNonFatalError("settings_backup", err, "driveUpload")
                     _uiState.value = _uiState.value.copy(isUploadingDriveBackup = false, driveBackupProgressText = null)
                     if (err is com.aetnox.cooking.data.local.QuotaException) {
                         _uiState.value = _uiState.value.copy(quotaAlert = err.alert)

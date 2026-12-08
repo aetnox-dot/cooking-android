@@ -121,6 +121,7 @@ class CookModeViewModel(
 
     private val timerJobs = mutableMapOf<Int, Job>()
     private var detectLangJob: Job? = null
+    private var openedTracked = false
 
     init {
         loadRecipe()
@@ -211,6 +212,13 @@ class CookModeViewModel(
                         stepCheckedTokens = stepTokens,
                         isLoading = false
                     )
+
+                    if (!openedTracked) {
+                        openedTracked = true
+                        com.aetnox.cooking.domain.analytics.AnalyticsManager.trackRecipeOpened(
+                            source = if (recipeDetails.recipe.cloudId != null) "cloud_local" else "local"
+                        )
+                    }
 
                     recheckForeignLanguage(recipeDetails)
                 } else {
@@ -366,6 +374,7 @@ class CookModeViewModel(
                 _uiState.update { it.copy(isTranslating = false) }
                 onComplete(true)
             }.onFailure { err ->
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.trackNonFatalError("cook_mode", err, "translateRecipe:$targetLang")
                 _uiState.update { it.copy(isTranslating = false, translationError = err.localizedMessage) }
                 onComplete(false)
             }

@@ -1,5 +1,6 @@
 package com.aetnox.cooking.ui.theme
 
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -41,6 +42,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -304,7 +306,7 @@ fun Modifier.expressivePress(
                     flash = true
                 }
                 // Тактильный отклик — на отпускании (подтверждённый тап), а не на касании.
-                if (released && hapticFeedback) haptics.performHapticFeedback(CookinHaptic.Tap)
+                if (released && hapticFeedback) haptics.performCookinHaptic(CookinHaptic.Tap)
             }
         }
 }
@@ -555,9 +557,33 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.awa
     }
 }
 
-/** Единая карта тактильных откликов (при старом compose-ui заменить на LongPress/TextHandleMove). */
+/** Единая карта тактильных откликов с динамической проверкой версии Android (API < 33 безопасный фолбэк). */
 object CookinHaptic {
-    val Tap = HapticFeedbackType.ContextClick
-    val ToggleOn = HapticFeedbackType.ToggleOn
-    val ToggleOff = HapticFeedbackType.ToggleOff
+    val Tap: HapticFeedbackType
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            HapticFeedbackType.ContextClick
+        } else {
+            HapticFeedbackType.TextHandleMove
+        }
+
+    val ToggleOn: HapticFeedbackType
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            HapticFeedbackType.ToggleOn
+        } else {
+            HapticFeedbackType.TextHandleMove
+        }
+
+    val ToggleOff: HapticFeedbackType
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            HapticFeedbackType.ToggleOff
+        } else {
+            HapticFeedbackType.TextHandleMove
+        }
+}
+
+/** Безопасный вызов тактильного отклика: защищает от фатальных вылетов вендорских прошивок OS (MIUI, OneUI на Android 12). */
+fun HapticFeedback.performCookinHaptic(hapticType: HapticFeedbackType) {
+    runCatching {
+        performHapticFeedback(hapticType)
+    }
 }

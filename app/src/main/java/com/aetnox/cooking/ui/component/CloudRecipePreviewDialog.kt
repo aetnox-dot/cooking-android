@@ -138,6 +138,12 @@ fun CloudRecipePreviewDialog(
                 forceAi = forceAi
             )
             res.onSuccess { translated ->
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.trackTranslation(
+                    targetLang = targetPreviewLang,
+                    provider = if (forceAi) "ai_preview" else "gateway_or_cache",
+                    cached = false,
+                    contextScreen = "cloud_preview"
+                )
                 if (translated == src) {
                     Toast.makeText(
                         context,
@@ -150,6 +156,7 @@ fun CloudRecipePreviewDialog(
                     translatedByAi = forceAi
                 }
             }.onFailure { err ->
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.trackNonFatalError("cloud_preview", err, "translatePreview")
                 AppLogger.e("CloudPreview", "Preview translate failed (forceAi=$forceAi)", err)
                 previewTranslateError = err.localizedMessage
                     ?: AppLocaleManager.tr("Не удалось перевести рецепт", "Failed to translate recipe")

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Restaurant
@@ -107,6 +108,14 @@ object SettingsSearchRegistry {
             title = { AppLocaleManager.tr("Имя автора в облаке", "Cloud Author Handle") },
             subtitle = { AppLocaleManager.tr("Публичный никнейм для ваших рецептов и подборок", "Public handle for your shared recipes and collections") },
             keywords = listOf("автор", "ник", "никнейм", "slug", "author", "handle", "публикации")
+        ),
+        SettingsSearchItem(
+            id = "analytics_privacy",
+            section = SettingsSection.ACCOUNT,
+            icon = Icons.Default.PrivacyTip,
+            title = { AppLocaleManager.tr("Конфиденциальность и телеметрия", "Privacy & Telemetry") },
+            subtitle = { AppLocaleManager.tr("Выбор режима телеметрии и удаление аккаунта", "Choose telemetry mode and account deletion") },
+            keywords = listOf("конфиденциальность", "аналитика", "приватность", "телеметрия", "удалить аккаунт", "сбор данных", "analytics", "privacy", "telemetry", "delete account")
         ),
 
         // Подписка и витамины ИИ

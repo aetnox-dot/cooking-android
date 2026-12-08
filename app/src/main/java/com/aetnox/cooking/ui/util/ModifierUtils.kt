@@ -13,6 +13,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import com.aetnox.cooking.ui.theme.performCookinHaptic
 
 /**
  * Модификатор механики нажатий стиля Nothing OS:
@@ -40,7 +41,7 @@ fun Modifier.mechanicalClickable(
             indication = indication,
             enabled = enabled,
             onClick = {
-                if (hapticType != null) haptic.performHapticFeedback(hapticType)
+                if (hapticType != null) haptic.performCookinHaptic(hapticType)
                 onClick()
             }
         )

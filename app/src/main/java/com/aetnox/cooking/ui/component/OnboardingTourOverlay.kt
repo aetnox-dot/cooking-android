@@ -35,11 +35,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -87,8 +89,14 @@ enum class TourTargetId {
     NAVIGATION
 }
 
-private data class TourStep(
-    val targetId: TourTargetId,
+enum class RecipeEditTourTargetId {
+    AI_FILL,
+    ADD_INGREDIENT,
+    STEPS_AND_TIMERS
+}
+
+private data class TourStep<T>(
+    val targetId: T,
     val icon: ImageVector,
     val titleRu: String,
     val titleEn: String,
@@ -131,6 +139,33 @@ private val MAIN_TOUR_STEPS = listOf(
     )
 )
 
+private val RECIPE_EDIT_TOUR_STEPS = listOf(
+    TourStep(
+        targetId = RecipeEditTourTargetId.AI_FILL,
+        icon = Icons.Default.AutoAwesome,
+        titleRu = "Быстрое заполнение через ИИ",
+        titleEn = "Quick fill with AI",
+        bodyRu = "Нажмите эту кнопку, чтобы вставить текст рецепта или выбрать фото — ИИ сам разложит ингредиенты, шаги и таймеры.",
+        bodyEn = "Tap here to paste recipe text or pick a photo — AI will parse ingredients, steps, and timers for you."
+    ),
+    TourStep(
+        targetId = RecipeEditTourTargetId.ADD_INGREDIENT,
+        icon = Icons.Default.Add,
+        titleRu = "Добавляйте продукты сюда",
+        titleEn = "Add ingredients here",
+        bodyRu = "Заполните список ингредиентов — затем их можно быстро вставлять в текст шагов кнопкой «@ Ингредиент».",
+        bodyEn = "Add your ingredients here — then insert them right into cooking steps via '@ Ingredient'."
+    ),
+    TourStep(
+        targetId = RecipeEditTourTargetId.STEPS_AND_TIMERS,
+        icon = Icons.Default.Timer,
+        titleRu = "Шаги и встроенные таймеры",
+        titleEn = "Steps and built-in timers",
+        bodyRu = "Добавляйте шаги и нажимайте «+ Таймер» (или «Таймер» на нижней панели), чтобы запускать таймер прямо во время готовки.",
+        bodyEn = "Add steps and tap '+ Timer' (or 'Timer' on the bottom bar) to start timers right while cooking."
+    )
+)
+
 /**
  * Полноэкранный живой тур поверх главного экрана с подсветкой реальных элементов интерфейса.
  */
@@ -139,15 +174,48 @@ fun OnboardingTourOverlay(
     targets: Map<TourTargetId, Rect>,
     onFinish: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
-    val isNothing = isNothingTheme
-    val density = LocalDensity.current
-
     val steps = remember(targets) {
         MAIN_TOUR_STEPS.filter { step ->
             step.targetId != TourTargetId.FIRST_RECIPE || targets[TourTargetId.FIRST_RECIPE] != null
         }
     }
+    SpotlightTourOverlay(
+        steps = steps,
+        targets = targets,
+        onFinish = onFinish
+    )
+}
+
+/**
+ * Краткий 3-шаговый тур при первом открытии экрана создания рецепта.
+ */
+@Composable
+fun RecipeEditTourOverlay(
+    targets: Map<RecipeEditTourTargetId, Rect>,
+    onFinish: () -> Unit
+) {
+    val steps = remember(targets) {
+        RECIPE_EDIT_TOUR_STEPS.filter { step ->
+            targets[step.targetId] != null
+        }.ifEmpty { RECIPE_EDIT_TOUR_STEPS }
+    }
+    SpotlightTourOverlay(
+        steps = steps,
+        targets = targets,
+        onFinish = onFinish
+    )
+}
+
+@Composable
+private fun <T> SpotlightTourOverlay(
+    steps: List<TourStep<T>>,
+    targets: Map<T, Rect>,
+    onFinish: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val isNothing = isNothingTheme
+    val density = LocalDensity.current
+
     var stepIndex by rememberSaveable { mutableIntStateOf(0) }
     val safeIndex = stepIndex.coerceIn(0, (steps.size - 1).coerceAtLeast(0))
     val currentStep = steps[safeIndex]
@@ -337,7 +405,11 @@ fun OnboardingTourOverlay(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(AppLocaleManager.tr("Назад", "Back"))
+                                Text(
+                                    text = AppLocaleManager.tr("Назад", "Back"),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         } else {
                             TextButton(
@@ -347,7 +419,11 @@ fun OnboardingTourOverlay(
                                 },
                                 shape = CircleShape
                             ) {
-                                Text(AppLocaleManager.tr("Пропустить", "Skip"))
+                                Text(
+                                    text = AppLocaleManager.tr("Пропустить", "Skip"),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
 
@@ -370,7 +446,9 @@ fun OnboardingTourOverlay(
                                 } else {
                                     AppLocaleManager.tr("Далее", "Next")
                                 },
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                             if (!isLast) {
                                 Spacer(modifier = Modifier.width(6.dp))

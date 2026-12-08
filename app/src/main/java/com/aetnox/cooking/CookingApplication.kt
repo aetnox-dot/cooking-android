@@ -22,6 +22,7 @@ class CookingApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        com.aetnox.cooking.domain.analytics.AnalyticsManager.init(applicationContext)
         // Фоновый прогрев Room БД и токена сессии до первого кадра UI
         appScope.launch {
             runCatching { AppDatabase.getInstance(applicationContext) }
@@ -42,7 +43,7 @@ class CookingApplication : Application(), ImageLoaderFactory {
                     .maxSizeBytes(50L * 1024L * 1024L)
                     .build()
             }
-            .bitmapConfig(Bitmap.Config.RGB_565)
+            .bitmapConfig(Bitmap.Config.ARGB_8888)
             .allowHardware(true)
             .respectCacheHeaders(false)
             .build()

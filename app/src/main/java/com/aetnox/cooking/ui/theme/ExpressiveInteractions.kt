@@ -262,6 +262,23 @@ fun rememberExpressivePress(
 // ---------------------------------------------------------------------------
 
 @Composable
+private fun adaptiveButtonPadding(
+    requested: PaddingValues,
+    defaultPadding: PaddingValues,
+    compactHorizontalDp: Dp
+): PaddingValues {
+    if (requested != defaultPadding) return requested
+    val isNarrow = LocalCookinWindowLayout.current.widthDp < 380.dp
+    if (!isNarrow) return requested
+    return PaddingValues(
+        start = compactHorizontalDp,
+        top = requested.calculateTopPadding(),
+        end = compactHorizontalDp,
+        bottom = requested.calculateBottomPadding()
+    )
+}
+
+@Composable
 fun Button(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -278,9 +295,10 @@ fun Button(
     val haptics = LocalHapticFeedback.current
     val press = rememberExpressivePress(source, enabled, shape)
     val effectiveElevation = if (isNothingTheme) null else elevation
+    val resolvedPadding = adaptiveButtonPadding(contentPadding, ButtonDefaults.ContentPadding, 14.dp)
     androidx.compose.material3.Button(
         onClick = {
-            haptics.performHapticFeedback(CookinHaptic.Tap)
+            haptics.performCookinHaptic(CookinHaptic.Tap)
             onClick()
         },
         modifier = modifier.then(press.modifier),
@@ -289,7 +307,7 @@ fun Button(
         colors = colors,
         elevation = effectiveElevation,
         border = border,
-        contentPadding = contentPadding,
+        contentPadding = resolvedPadding,
         interactionSource = source,
         content = content
     )
@@ -312,9 +330,10 @@ fun FilledTonalButton(
     val haptics = LocalHapticFeedback.current
     val press = rememberExpressivePress(source, enabled, shape)
     val effectiveElevation = if (isNothingTheme) null else elevation
+    val resolvedPadding = adaptiveButtonPadding(contentPadding, ButtonDefaults.ContentPadding, 14.dp)
     androidx.compose.material3.FilledTonalButton(
         onClick = {
-            haptics.performHapticFeedback(CookinHaptic.Tap)
+            haptics.performCookinHaptic(CookinHaptic.Tap)
             onClick()
         },
         modifier = modifier.then(press.modifier),
@@ -323,7 +342,7 @@ fun FilledTonalButton(
         colors = colors,
         elevation = effectiveElevation,
         border = border,
-        contentPadding = contentPadding,
+        contentPadding = resolvedPadding,
         interactionSource = source,
         content = content
     )
@@ -345,9 +364,10 @@ fun OutlinedButton(
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val haptics = LocalHapticFeedback.current
     val press = rememberExpressivePress(source, enabled, shape)
+    val resolvedPadding = adaptiveButtonPadding(contentPadding, ButtonDefaults.ContentPadding, 14.dp)
     androidx.compose.material3.OutlinedButton(
         onClick = {
-            haptics.performHapticFeedback(CookinHaptic.Tap)
+            haptics.performCookinHaptic(CookinHaptic.Tap)
             onClick()
         },
         modifier = modifier.then(press.modifier),
@@ -356,7 +376,7 @@ fun OutlinedButton(
         colors = colors,
         elevation = if (isNothingTheme) null else elevation,
         border = border,
-        contentPadding = contentPadding,
+        contentPadding = resolvedPadding,
         interactionSource = source,
         content = content
     )
@@ -378,9 +398,10 @@ fun TextButton(
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val haptics = LocalHapticFeedback.current
     val press = rememberExpressivePress(source, enabled, shape, pressedScale = 0.95f)
+    val resolvedPadding = adaptiveButtonPadding(contentPadding, ButtonDefaults.TextButtonContentPadding, 8.dp)
     androidx.compose.material3.TextButton(
         onClick = {
-            haptics.performHapticFeedback(CookinHaptic.Tap)
+            haptics.performCookinHaptic(CookinHaptic.Tap)
             onClick()
         },
         modifier = modifier.then(press.modifier),
@@ -389,7 +410,7 @@ fun TextButton(
         colors = colors,
         elevation = if (isNothingTheme) null else elevation,
         border = border,
-        contentPadding = contentPadding,
+        contentPadding = resolvedPadding,
         interactionSource = source,
         content = content
     )
@@ -412,7 +433,7 @@ fun IconButton(
     val progress = rememberPressProgress(source, enabled)
     androidx.compose.material3.IconButton(
         onClick = {
-            haptics.performHapticFeedback(CookinHaptic.Tap)
+            haptics.performCookinHaptic(CookinHaptic.Tap)
             onClick()
         },
         modifier = modifier.graphicsLayer {
@@ -458,7 +479,7 @@ fun FloatingActionButton(
     }
     androidx.compose.material3.FloatingActionButton(
         onClick = {
-            haptics.performHapticFeedback(CookinHaptic.Tap)
+            haptics.performCookinHaptic(CookinHaptic.Tap)
             onClick()
         },
         modifier = modifier.then(press.modifier),
@@ -498,7 +519,7 @@ fun SmallFloatingActionButton(
     }
     androidx.compose.material3.SmallFloatingActionButton(
         onClick = {
-            haptics.performHapticFeedback(CookinHaptic.Tap)
+            haptics.performCookinHaptic(CookinHaptic.Tap)
             onClick()
         },
         modifier = modifier.then(press.modifier),
@@ -550,7 +571,7 @@ fun FilterChip(
     androidx.compose.material3.FilterChip(
         selected = selected,
         onClick = {
-            haptics.performHapticFeedback(if (selected) CookinHaptic.ToggleOff else CookinHaptic.ToggleOn)
+            haptics.performCookinHaptic(if (selected) CookinHaptic.ToggleOff else CookinHaptic.ToggleOn)
             onClick()
         },
         label = label,
@@ -591,7 +612,7 @@ fun AssistChip(
     )
     androidx.compose.material3.AssistChip(
         onClick = {
-            haptics.performHapticFeedback(CookinHaptic.Tap)
+            haptics.performCookinHaptic(CookinHaptic.Tap)
             onClick()
         },
         label = label,
@@ -631,7 +652,7 @@ fun SuggestionChip(
     )
     androidx.compose.material3.SuggestionChip(
         onClick = {
-            haptics.performHapticFeedback(CookinHaptic.Tap)
+            haptics.performCookinHaptic(CookinHaptic.Tap)
             onClick()
         },
         label = label,
@@ -859,7 +880,7 @@ fun Switch(
         checked = checked,
         onCheckedChange = onCheckedChange?.let { cb ->
             { value: Boolean ->
-                haptics.performHapticFeedback(if (value) CookinHaptic.ToggleOn else CookinHaptic.ToggleOff)
+                haptics.performCookinHaptic(if (value) CookinHaptic.ToggleOn else CookinHaptic.ToggleOff)
                 cb(value)
             }
         },
@@ -885,7 +906,7 @@ fun Checkbox(
         checked = checked,
         onCheckedChange = onCheckedChange?.let { cb ->
             { value: Boolean ->
-                haptics.performHapticFeedback(if (value) CookinHaptic.ToggleOn else CookinHaptic.ToggleOff)
+                haptics.performCookinHaptic(if (value) CookinHaptic.ToggleOn else CookinHaptic.ToggleOff)
                 cb(value)
             }
         },
@@ -910,7 +931,7 @@ fun RadioButton(
         selected = selected,
         onClick = onClick?.let { cb ->
             {
-                haptics.performHapticFeedback(CookinHaptic.ToggleOn)
+                haptics.performCookinHaptic(CookinHaptic.ToggleOn)
                 cb()
             }
         },

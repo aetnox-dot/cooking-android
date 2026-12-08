@@ -1932,6 +1932,7 @@ fun CookModeScreen(
             onDismiss = { viewModel.hidePostCookDialog() },
             onConfirm = { status, rating, note ->
                 viewModel.finishCooking(status, rating, note) {
+                    com.aetnox.cooking.domain.analytics.AnalyticsManager.recordEngagementAction(context)
                     com.aetnox.cooking.ui.util.ActiveCookingManager.clearSession(context, recipe.id)
                     onNavigateBack()
                 }
@@ -1970,7 +1971,7 @@ fun CookModeScreen(
                     val transProgressText = if (currentEngine == com.aetnox.cooking.domain.translation.TranslationEngineMode.QUALITY_HY_MT) {
                         AppLocaleManager.tr("Локальный перевод нейросетью HY-MT...", "Local HY-MT neural translation...")
                     } else {
-                        AppLocaleManager.tr("Локальный перевод через ML Kit (~30 МБ)...", "Local ML Kit translation (~30 MB)...")
+                        AppLocaleManager.tr("Перевод рецепта (шлюз / кэш / ML Kit)...", "Translating recipe (gateway / cache / ML Kit)...")
                     }
                     Text(
                         text = transProgressText,
@@ -2087,8 +2088,8 @@ fun CookModeScreen(
                     } else {
                         Text(
                             text = AppLocaleManager.tr(
-                                "Перевод выполняется локально с помощью Google Translate (ML Kit). Рекомендуем сделать резервную копию перед переводом.",
-                                "Translation is performed locally using Google Translate (ML Kit). We recommend creating a backup before translating."
+                                "Перевод выполняется через защищённый серверный шлюз Cookin с локальным кэшированием, а при отсутствии сети автоматически используется офлайн-резерв ML Kit.",
+                                "Translation runs via Cookin's secure server gateway with local caching, and falls back to offline ML Kit when there is no network connection."
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant

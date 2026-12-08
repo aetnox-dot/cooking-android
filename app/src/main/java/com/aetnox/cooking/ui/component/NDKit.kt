@@ -92,6 +92,7 @@ import com.aetnox.cooking.ui.theme.NdTokens
 import com.aetnox.cooking.ui.theme.ThemeManager
 import com.aetnox.cooking.ui.theme.isNothingTheme
 import com.aetnox.cooking.ui.theme.CookinHaptic
+import com.aetnox.cooking.ui.theme.performCookinHaptic
 import com.aetnox.cooking.ui.theme.expressivePress
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -230,7 +231,7 @@ fun NDCard(
                         interactionSource = resolvedInteraction,
                         indication = if (nothing) null else androidx.compose.foundation.LocalIndication.current,
                         onClick = {
-                            haptic.performHapticFeedback(CookinHaptic.Tap)
+                            haptic.performCookinHaptic(CookinHaptic.Tap)
                             onClick()
                         }
                     )
@@ -321,7 +322,7 @@ fun NDPill(
                 indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current,
                 enabled = enabled,
                 onClick = {
-                    haptic.performHapticFeedback(CookinHaptic.Tap)
+                    haptic.performCookinHaptic(CookinHaptic.Tap)
                     onClick()
                 }
             )
@@ -414,7 +415,7 @@ fun NDSquareIcon(
                 enabled = enabled,
                 role = Role.Button,
                 onClick = {
-                    haptic.performHapticFeedback(CookinHaptic.Tap)
+                    haptic.performCookinHaptic(CookinHaptic.Tap)
                     onClick()
                 }
             )
@@ -484,7 +485,7 @@ fun NDCheckbox(
                 toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
             }
             .mechanicalClickable(hapticType = null) {
-                haptic.performHapticFeedback(if (checked) CookinHaptic.ToggleOff else CookinHaptic.ToggleOn)
+                haptic.performCookinHaptic(if (checked) CookinHaptic.ToggleOff else CookinHaptic.ToggleOn)
                 onCheckedChange()
             },
         contentAlignment = Alignment.Center
@@ -728,7 +729,7 @@ fun CookinBottomNav(
                             indication = null,
                             role = Role.Tab
                         ) {
-                            haptic.performHapticFeedback(CookinHaptic.Tap)
+                            haptic.performCookinHaptic(CookinHaptic.Tap)
                             onSelect(index)
                         }
                 ) {
@@ -912,7 +913,7 @@ fun CookinNavRail(
                                 indication = null,
                                 role = Role.Tab
                             ) {
-                                haptic.performHapticFeedback(CookinHaptic.Tap)
+                                haptic.performCookinHaptic(CookinHaptic.Tap)
                                 onSelect(index)
                             }
                     ) {
@@ -1021,7 +1022,7 @@ fun AdaptiveCard(
         if (onClick != null) {
             ElevatedCard(
                 onClick = {
-                    haptics.performHapticFeedback(CookinHaptic.Tap)
+                    haptics.performCookinHaptic(CookinHaptic.Tap)
                     onClick()
                 },
                 enabled = enabled,

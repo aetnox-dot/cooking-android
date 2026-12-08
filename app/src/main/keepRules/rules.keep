@@ -52,3 +52,7 @@
 
 # --- WorkManager Workers ---
 -keep class com.aetnox.cooking.domain.translation.HyModelDownloadWorker { *; }
+
+# --- PostHog Android SDK ---
+-keep class com.posthog.** { *; }
+-dontwarn com.posthog.**

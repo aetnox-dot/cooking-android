@@ -286,6 +286,16 @@ object ErrorLocalizationManager {
                     return if (isEnglish) "Backup is too large (max ~1 MB)"
                     else "Файл бэкапа слишком большой (макс. ~1 МБ)"
                 }
+
+                ApiErrorCodes.TRANSLATE_QUOTA_EXCEEDED -> {
+                    return if (isEnglish) "Daily server translation limit reached. Offline ML Kit fallback will be used."
+                    else "Исчерпан суточный лимит серверных переводов. Будет использован офлайн-резерв ML Kit."
+                }
+
+                ApiErrorCodes.TRANSLATE_FAILED -> {
+                    return if (isEnglish) "Server translation gateway is temporarily unavailable."
+                    else "Серверный шлюз перевода временно недоступен."
+                }
             }
         }
 

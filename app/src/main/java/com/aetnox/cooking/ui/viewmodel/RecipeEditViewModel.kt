@@ -716,6 +716,15 @@ class RecipeEditViewModel(
             }
 
             val savedId = repository.saveRecipe(recipe, ingredients, steps, state.tags)
+            val isNewRecipe = state.recipeId <= 0L
+            com.aetnox.cooking.domain.analytics.AnalyticsManager.trackRecipeSaved(
+                isNew = isNewRecipe,
+                ingredientsCount = ingredients.size,
+                stepsCount = steps.size
+            )
+            if (!isNewRecipe) {
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.trackRecipeEdited(hasTitle = recipeTitle.isNotBlank())
+            }
             _uiState.value = _uiState.value.copy(isSaving = false)
             onSaved(savedId)
         }

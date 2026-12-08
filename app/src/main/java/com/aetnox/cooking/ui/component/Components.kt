@@ -1,6 +1,7 @@
 package com.aetnox.cooking.ui.component
 
 import androidx.compose.animation.AnimatedVisibility
+import com.aetnox.cooking.ui.theme.performCookinHaptic
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -259,7 +260,7 @@ fun ExpandableSectionCard(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .clickable {
-                        haptics.performHapticFeedback(com.aetnox.cooking.ui.theme.CookinHaptic.Tap)
+                        haptics.performCookinHaptic(com.aetnox.cooking.ui.theme.CookinHaptic.Tap)
                         onToggle()
                     },
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -457,7 +458,7 @@ fun CookinCircleToggleIcon(
                 interactionSource = source,
                 indication = if (nothing) null else androidx.compose.foundation.LocalIndication.current,
                 onClick = {
-                    haptics.performHapticFeedback(
+                    haptics.performCookinHaptic(
                         if (active) com.aetnox.cooking.ui.theme.CookinHaptic.ToggleOff
                         else com.aetnox.cooking.ui.theme.CookinHaptic.ToggleOn
                     )

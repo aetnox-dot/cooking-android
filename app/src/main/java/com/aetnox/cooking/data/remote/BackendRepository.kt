@@ -67,9 +67,19 @@ class BackendRepository(private val appContext: Context) {
                 subscriptionUntil = auth.subscriptionUntil,
                 googleEmail = googleEmail,
                 isGoogleAccount = true,
-                authorSlug = auth.authorSlug
+                authorSlug = auth.authorSlug,
+                analyticsLevel = auth.analyticsLevel,
+                hasExplicitChoice = auth.hasExplicitChoice
             )
             getUserStatus(forceRefresh = true)
+            val snap = SessionManager.getSessionSnapshot(appContext)
+            com.aetnox.cooking.domain.analytics.AnalyticsManager.onProfileInitialized(
+                context = appContext,
+                level = snap.analyticsLevel,
+                accountId = snap.accountId.takeIf { it.isNotBlank() },
+                email = snap.googleEmail,
+                chefName = snap.authorSlug
+            )
         }
     }
 
@@ -108,6 +118,7 @@ class BackendRepository(private val appContext: Context) {
             cachedUserStatus = status
             lastStatusFetchTime = System.currentTimeMillis()
             SessionManager.saveUserStatus(appContext, status)
+            syncPendingAnalyticsIfNeeded()
         }
     }
 
@@ -288,20 +299,6 @@ class BackendRepository(private val appContext: Context) {
             AppLogger.d("CloudUpload", "prepareCloudUpload using providedSearchIndex for '$title'")
             providedSearchIndex
         } else {
-            if (!preferAiTranslation) {
-                val langCheck = com.aetnox.cooking.domain.translation.MlKitLanguageManager.checkRecipeUploadLanguageReady(
-                    context = appContext,
-                    title = title,
-                    tags = tagsList,
-                    ingredientNames = ingredientNames
-                )
-                AppLogger.d("CloudUpload", "prepareCloudUpload langCheck for '$title': $langCheck (tags=${tagsList.size}, ingredients=${ingredientNames.size}, steps=$stepsCount)")
-                if (langCheck is com.aetnox.cooking.domain.translation.UploadLangStatus.NeedsEnModel) {
-                    AppLogger.w("CloudUpload", "prepareCloudUpload missing ML Kit pack for '$title': detectedLang=${langCheck.detectedLang}")
-                    return Result.failure(ApiException(400, "MLKIT_PACK_REQUIRED", "Чтобы выложить рецепт в облако, сначала скачайте языковой пакет (~30 МБ)."))
-                }
-            }
-
             runCatching {
                 com.aetnox.cooking.domain.translation.RecipeTranslator.translateCloudFieldsToEnglish(
                     context = appContext,
@@ -312,6 +309,10 @@ class BackendRepository(private val appContext: Context) {
                     forceAiFallback = preferAiTranslation
                 )
             }.getOrElse { translateErr ->
+                if (translateErr is com.aetnox.cooking.domain.translation.RecipeTranslator.MlKitPackRequiredException) {
+                    AppLogger.w("CloudUpload", "prepareCloudUpload missing ML Kit pack for '$title': detectedLang=${translateErr.detectedLang}")
+                    return Result.failure(ApiException(400, "MLKIT_PACK_REQUIRED", translateErr.message ?: "Чтобы выложить рецепт в облако, сначала скачайте языковой пакет (~30 МБ)."))
+                }
                 if (translateErr is com.aetnox.cooking.domain.translation.RecipeTranslator.AiTranslationUnavailableException) {
                     AppLogger.w("CloudUpload", "prepareCloudUpload AI translation unavailable for '$title': ${translateErr.message}")
                     return Result.failure(
@@ -560,6 +561,7 @@ class BackendRepository(private val appContext: Context) {
         val guard = maintenanceGuard("auth")
         val result = guard?.let { Result.failure<SuccessResponse>(it) } ?: runCall { api.logout() }
         SessionManager.clear(appContext)
+        com.aetnox.cooking.domain.analytics.AnalyticsManager.onLogout(appContext)
         return result
     }
 
@@ -731,9 +733,132 @@ class BackendRepository(private val appContext: Context) {
         res.onSuccess { resp ->
             if (resp.authorSlug.isNotBlank()) {
                 getUserStatus(forceRefresh = true)
+                val updatedSnap = SessionManager.getSessionSnapshot(appContext)
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.updateUserProfile(
+                    accountId = updatedSnap.accountId.takeIf { it.isNotBlank() && updatedSnap.sessionToken != null },
+                    email = updatedSnap.googleEmail,
+                    chefName = updatedSnap.authorSlug.ifBlank { resp.authorSlug }
+                )
             }
         }
         return res
+    }
+
+    // --- Аналитика и серверный перевод (v2.1) ---
+
+    suspend fun updateAnalyticsPreferences(
+        level: com.aetnox.cooking.domain.analytics.AnalyticsLevel,
+        hasExplicitChoice: Boolean = true
+    ): Result<UpdateAnalyticsResponse> {
+        // Сначала применяем локально, чтобы пользовательский выбор сработал мгновенно даже без сети/готовности бэкенда
+        val snap = SessionManager.getSessionSnapshot(appContext)
+        com.aetnox.cooking.domain.analytics.AnalyticsManager.setAnalyticsLevel(
+            context = appContext,
+            level = level,
+            accountId = snap.accountId.takeIf { it.isNotBlank() && snap.sessionToken != null },
+            email = snap.googleEmail,
+            chefName = snap.authorSlug
+        )
+
+        if (SessionManager.getToken(appContext) == null) {
+            SessionManager.saveAnalyticsPreferences(
+                context = appContext,
+                level = level,
+                hasExplicitChoice = hasExplicitChoice,
+                syncedWithServer = false
+            )
+            return Result.success(
+                UpdateAnalyticsResponse(
+                    success = true,
+                    analyticsLevel = level.wireValue,
+                    hasExplicitChoice = hasExplicitChoice
+                )
+            )
+        }
+
+        maintenanceGuard("auth")?.let { err ->
+            SessionManager.saveAnalyticsPreferences(appContext, level, hasExplicitChoice, syncedWithServer = false)
+            return Result.failure(err)
+        }
+
+        val res = runCall {
+            api.updateAnalyticsPreferences(
+                UpdateAnalyticsRequest(
+                    analyticsLevel = level.wireValue,
+                    hasExplicitChoice = hasExplicitChoice
+                )
+            )
+        }
+        res.onSuccess {
+            SessionManager.saveAnalyticsPreferences(
+                context = appContext,
+                level = level,
+                hasExplicitChoice = hasExplicitChoice,
+                syncedWithServer = true
+            )
+        }.onFailure {
+            SessionManager.saveAnalyticsPreferences(
+                context = appContext,
+                level = level,
+                hasExplicitChoice = hasExplicitChoice,
+                syncedWithServer = false
+            )
+        }
+        return res
+    }
+
+    private suspend fun syncPendingAnalyticsIfNeeded() {
+        val snap = SessionManager.getSessionSnapshot(appContext)
+        if (!snap.pendingAnalyticsSync || snap.sessionToken == null) return
+        val res = runCall {
+            api.updateAnalyticsPreferences(
+                UpdateAnalyticsRequest(
+                    analyticsLevel = snap.analyticsLevel.wireValue,
+                    hasExplicitChoice = snap.hasExplicitAnalyticsChoice
+                )
+            )
+        }
+        if (res.isSuccess) {
+            SessionManager.saveAnalyticsPreferences(
+                context = appContext,
+                level = snap.analyticsLevel,
+                hasExplicitChoice = snap.hasExplicitAnalyticsChoice,
+                syncedWithServer = true
+            )
+        }
+    }
+
+    suspend fun translateRecipeViaGateway(
+        request: RecipeTranslateRequest
+    ): Result<RecipeTranslateResponse> {
+        maintenanceGuard("translate")?.let { return Result.failure(it) }
+        if (!AppStartupManager.startupState.value.translateEnabled) {
+            return Result.failure(
+                ApiException(
+                    403,
+                    "FEATURE_DISABLED",
+                    com.aetnox.cooking.ui.util.AppLocaleManager.tr(
+                        "Серверный перевод временно отключён.",
+                        "Server translation is temporarily disabled."
+                    )
+                )
+            )
+        }
+        if (SessionManager.getToken(appContext) == null) {
+            return Result.failure(
+                ApiException(
+                    401,
+                    ApiErrorCodes.UNAUTHORIZED,
+                    com.aetnox.cooking.ui.util.AppLocaleManager.tr(
+                        "Нет активной сессии для серверного перевода.",
+                        "No active session for server translation."
+                    )
+                )
+            )
+        }
+        return runCall {
+            api.translateRecipe(request)
+        }
     }
 
     private fun formatNetworkException(e: Exception): String {

@@ -6,8 +6,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.aetnox.cooking.data.remote.model.UserStatusResponse
+import com.aetnox.cooking.domain.analytics.AnalyticsLevel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -43,7 +45,10 @@ data class UserSessionData(
     val allowPhotos: Boolean = false,
     val maxAgentDepth: Int = 3,
     val authorSlug: String = "",
-    val aiCosts: com.aetnox.cooking.data.remote.model.AiCostsDto = com.aetnox.cooking.data.remote.model.AiCostsDto()
+    val aiCosts: com.aetnox.cooking.data.remote.model.AiCostsDto = com.aetnox.cooking.data.remote.model.AiCostsDto(),
+    val analyticsLevel: AnalyticsLevel = AnalyticsLevel.NONE,
+    val hasExplicitAnalyticsChoice: Boolean = false,
+    val pendingAnalyticsSync: Boolean = false
 ) {
     fun isSelfAuthor(targetSlug: String?): Boolean {
         val clean = targetSlug?.trim()?.lowercase().orEmpty()
@@ -105,6 +110,10 @@ object SessionManager {
     private val KEY_GOOGLE_EMAIL = stringPreferencesKey("google_email")
     private val KEY_IS_GOOGLE_ACCOUNT = booleanPreferencesKey("is_google_account")
     private val KEY_AUTHOR_SLUG = stringPreferencesKey("author_slug")
+    private val KEY_ANALYTICS_LEVEL = stringPreferencesKey("analytics_level")
+    private val KEY_HAS_EXPLICIT_ANALYTICS_CHOICE = booleanPreferencesKey("has_explicit_analytics_choice")
+    private val KEY_PENDING_ANALYTICS_SYNC = booleanPreferencesKey("pending_analytics_sync")
+    private val KEY_LOCAL_EXPLICIT_ACCOUNTS = stringSetPreferencesKey("local_explicit_analytics_accounts")
 
     @Volatile
     private var cachedToken: String? = null
@@ -166,9 +175,16 @@ object SessionManager {
                     searchSinglePer60 = prefs[KEY_COST_SEARCH_SINGLE_60] ?: 1,
                     searchFinish = prefs[KEY_COST_SEARCH_FINISH] ?: 1,
                     searchPlan = prefs[KEY_COST_SEARCH_PLAN] ?: 0
-                )
+                ),
+                analyticsLevel = AnalyticsLevel.fromWire(prefs[KEY_ANALYTICS_LEVEL], AnalyticsLevel.NONE),
+                hasExplicitAnalyticsChoice = prefs[KEY_HAS_EXPLICIT_ANALYTICS_CHOICE] ?: false,
+                pendingAnalyticsSync = prefs[KEY_PENDING_ANALYTICS_SYNC] ?: false
             )
         }
+    }
+
+    suspend fun getSessionSnapshot(context: Context): UserSessionData {
+        return getSessionFlow(context).first()
     }
 
     suspend fun saveSession(
@@ -179,7 +195,9 @@ object SessionManager {
         subscriptionUntil: Long,
         googleEmail: String? = null,
         isGoogleAccount: Boolean? = null,
-        authorSlug: String? = null
+        authorSlug: String? = null,
+        analyticsLevel: String? = null,
+        hasExplicitChoice: Boolean? = null
     ) {
         val googleFlag = isGoogleAccount ?: (googleEmail != null || accountId.startsWith("google_"))
         context.sessionDataStore.edit { prefs ->
@@ -196,6 +214,16 @@ object SessionManager {
                 prefs[KEY_AUTHOR_SLUG] = cleanSlug
             } else {
                 prefs.remove(KEY_AUTHOR_SLUG)
+            }
+            val pendingSync = prefs[KEY_PENDING_ANALYTICS_SYNC] ?: false
+            if (!pendingSync && !analyticsLevel.isNullOrBlank()) {
+                prefs[KEY_ANALYTICS_LEVEL] = AnalyticsLevel.fromWire(analyticsLevel).wireValue
+            }
+            val localExplicit = accountId.isNotBlank() && (prefs[KEY_LOCAL_EXPLICIT_ACCOUNTS]?.contains(accountId) == true)
+            if (hasExplicitChoice != null) {
+                prefs[KEY_HAS_EXPLICIT_ANALYTICS_CHOICE] = hasExplicitChoice || (pendingSync && localExplicit)
+            } else if (!prefs.contains(KEY_HAS_EXPLICIT_ANALYTICS_CHOICE)) {
+                prefs[KEY_HAS_EXPLICIT_ANALYTICS_CHOICE] = localExplicit
             }
         }
         cachedToken = sessionToken
@@ -261,6 +289,18 @@ object SessionManager {
                 prefs[KEY_COST_SEARCH_FINISH] = costs.searchFinish
                 prefs[KEY_COST_SEARCH_PLAN] = costs.searchPlan
             }
+
+            val pendingSync = prefs[KEY_PENDING_ANALYTICS_SYNC] ?: false
+            if (!pendingSync && !status.analyticsLevel.isNullOrBlank()) {
+                prefs[KEY_ANALYTICS_LEVEL] = AnalyticsLevel.fromWire(status.analyticsLevel).wireValue
+            }
+            val localExplicit = status.accountId.isNotBlank() &&
+                (prefs[KEY_LOCAL_EXPLICIT_ACCOUNTS]?.contains(status.accountId) == true)
+            if (status.hasExplicitChoice != null) {
+                prefs[KEY_HAS_EXPLICIT_ANALYTICS_CHOICE] = status.hasExplicitChoice || (pendingSync && localExplicit)
+            } else {
+                prefs[KEY_HAS_EXPLICIT_ANALYTICS_CHOICE] = localExplicit
+            }
         }
     }
 
@@ -294,8 +334,32 @@ object SessionManager {
         }
     }
 
+    suspend fun saveAnalyticsPreferences(
+        context: Context,
+        level: AnalyticsLevel,
+        hasExplicitChoice: Boolean = true,
+        syncedWithServer: Boolean = false
+    ) {
+        context.sessionDataStore.edit { prefs ->
+            prefs[KEY_ANALYTICS_LEVEL] = level.wireValue
+            prefs[KEY_HAS_EXPLICIT_ANALYTICS_CHOICE] = hasExplicitChoice
+            prefs[KEY_PENDING_ANALYTICS_SYNC] = !syncedWithServer
+            val accId = prefs[KEY_ACCOUNT_ID].orEmpty()
+            if (hasExplicitChoice && accId.isNotBlank()) {
+                val updatedSet = (prefs[KEY_LOCAL_EXPLICIT_ACCOUNTS] ?: emptySet()) + accId
+                prefs[KEY_LOCAL_EXPLICIT_ACCOUNTS] = updatedSet
+            }
+        }
+    }
+
     suspend fun clear(context: Context) {
-        context.sessionDataStore.edit { it.clear() }
+        context.sessionDataStore.edit { prefs ->
+            val explicitAccounts = prefs[KEY_LOCAL_EXPLICIT_ACCOUNTS]
+            prefs.clear()
+            if (explicitAccounts != null) {
+                prefs[KEY_LOCAL_EXPLICIT_ACCOUNTS] = explicitAccounts
+            }
+        }
         cachedToken = null
     }
 }

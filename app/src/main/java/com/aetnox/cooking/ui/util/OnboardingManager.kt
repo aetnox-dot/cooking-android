@@ -10,6 +10,7 @@ object OnboardingManager {
     private const val PREFS_NAME = "cooking_prefs"
     private const val KEY_ONBOARDING_COMPLETED = "is_onboarding_completed"
     private const val KEY_TOUR_COMPLETED = "is_main_tour_completed"
+    private const val KEY_RECIPE_EDIT_TOUR_COMPLETED = "is_recipe_edit_tour_completed"
     private const val KEY_QUICK_START_DISMISSED = "is_quick_start_dismissed"
 
     private val _onboardingCompletedFlow = MutableStateFlow<Boolean?>(null)
@@ -49,6 +50,14 @@ object OnboardingManager {
         _tourActiveFlow.value = false
     }
 
+    fun isRecipeEditTourCompleted(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_RECIPE_EDIT_TOUR_COMPLETED, false)
+    }
+
+    fun completeRecipeEditTour(context: Context) {
+        getPrefs(context).edit().putBoolean(KEY_RECIPE_EDIT_TOUR_COMPLETED, true).apply()
+    }
+
     fun isQuickStartDismissed(context: Context): Boolean {
         val dismissed = getPrefs(context).getBoolean(KEY_QUICK_START_DISMISSED, false)
         _quickStartDismissedFlow.value = dismissed
@@ -64,6 +73,7 @@ object OnboardingManager {
         getPrefs(context).edit()
             .putBoolean(KEY_ONBOARDING_COMPLETED, false)
             .putBoolean(KEY_TOUR_COMPLETED, false)
+            .putBoolean(KEY_RECIPE_EDIT_TOUR_COMPLETED, false)
             .putBoolean(KEY_QUICK_START_DISMISSED, false)
             .apply()
         _onboardingCompletedFlow.value = false

@@ -16,6 +16,8 @@ val googleWebClientId = localProperties.getProperty(
     "GOOGLE_WEB_CLIENT_ID",
     "602114875689-81b051g5uv7b7srmsms5j6p54al1uccj.apps.googleusercontent.com"
 ).replace("\"", "\\\"")
+val posthogApiKey = localProperties.getProperty("POSTHOG_API_KEY", "").replace("\"", "\\\"")
+val posthogHost = localProperties.getProperty("POSTHOG_HOST", "https://eu.i.posthog.com").replace("\"", "\\\"")
 
 android {
     namespace = "com.aetnox.cooking"
@@ -25,11 +27,13 @@ android {
         applicationId = "com.aetnox.cooking"
         minSdk = 30
         targetSdk = 36
-        versionCode = 20000
-        versionName = "2.0.0 Mochi"
+        versionCode = 20100
+        versionName = "2.1.0"
 
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
         buildConfigField("String", "GEMINI_API_KEY", "\"$localGeminiApiKey\"")
+        buildConfigField("String", "POSTHOG_API_KEY", "\"$posthogApiKey\"")
+        buildConfigField("String", "POSTHOG_HOST", "\"$posthogHost\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -58,9 +62,10 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
-            buildConfigField("String", "GEMINI_API_KEY", "\"\"")
+            buildConfigField("String", "GEMINI_API_KEY", "\"$localGeminiApiKey\"")
             proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt")
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "src/main/keepRules/rules.keep"
             )
         }
     }
@@ -115,6 +120,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.7.3")
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("com.google.mlkit:language-id:17.0.6")
+    implementation(libs.posthog.android)
 
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

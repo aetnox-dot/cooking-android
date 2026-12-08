@@ -76,7 +76,8 @@ fun CookingNavHost(
             favoriteAuthorDao = database.favoriteAuthorDao(),
             localCollectionDao = database.localCollectionDao(),
             syncTombstoneDao = database.syncTombstoneDao(),
-            backendRepo = backendRepo
+            backendRepo = backendRepo,
+            translatedRecipeCacheDao = database.translatedRecipeCacheDao()
         )
     }
 
@@ -142,6 +143,16 @@ fun CookingNavHost(
                 currentEntryState.value?.destination?.route == CookingRoutes.RECIPE_LIST
             }.collect { isTop ->
                 AppLogger.d("CookinFlight", "listIsTop=$isTop")
+            }
+        }
+        LaunchedEffect(currentEntryState) {
+            androidx.compose.runtime.snapshotFlow {
+                currentEntryState.value?.destination?.route
+            }.collect { route ->
+                if (!route.isNullOrBlank()) {
+                    val cleanScreen = route.substringBefore("/").substringBefore("?")
+                    com.aetnox.cooking.domain.analytics.AnalyticsManager.trackScreen(cleanScreen)
+                }
             }
         }
 
@@ -522,6 +533,79 @@ fun CookingNavHost(
                 }
             )
         }
+
+        AnalyticsConsentHost(context = appContext)
+    }
+}
+
+@Composable
+private fun AnalyticsConsentHost(context: android.content.Context) {
+    val session by com.aetnox.cooking.data.remote.SessionManager.getSessionFlow(context)
+        .collectAsState(initial = com.aetnox.cooking.data.remote.UserSessionData())
+    val startupState by AppStartupManager.startupState.collectAsState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var isSaving by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    val showTelemetryNudge by com.aetnox.cooking.domain.analytics.AnalyticsManager.showTelemetryNudge.collectAsState()
+
+    val shouldShow = startupState.isSessionReady &&
+        !startupState.isUpdateRequired &&
+        !startupState.showMaintenanceDialog &&
+        !session.sessionToken.isNullOrBlank() &&
+        session.isGoogleAccount &&
+        session.accountId.isNotBlank() &&
+        !session.hasExplicitAnalyticsChoice
+
+    if (shouldShow) {
+        com.aetnox.cooking.ui.component.AnalyticsConsentDialog(
+            initialLevel = com.aetnox.cooking.domain.analytics.AnalyticsLevel.NONE,
+            isSaving = isSaving,
+            onConfirm = { chosenLevel ->
+                if (isSaving) return@AnalyticsConsentDialog
+                isSaving = true
+                scope.launch {
+                    com.aetnox.cooking.data.remote.BackendRepository(context.applicationContext)
+                        .updateAnalyticsPreferences(chosenLevel, hasExplicitChoice = true)
+                    com.aetnox.cooking.domain.analytics.AnalyticsManager.dismissTelemetryNudge(context)
+                    isSaving = false
+                }
+            }
+        )
+    } else if (showTelemetryNudge &&
+        session.analyticsLevel == com.aetnox.cooking.domain.analytics.AnalyticsLevel.NONE &&
+        !startupState.isUpdateRequired &&
+        !startupState.showMaintenanceDialog
+    ) {
+        com.aetnox.cooking.ui.component.TelemetryNudgeDialog(
+            isSaving = isSaving,
+            onSelectLevel = { chosenLevel ->
+                if (isSaving) return@TelemetryNudgeDialog
+                isSaving = true
+                scope.launch {
+                    if (!session.sessionToken.isNullOrBlank()) {
+                        com.aetnox.cooking.data.remote.BackendRepository(context.applicationContext)
+                            .updateAnalyticsPreferences(chosenLevel, hasExplicitChoice = true)
+                    } else {
+                        com.aetnox.cooking.data.remote.SessionManager.saveAnalyticsPreferences(
+                            context = context,
+                            level = chosenLevel,
+                            hasExplicitChoice = true,
+                            syncedWithServer = false
+                        )
+                        com.aetnox.cooking.domain.analytics.AnalyticsManager.onProfileInitialized(
+                            context = context,
+                            level = chosenLevel,
+                            accountId = null
+                        )
+                    }
+                    com.aetnox.cooking.domain.analytics.AnalyticsManager.dismissTelemetryNudge(context)
+                    isSaving = false
+                }
+            },
+            onDismiss = {
+                com.aetnox.cooking.domain.analytics.AnalyticsManager.dismissTelemetryNudge(context)
+            }
+        )
     }
 }
 

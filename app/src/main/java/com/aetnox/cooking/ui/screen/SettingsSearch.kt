@@ -113,9 +113,9 @@ object SettingsSearchRegistry {
             id = "analytics_privacy",
             section = SettingsSection.ACCOUNT,
             icon = Icons.Default.PrivacyTip,
-            title = { AppLocaleManager.tr("Конфиденциальность и телеметрия", "Privacy & Telemetry") },
-            subtitle = { AppLocaleManager.tr("Выбор режима телеметрии и удаление аккаунта", "Choose telemetry mode and account deletion") },
-            keywords = listOf("конфиденциальность", "аналитика", "приватность", "телеметрия", "удалить аккаунт", "сбор данных", "analytics", "privacy", "telemetry", "delete account")
+            title = { AppLocaleManager.tr("Конфиденциальность и диагностика", "Privacy & Diagnostics") },
+            subtitle = { AppLocaleManager.tr("Выбор режима диагностики и удаление аккаунта", "Choose diagnostics mode and account deletion") },
+            keywords = listOf("конфиденциальность", "диагностика", "аналитика", "приватность", "телеметрия", "удалить аккаунт", "сбор данных", "diagnostics", "analytics", "privacy", "telemetry", "delete account")
         ),
 
         // Подписка и витамины ИИ

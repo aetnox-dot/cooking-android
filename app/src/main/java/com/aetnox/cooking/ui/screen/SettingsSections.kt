@@ -672,8 +672,8 @@ fun SettingsSectionContent(
                         ) {
                             Text(
                                 text = AppLocaleManager.tr(
-                                    "Аналитика и приватность",
-                                    "Analytics & Privacy"
+                                    "Диагностика и статистика",
+                                    "Diagnostics & Usage"
                                 ),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

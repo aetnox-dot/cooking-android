@@ -215,7 +215,7 @@ fun AnalyticsLevelSelector(
         AnalyticsLevelOptionCard(
             level = AnalyticsLevel.FULL,
             icon = Icons.Default.Analytics,
-            title = AppLocaleManager.tr("Телеметрия с привязкой к аккаунту", "Account-linked Telemetry"),
+            title = AppLocaleManager.tr("Диагностика с привязкой к аккаунту", "Account-linked Diagnostics"),
             subtitle = AppLocaleManager.tr(
                 "Отправка диагностических событий и отчётов об ошибках с привязкой к аккаунту. Это очень сильно помогает проекту.",
                 "Diagnostic events and error reports linked to your account. This helps the project a lot."
@@ -240,7 +240,7 @@ fun AnalyticsLevelSelector(
         AnalyticsLevelOptionCard(
             level = AnalyticsLevel.BASIC,
             icon = Icons.Default.Shield,
-            title = AppLocaleManager.tr("Анонимная телеметрия", "Anonymous Telemetry"),
+            title = AppLocaleManager.tr("Анонимная диагностика", "Anonymous Diagnostics"),
             subtitle = AppLocaleManager.tr(
                 "Те же технические данные и ошибки, но анонимно — под случайным псевдонимом, без привязки к аккаунту.",
                 "The same technical data and crash reports, sent anonymously under a random alias with no account link."
@@ -256,8 +256,8 @@ fun AnalyticsLevelSelector(
             icon = Icons.Default.VisibilityOff,
             title = AppLocaleManager.tr("Отключено (по умолчанию)", "Disabled (Default)"),
             subtitle = AppLocaleManager.tr(
-                "Сервер знает только базовую информацию, необходимую для безопасности и работы аккаунта. Телеметрия не отправляется.",
-                "The server only keeps essential info needed for account security and operation. No telemetry is sent."
+                "Сервер знает только базовую информацию, необходимую для безопасности и работы аккаунта. Диагностика не отправляется.",
+                "The server only keeps essential info needed for account security and operation. No diagnostics are sent."
             ),
             badge = null,
             selected = selectedLevel == AnalyticsLevel.NONE,
@@ -465,8 +465,8 @@ fun TelemetryNudgeDialog(
 
                 Text(
                     text = AppLocaleManager.tr(
-                        "Вижу, вы уже освоились в Cookin! Разработчику было бы очень приятно, если бы вы включили хотя бы анонимную телеметрию, а в идеале — с привязкой к аккаунту. Это сильно помогает развивать приложение.",
-                        "Looks like you enjoy using Cookin! It would mean a lot if you enabled at least anonymous telemetry, or ideally account-linked telemetry. It really helps improve the app."
+                        "Вижу, вы уже освоились в Cookin! Разработчику было бы очень приятно, если бы вы включили хотя бы анонимную диагностику, а в идеале — с привязкой к аккаунту. Это сильно помогает развивать приложение.",
+                        "Looks like you enjoy using Cookin! It would mean a lot if you enabled at least anonymous diagnostics, or ideally account-linked diagnostics. It really helps improve the app."
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -489,7 +489,7 @@ fun TelemetryNudgeDialog(
                 AnalyticsLevelOptionCard(
                     level = AnalyticsLevel.BASIC,
                     icon = Icons.Default.Shield,
-                    title = AppLocaleManager.tr("Анонимная телеметрия", "Anonymous Telemetry"),
+                    title = AppLocaleManager.tr("Анонимная диагностика", "Anonymous Diagnostics"),
                     subtitle = AppLocaleManager.tr(
                         "Без привязки к аккаунту, только под случайным псевдонимом.",
                         "No account link, random alias only."

@@ -16,7 +16,15 @@
 
 Get the latest APK directly from the [GitHub Releases Page](https://github.com/aetnox-dot/cooking-android/releases).
 
-**v2.15.0 Mochi** (`versionCode 21500`) — see the release page for the latest APK and SHA-256 checksums.
+**v2.15.0 Mochi** (`versionCode 21500`) — SHA-256:
+
+```
+eb2f8ee298b977d9846c714a8e3e7e0fc127d8b3026bfd942e32f7cad2c0a274
+```
+
+### 🔒 Antivirus Scan Reports
+- [VirusTotal](https://www.virustotal.com/gui/file/eb2f8ee298b977d9846c714a8e3e7e0fc127d8b3026bfd942e32f7cad2c0a274?nocache=1) — APK security scan report
+- [Koodous](https://koodous.com/apks/eb2f8ee298b977d9846c714a8e3e7e0fc127d8b3026bfd942e32f7cad2c0a274/general-information) — APK static & behavioral analysis
 
 ---
 

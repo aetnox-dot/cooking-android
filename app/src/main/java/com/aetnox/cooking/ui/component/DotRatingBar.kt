@@ -40,6 +40,7 @@ fun DotRatingBar(
     activeColor: Color? = null,
     inactiveColor: Color? = null,
     interactive: Boolean = false,
+    showNumericLabel: Boolean = false,
     onRatingSelected: ((Int) -> Unit)? = null
 ) {
     val isNothing = isNothingTheme
@@ -104,6 +105,17 @@ fun DotRatingBar(
                     }
                 }
             }
+        }
+        if (showNumericLabel) {
+            Text(
+                text = "$rating/$maxRating",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(start = 2.dp)
+            )
         }
     }
 }

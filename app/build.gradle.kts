@@ -27,8 +27,8 @@ android {
         applicationId = "com.aetnox.cooking"
         minSdk = 30
         targetSdk = 36
-        versionCode = 20100
-        versionName = "2.1.0"
+        versionCode = 21500
+        versionName = "2.15.0 Mochi"
 
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
         buildConfigField("String", "GEMINI_API_KEY", "\"$localGeminiApiKey\"")

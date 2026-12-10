@@ -47,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -134,8 +135,8 @@ private val MAIN_TOUR_STEPS = listOf(
         icon = Icons.Default.ViewCarousel,
         titleRu = "Всё остальное — в этих вкладках",
         titleEn = "Everything else lives here",
-        bodyRu = "В Облаке — рецепты других людей, в Корзине — список покупок, а в Настройках — темы, перевод и резервные копии.",
-        bodyEn = "Cloud has community recipes, Cart holds your grocery list, and Settings lets you pick themes, translation, and backups."
+        bodyRu = "В Книге — ваши рецепты, в ИИ — умный поиск, в Корзине — список покупок, а в Настройках — темы, перевод и резервные копии.",
+        bodyEn = "Cookbook holds your recipes, AI helps you search, Cart keeps your grocery list, and Settings lets you pick themes, translation, and backups."
     )
 )
 
@@ -277,22 +278,27 @@ private fun <T> SpotlightTourOverlay(
             }
         }
 
-        // Умное расположение карточки: выше элемента, если он в нижней половине экрана, иначе ниже
+        // Умное расположение карточки с учётом реальной высоты и системных отступов
         val placeAbove = hasTarget && animatedRect.center.y > screenHeightPx * 0.52f
         val marginPx = with(density) { 16.dp.toPx() }
-        val cardApproxHeightPx = with(density) { 230.dp.toPx() }
+        val topInsetPx = WindowInsets.systemBars.getTop(density).toFloat()
+        val bottomInsetPx = WindowInsets.systemBars.getBottom(density).toFloat()
+        var measuredCardHeightPx by remember { mutableIntStateOf(0) }
+        val cardHeightPx = if (measuredCardHeightPx > 0) {
+            measuredCardHeightPx.toFloat()
+        } else {
+            with(density) { 260.dp.toPx() }
+        }
+        val minY = topInsetPx + marginPx
+        val maxY = (screenHeightPx - bottomInsetPx - cardHeightPx - marginPx).coerceAtLeast(minY)
 
         val targetOffsetY = when {
-            !hasTarget -> ((screenHeightPx - cardApproxHeightPx) / 2f).roundToInt()
-            placeAbove -> (animatedRect.top - cardApproxHeightPx - marginPx).coerceAtLeast(marginPx * 3f).roundToInt()
-            else -> (animatedRect.bottom + marginPx).coerceAtMost(screenHeightPx - cardApproxHeightPx - marginPx * 2f).roundToInt()
+            !hasTarget -> ((screenHeightPx - cardHeightPx) / 2f).coerceIn(minY, maxY).roundToInt()
+            placeAbove -> (animatedRect.top - cardHeightPx - marginPx).coerceIn(minY, maxY).roundToInt()
+            else -> (animatedRect.bottom + marginPx).coerceIn(minY, maxY).roundToInt()
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.systemBars)
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -311,6 +317,7 @@ private fun <T> SpotlightTourOverlay(
                             y = if (screenWidthPx > 0f) targetOffsetY.coerceAtLeast(0) else 0
                         )
                     }
+                    .onSizeChanged { measuredCardHeightPx = it.height }
                     .padding(horizontal = 16.dp)
                     .widthIn(max = 460.dp)
                     .fillMaxWidth()

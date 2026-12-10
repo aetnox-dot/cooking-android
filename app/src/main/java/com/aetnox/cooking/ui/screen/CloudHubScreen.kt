@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -79,6 +80,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -266,7 +268,7 @@ fun CloudHubScreen(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = FormatUtils.formatVitaminAi(uiState.userSession.aiRequestsRemaining, short = true),
+                                        text = "${AppLocaleManager.tr("Баланс:", "Balance:")} ${FormatUtils.formatVitaminAi(uiState.userSession.aiRequestsRemaining, short = true)}",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1591,6 +1593,62 @@ internal fun MyPublicationsTab(
                 }
             }
         }
+    }
+
+    val isSignedIn = userSession.isGoogleAccount || !userSession.googleEmail.isNullOrBlank()
+    if (!isSignedIn) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CloudUpload,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Text(
+                        text = AppLocaleManager.tr("Войдите через Google", "Sign in with Google"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = AppLocaleManager.tr(
+                            "Войдите в аккаунт Google, чтобы сохранять, публиковать свои рецепты и управлять подборками в облаке.",
+                            "Sign in with Google to save, publish your recipes, and manage cloud collections."
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Button(
+                        onClick = {
+                            backupViewModel.signInWithGoogle(context, onError = { err ->
+                                Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                            })
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(AppLocaleManager.tr("Войти через Google", "Sign in with Google"))
+                    }
+                }
+            }
+        }
+        return
     }
 
     if (windowLayout.isMediumOrWider) {

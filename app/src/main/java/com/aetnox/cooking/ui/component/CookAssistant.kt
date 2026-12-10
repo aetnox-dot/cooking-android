@@ -58,6 +58,10 @@ import com.aetnox.cooking.ui.util.AppLocaleManager
 import com.aetnox.cooking.ui.viewmodel.AssistantMessage
 import com.aetnox.cooking.ui.viewmodel.CookModeViewModel
 import com.aetnox.cooking.ui.viewmodel.StepTimerParser
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * Чат с ИИ-ассистентом в режиме готовки.
@@ -127,9 +131,33 @@ fun CookAssistantSheet(
                 }
             }
             if (showAiReportDialog) {
+                val reportCtx = remember(uiState.assistantMessages, uiState.recipeWithDetails, uiState.assistantError) {
+                    buildJsonObject {
+                        put("ai_feature", "assistant_step")
+                        uiState.assistantError?.takeIf { it.isNotBlank() }?.let { put("ai_error", it) }
+                        uiState.recipeWithDetails?.recipe?.let { r ->
+                            put("recipe", buildJsonObject {
+                                put("id", r.recipeId.ifBlank { r.id.toString() })
+                                put("title", r.title)
+                            })
+                        }
+                        val recentMessages = uiState.assistantMessages.takeLast(12)
+                        if (recentMessages.isNotEmpty()) {
+                            put("dialog", buildJsonArray {
+                                recentMessages.forEach { msg ->
+                                    addJsonObject {
+                                        put("role", if (msg.isUser) "user" else "assistant")
+                                        put("text", msg.text.take(800))
+                                    }
+                                }
+                            })
+                        }
+                    }
+                }
                 ReportContentDialog(
-                    targetType = "ai_output",
-                    targetId = "cook_assistant",
+                    targetType = "ai_assistant",
+                    targetId = uiState.recipeWithDetails?.recipe?.recipeId?.takeIf { it.isNotBlank() },
+                    reportContext = reportCtx,
                     onDismiss = { showAiReportDialog = false }
                 )
             }

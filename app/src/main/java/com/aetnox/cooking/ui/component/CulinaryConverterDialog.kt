@@ -69,14 +69,16 @@ fun CulinaryConverterSheet(
         "растительное масло" to AppLocaleManager.tr("Растительное масло", "Veg. Oil"),
         "вода" to AppLocaleManager.tr("Вода", "Water"),
         "молоко" to AppLocaleManager.tr("Молоко", "Milk"),
-        "крахмал" to AppLocaleManager.tr("Крахмал", "Starch")
+        "крахмал" to AppLocaleManager.tr("Крахмал", "Starch"),
+        "сухие дрожжи" to AppLocaleManager.tr("Сухие дрожжи", "Dry Yeast")
     )
 
     var selectedIngredientKey by rememberSaveable { mutableStateOf("мука") }
     var amountInput by rememberSaveable { mutableStateOf("1") }
     // Дефолты берём из общего списка поддерживаемых единиц (учитывает локаль)
-var fromUnit by rememberSaveable { mutableStateOf("g") }
-var toUnit by rememberSaveable { mutableStateOf("tbsp") }
+    val supportedUnits = remember { UnitConverter.getSupportedUnits() }
+    var fromUnit by rememberSaveable { mutableStateOf(supportedUnits.firstOrNull() ?: "g") }
+    var toUnit by rememberSaveable { mutableStateOf(supportedUnits.getOrElse(4) { "tbsp" }) }
 
     val amount = amountInput.replace(',', '.').toDoubleOrNull() ?: 1.0
     val convertedAmount = UnitConverter.convertAmount(

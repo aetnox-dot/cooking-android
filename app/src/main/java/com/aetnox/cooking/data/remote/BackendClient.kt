@@ -4,6 +4,7 @@ import android.content.Context
 import com.aetnox.cooking.BuildConfig
 import com.aetnox.cooking.domain.net.AppOkHttp
 import com.aetnox.cooking.domain.net.ExperimentalSettingsManager
+import com.aetnox.cooking.ui.util.AppLocaleManager
 import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -74,6 +75,7 @@ object BackendClient {
             return chain.proceed(
                 chain.request().newBuilder()
                     .header("X-App-Version", BuildConfig.VERSION_CODE.toString())
+                    .header("X-App-Lang", if (AppLocaleManager.isEnglish) "en" else "ru")
                     .header("Content-Type", "application/json")
                     .build()
             )

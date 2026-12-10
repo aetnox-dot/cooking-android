@@ -105,4 +105,23 @@ class UnitConverterTest {
         assertEquals("г", UnitConverter.formatUnitForDisplay("г", isEnglish = false))
         assertEquals("ст. л.", UnitConverter.formatUnitForDisplay("ст. л.", isEnglish = false))
     }
+
+    @Test
+    fun testDryYeastDensityConversion() {
+        val tspGrams = UnitConverter.convertAmount(
+            amount = 2.0,
+            fromUnit = "ч. л.",
+            toUnit = "г",
+            ingredientName = "сухие дрожжи"
+        )
+        assertEquals(6.0, tspGrams, 0.01)
+
+        val tbspGrams = UnitConverter.convertAmount(
+            amount = 1.0,
+            fromUnit = "ст. л.",
+            toUnit = "г",
+            ingredientName = "instant yeast"
+        )
+        assertEquals(9.0, tbspGrams, 0.01)
+    }
 }

@@ -1,6 +1,6 @@
 # 🍳 Cooking — Smart Culinary Assistant & Recipe Book
 
-[![Latest Release](https://img.shields.io/badge/Release-v2.0.0-success.svg?style=flat&logo=github)](https://github.com/aetnox-dot/cooking-android/releases)
+[![Latest Release](https://img.shields.io/badge/Release-v2.15.0-success.svg?style=flat&logo=github)](https://github.com/aetnox-dot/cooking-android/releases)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF.svg?style=flat&logo=kotlin)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-2026.02.01-4285F4.svg?style=flat&logo=android)](https://developer.android.com/jetpack/compose)
 [![Material 3](https://img.shields.io/badge/Material%203-Latest-006C4C.svg?style=flat&logo=materialdesign)](https://m3.material.io)
@@ -8,7 +8,7 @@
 
 **Cooking** is a modern Android application written in **Kotlin** and **Jetpack Compose** for organizing, creating, searching, and cooking recipes. It features an interactive AI sous-chef, automatic device manufacturer detection (Nothing Phone / Nothing OS styling), live dynamic serving recalculations, step-by-step cooking timers, and JSON + Google Drive backups.
 
-> 🍡 **Latest: v2.0.0 «Mochi»** — *Made for every screen. Ready for every kitchen.*
+> 🍡 **Latest: v2.15.0 «Mochi»** — *Made for every screen. Ready for every kitchen.*
 
 ---
 
@@ -16,15 +16,7 @@
 
 Get the latest APK directly from the [GitHub Releases Page](https://github.com/aetnox-dot/cooking-android/releases).
 
-**v2.1.0** (`versionCode 20100`) — SHA-256:
-
-```
-f345c5180c69fb628ff7f72eb4679a8ca2a35e6ddc8dcd6de028651635da2579
-```
-
-### 🔒 Antivirus Scan Reports
-- [VirusTotal](https://www.virustotal.com/gui/file/f345c5180c69fb628ff7f72eb4679a8ca2a35e6ddc8dcd6de028651635da2579?nocache=1) — APK security scan report
-- [Koodous](https://koodous.com/apks/f345c5180c69fb628ff7f72eb4679a8ca2a35e6ddc8dcd6de028651635da2579/general-information) — APK static & behavioral analysis
+**v2.15.0 Mochi** (`versionCode 21500`) — see the release page for the latest APK and SHA-256 checksums.
 
 ---
 
@@ -51,7 +43,7 @@ f345c5180c69fb628ff7f72eb4679a8ca2a35e6ddc8dcd6de028651635da2579
 ### ☁️ Account, Cloud & Social
 - **Google Sign-In**: Secure account access with multi-device limit protection.
 - **Google Drive Backups**: ZIP snapshots with storage presets, selective restore, and delta sync to `appDataFolder`.
-- **Cloud Hub**: Community recipe catalog, publishing, and public collections shareable via a 10-digit access code.
+- **Cloud Hub**: Community recipe catalog with automatic server-side translation (`X-App-Lang`), private unlisted recipes in any language (via 10-digit access code), and one-tap saving of translated recipes.
 - **Authors & Ratings**: Author profiles, locally-subscribed favorite authors (no spam), and an interactive five-dot rating system.
 - **Notification Center**: Server announcements and maintenance history with an unread counter and a live status banner.
 

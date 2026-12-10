@@ -60,7 +60,13 @@ object UnitConverter {
         "растительное масло" to DensityInfo(gPerTbsp = 15.0, gPerTsp = 5.0, gPerCup = 200.0),
         "подсолнечное масло" to DensityInfo(gPerTbsp = 15.0, gPerTsp = 5.0, gPerCup = 200.0),
         "вода" to DensityInfo(gPerTbsp = 15.0, gPerTsp = 5.0, gPerCup = 250.0),
-        "молоко" to DensityInfo(gPerTbsp = 15.0, gPerTsp = 5.0, gPerCup = 250.0)
+        "молоко" to DensityInfo(gPerTbsp = 15.0, gPerTsp = 5.0, gPerCup = 250.0),
+        "сухие дрожжи" to DensityInfo(gPerTbsp = 9.0, gPerTsp = 3.0, gPerCup = 140.0),
+        "дрожжи сухие" to DensityInfo(gPerTbsp = 9.0, gPerTsp = 3.0, gPerCup = 140.0),
+        "быстродействующие дрожжи" to DensityInfo(gPerTbsp = 9.0, gPerTsp = 3.0, gPerCup = 140.0),
+        "инстантные дрожжи" to DensityInfo(gPerTbsp = 9.0, gPerTsp = 3.0, gPerCup = 140.0),
+        "dry yeast" to DensityInfo(gPerTbsp = 9.0, gPerTsp = 3.0, gPerCup = 140.0),
+        "instant yeast" to DensityInfo(gPerTbsp = 9.0, gPerTsp = 3.0, gPerCup = 140.0)
     )
 
     fun findDensity(ingredientName: String): DensityInfo? {

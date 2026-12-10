@@ -1,6 +1,8 @@
 package com.aetnox.cooking.ui.screen
 
 import android.widget.Toast
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.animation.togetherWith
@@ -183,9 +185,15 @@ fun AuthorProfileScreen(
                 )
             )
             if (showReportDialog) {
+                val authorCtx = remember(authorSlug) {
+                    buildJsonObject {
+                        put("author_slug", authorSlug)
+                    }
+                }
                 com.aetnox.cooking.ui.component.ReportContentDialog(
                     targetType = "author",
                     targetId = authorSlug,
+                    reportContext = authorCtx,
                     onDismiss = { showReportDialog = false }
                 )
             }

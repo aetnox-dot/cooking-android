@@ -1,6 +1,8 @@
 package com.aetnox.cooking.ui.component
 
 import android.widget.Toast
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
@@ -122,6 +124,15 @@ fun CloudRecipePreviewDialog(
             Locale.getDefault().language.ifBlank { if (AppLocaleManager.isEnglish) "en" else "ru" }
         } else {
             raw
+        }
+    }
+    var needsPreviewTranslation by remember { mutableStateOf(false) }
+    LaunchedEffect(parsedRecipe, targetPreviewLang) {
+        val src = parsedRecipe
+        needsPreviewTranslation = if (src == null) {
+            false
+        } else {
+            RecipeTranslator.detectRecipeForeignLanguage(src, targetPreviewLang) != null
         }
     }
 
@@ -321,7 +332,7 @@ fun CloudRecipePreviewDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (!isLoading && errorMessage == null && parsedRecipe != null) {
+                        if (!isLoading && errorMessage == null && parsedRecipe != null && (needsPreviewTranslation || translatedRecipe != null)) {
                             val translatePillBg by animateColorAsState(
                                 targetValue = if (showTranslated && translatedRecipe != null) {
                                     MaterialTheme.colorScheme.primaryContainer
@@ -499,9 +510,9 @@ fun CloudRecipePreviewDialog(
                                 ) {
                                     Text(
                                         text = if (translatedByAi) {
-                                            AppLocaleManager.tr("Переведено через ИИ (без сохранения)", "Translated via AI (preview only)")
+                                            AppLocaleManager.tr("Переведено через ИИ", "Translated via AI")
                                         } else {
-                                            AppLocaleManager.tr("Переведено локально (без сохранения)", "Translated locally (preview only)")
+                                            AppLocaleManager.tr("Переведено локально", "Translated locally")
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -887,9 +898,21 @@ fun CloudRecipePreviewDialog(
                         }
 
                         if (showReportDialog) {
+                            val recipeCtx = remember(effectiveCloudId, cloudData) {
+                                buildJsonObject {
+                                    put("recipe", buildJsonObject {
+                                        put("id", effectiveCloudId)
+                                        cloudData?.title?.let { put("title", it) }
+                                    })
+                                    cloudData?.authorSlug?.takeIf { it.isNotBlank() }?.let {
+                                        put("author_slug", it)
+                                    }
+                                }
+                            }
                             ReportContentDialog(
                                 targetType = "recipe",
                                 targetId = effectiveCloudId,
+                                reportContext = recipeCtx,
                                 onDismiss = { showReportDialog = false }
                             )
                         }
@@ -934,7 +957,12 @@ fun CloudRecipePreviewDialog(
                                         scope.launch {
                                             isSavingToLibrary = true
                                             try {
-                                                val localId = repository.importSingleRecipeJson(data.payloadJson)
+                                                val jsonToSave = if (showTranslated && translatedRecipe != null) {
+                                                    RecipeExporter.exportSingleRecipeToJson(translatedRecipe!!, prettyPrint = false)
+                                                } else {
+                                                    data.payloadJson
+                                                }
+                                                val localId = repository.importSingleRecipeJson(jsonToSave)
                                                 repository.updateRecipeCloudInfo(localId, data.recipeId, data.accessCode)
                                                 val saved = repository.getRecipeById(localId).first()
                                                 if (saved != null) {

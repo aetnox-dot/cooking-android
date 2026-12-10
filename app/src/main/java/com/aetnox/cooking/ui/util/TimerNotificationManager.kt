@@ -42,8 +42,11 @@ object TimerNotificationManager {
         }
     }
 
-    @SuppressLint("MissingPermission")
-    fun showOngoingTimerNotification(
+    fun notificationId(recipeId: Long, stepNumber: Int): Int {
+        return ((recipeId.hashCode() * 31) + stepNumber).let { if (it < 0) -it else it }
+    }
+
+    fun buildOngoingTimerNotification(
         context: Context,
         recipeId: Long,
         recipeTitle: String,
@@ -54,18 +57,10 @@ object TimerNotificationManager {
         currentPhaseIndex: Int = 0,
         temperature: String? = null,
         isPaused: Boolean = false
-    ) {
+    ): android.app.Notification {
         createNotificationChannel(context)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val hasPermission = ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!hasPermission) return
-        }
-
-        val notificationId = ((recipeId.hashCode() * 31) + stepNumber).let { if (it < 0) -it else it }
+        val notificationId = notificationId(recipeId, stepNumber)
 
         val contentIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -119,7 +114,7 @@ object TimerNotificationManager {
         )
 
         val formattedTime = com.aetnox.cooking.ui.viewmodel.StepTimerParser.formatTime(secondsRemaining)
-        
+
         val phase = timer?.phases?.getOrNull(currentPhaseIndex)
         val nextPhase = timer?.phases?.getOrNull(currentPhaseIndex + 1)
 
@@ -138,13 +133,13 @@ object TimerNotificationManager {
                 if (nextPhase.name != null) append(" (${nextPhase.name})")
             }
         }
-        
+
         val subText = buildString {
             append(AppLocaleManager.tr("Блюдо «$recipeTitle» • Шаг $stepNumber", "Dish \"$recipeTitle\" • Step $stepNumber"))
             if (temperature != null) append(" • $temperature")
         }
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
@@ -153,13 +148,53 @@ object TimerNotificationManager {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(contentPendingIntent)
             .addAction(R.drawable.ic_notification, AppLocaleManager.tr("+1 мин", "+1 min"), addMinPendingIntent)
             .addAction(R.drawable.ic_notification, if (isPaused) AppLocaleManager.tr("Продолжить", "Resume") else AppLocaleManager.tr("Пауза", "Pause"), togglePendingIntent)
             .addAction(R.drawable.ic_notification, AppLocaleManager.tr("Сбросить", "Reset"), resetPendingIntent)
+            .build()
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showOngoingTimerNotification(
+        context: Context,
+        recipeId: Long,
+        recipeTitle: String,
+        stepNumber: Int,
+        secondsRemaining: Int,
+        timerLabel: String = "",
+        timer: RecipeTimer? = null,
+        currentPhaseIndex: Int = 0,
+        temperature: String? = null,
+        isPaused: Boolean = false
+    ) {
+        createNotificationChannel(context)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val hasPermission = ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasPermission) return
+        }
+
+        val notificationId = notificationId(recipeId, stepNumber)
+        val notification = buildOngoingTimerNotification(
+            context = context,
+            recipeId = recipeId,
+            recipeTitle = recipeTitle,
+            stepNumber = stepNumber,
+            secondsRemaining = secondsRemaining,
+            timerLabel = timerLabel,
+            timer = timer,
+            currentPhaseIndex = currentPhaseIndex,
+            temperature = temperature,
+            isPaused = isPaused
+        )
 
         runCatching {
-            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
         }
     }
 

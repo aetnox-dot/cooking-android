@@ -206,7 +206,7 @@ class BackendRepository(private val appContext: Context) {
             return Result.failure(it)
         }
 
-        val prepared = prepareCloudUpload(recipeId, payloadJson, searchIndex, preferAiTranslation).getOrElse { err ->
+        val prepared = prepareCloudUpload(recipeId, payloadJson, isPublic, searchIndex, preferAiTranslation).getOrElse { err ->
             AppLogger.w("CloudUpload", "uploadRecipe aborted in prepareCloudUpload for recipeId='$recipeId': code=${(err as? ApiException)?.errorCode}, msg=${err.message}")
             return Result.failure(err)
         }
@@ -243,6 +243,7 @@ class BackendRepository(private val appContext: Context) {
     private suspend fun prepareCloudUpload(
         recipeId: String,
         payloadJson: String,
+        isPublic: Boolean,
         providedSearchIndex: RecipeSearchIndexDto?,
         preferAiTranslation: Boolean = false
     ): Result<PreparedCloudUpload> {
@@ -293,6 +294,25 @@ class BackendRepository(private val appContext: Context) {
                 val tag = tagsArray.optString(i, "").trim()
                 if (tag.isNotEmpty()) tagsList.add(tag)
             }
+        }
+
+        // Приватный режим («По коду») или включённый серверный перевод при публикации:
+        // пропускаем обязательный клиентский перевод в EN и проверку на неанглийские символы
+        val skipClientEnTranslation = !isPublic || AppStartupManager.startupState.value.serverPublishTranslate
+        if (skipClientEnTranslation) {
+            AppLogger.d("CloudUpload", "prepareCloudUpload skipping client EN translation/check for '$title' (isPublic=$isPublic)")
+            val index = providedSearchIndex ?: RecipeSearchIndexDto(
+                titleEn = title,
+                descriptionEn = desc,
+                ingredientsEn = ingredientNames,
+                tagsEn = tagsList
+            )
+            return Result.success(
+                PreparedCloudUpload(
+                    payloadJson = payloadJson,
+                    searchIndex = index
+                )
+            )
         }
 
         val index = if (providedSearchIndex != null) {
@@ -394,9 +414,57 @@ class BackendRepository(private val appContext: Context) {
         isPublic: Boolean
     ): Result<SuccessResponse> {
         maintenanceGuard("cloud_publish")?.let { return Result.failure(it) }
+        if (isPublic && !AppStartupManager.startupState.value.serverPublishTranslate) {
+            val cloudRecipe = getCloudRecipe(recipeId).getOrElse { return Result.failure(it) }
+            val hasNonEnglish = hasNonEnglishCloudFields(cloudRecipe.payloadJson)
+            if (hasNonEnglish) {
+                val prepared = prepareCloudUpload(
+                    recipeId = recipeId,
+                    payloadJson = cloudRecipe.payloadJson,
+                    isPublic = true,
+                    providedSearchIndex = null,
+                    preferAiTranslation = false
+                ).getOrElse { return Result.failure(it) }
+                return runCall {
+                    api.uploadRecipe(
+                        RecipeUploadRequest(
+                            recipeId = recipeId,
+                            payloadJson = prepared.payloadJson,
+                            isPublic = true,
+                            description = prepared.searchIndex.descriptionEn.takeIf { it.isNotBlank() }?.take(300),
+                            searchIndex = prepared.searchIndex
+                        )
+                    )
+                }.map { SuccessResponse(success = true) }
+            }
+        }
         return runCall {
             api.changeRecipeVisibility(RecipeVisibilityRequest(recipeId = recipeId, isPublic = isPublic))
         }
+    }
+
+    private fun hasNonEnglishCloudFields(payloadJson: String): Boolean {
+        val parsed = runCatching { org.json.JSONObject(payloadJson) }.getOrNull() ?: return false
+        val title = parsed.optString("title", "").trim()
+        if (com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters(title)) return true
+        val tags = parsed.optJSONArray("tags")
+        if (tags != null) {
+            for (i in 0 until tags.length()) {
+                if (com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters(tags.optString(i, ""))) {
+                    return true
+                }
+            }
+        }
+        val ingArray = parsed.optJSONArray("ingredients")
+        if (ingArray != null) {
+            for (i in 0 until ingArray.length()) {
+                val name = ingArray.optJSONObject(i)?.optString("name", "") ?: ""
+                if (com.aetnox.cooking.domain.translation.RecipeTranslator.hasNonEnglishLetters(name)) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     suspend fun getCloudRecipe(recipeId: String): Result<CloudRecipeResponse> {
@@ -710,11 +778,20 @@ class BackendRepository(private val appContext: Context) {
 
     suspend fun submitReport(
         targetType: String,
-        targetId: String,
+        targetId: String? = null,
         reason: String,
-        details: String? = null
+        details: String? = null,
+        context: kotlinx.serialization.json.JsonObject? = null
     ): Result<SubmitReportResponse> = runCall {
-        api.submitReport(SubmitReportRequest(targetType, targetId, reason, details?.takeIf { it.isNotBlank() }?.take(1000)))
+        api.submitReport(
+            SubmitReportRequest(
+                targetType = targetType,
+                targetId = targetId?.takeIf { it.isNotBlank() }?.take(128),
+                reason = reason,
+                details = details?.takeIf { it.isNotBlank() }?.take(2000),
+                context = context
+            )
+        )
     }
 
     suspend fun getBlockedAuthors(): Result<BlockedAuthorsResponse> = runCall { api.getBlockedAuthors() }
@@ -840,18 +917,6 @@ class BackendRepository(private val appContext: Context) {
                     com.aetnox.cooking.ui.util.AppLocaleManager.tr(
                         "Серверный перевод временно отключён.",
                         "Server translation is temporarily disabled."
-                    )
-                )
-            )
-        }
-        if (SessionManager.getToken(appContext) == null) {
-            return Result.failure(
-                ApiException(
-                    401,
-                    ApiErrorCodes.UNAUTHORIZED,
-                    com.aetnox.cooking.ui.util.AppLocaleManager.tr(
-                        "Нет активной сессии для серверного перевода.",
-                        "No active session for server translation."
                     )
                 )
             )

@@ -702,7 +702,7 @@ fun CookinBottomNav(
                 )
                 val contentColor by animateColorAsState(
                     targetValue = if (active) {
-                        if (isNothing) NdTokens.AccentRed else MaterialTheme.colorScheme.primary
+                        if (isNothing) NdTokens.AccentRed else MaterialTheme.colorScheme.onPrimaryContainer
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -886,7 +886,7 @@ fun CookinNavRail(
                     )
                     val contentColor by animateColorAsState(
                         targetValue = if (active) {
-                            if (isNothing) NdTokens.AccentRed else MaterialTheme.colorScheme.primary
+                            if (isNothing) NdTokens.AccentRed else MaterialTheme.colorScheme.onPrimaryContainer
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },

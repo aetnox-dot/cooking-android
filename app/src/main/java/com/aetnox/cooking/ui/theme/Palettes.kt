@@ -410,8 +410,8 @@ val NothingLightPalette = ThemePalette(
 
 // --- 2.0.0: Кремовый моти (молочный крем, пудровый розовый и какао) ---
 val MochiLightPalette = ThemePalette(
-    primary = Color(0xFFF3C3C9),
-    onPrimary = Color(0xFF382820),
+    primary = Color(0xFFA84A58),
+    onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFF6D6DA),
     onPrimaryContainer = Color(0xFF382820),
     secondary = Color(0xFF8C6248),

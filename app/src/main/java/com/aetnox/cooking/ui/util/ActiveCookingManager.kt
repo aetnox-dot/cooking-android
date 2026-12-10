@@ -1,6 +1,10 @@
 package com.aetnox.cooking.ui.util
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.os.Build
 import androidx.compose.runtime.mutableStateOf
 import com.aetnox.cooking.data.remote.BackendClient
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +33,10 @@ data class ActiveTimerData(
     val temperature: String = "",
     // Epoch-мс последнего сохранённого тика; позволяет учесть реальное время,
     // прошедшее пока приложение было убито системой
-    val lastTickEpochMs: Long = 0L
+    val lastTickEpochMs: Long = 0L,
+    // Целевое время завершения (System.currentTimeMillis() + remaining*1000);
+    // гарантирует точный отсчёт независимо от задержек корутины в фоне
+    val endEpochMs: Long = 0L
 ) {
     /** Индекс текущей фазы по прошедшему времени (для многофазовых таймеров). */
     val currentPhaseIndex: Int
@@ -91,7 +98,11 @@ object ActiveCookingManager {
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val timerJobs = mutableMapOf<String, Job>() // key = "${recipeId}_${stepNumber}"
+    @Volatile
     private var appContext: Context? = null
+    @Volatile
+    private var isInitialized: Boolean = false
+    private val initLock = Any()
     private val persistence = kotlinx.coroutines.channels.Channel<Pair<Context, Map<Long, ActiveCookingSession>>>(
         kotlinx.coroutines.channels.Channel.CONFLATED
     )
@@ -108,81 +119,129 @@ object ActiveCookingManager {
     }
 
     fun init(context: Context) {
-        if (appContext != null) return
+        if (isInitialized) return
         val appCtx = context.applicationContext
         appContext = appCtx
 
         scope.launch(Dispatchers.IO) {
             TimerNotificationManager.createNotificationChannel(appCtx)
-
-            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val mapJson = prefs.getString(KEY_ACTIVE_SESSIONS_MAP, null)
-
-            val loadedMap = if (!mapJson.isNullOrBlank() && mapJson != "{}") {
-                runCatching {
-                    val mapSerializer = MapSerializer(Long.serializer(), ActiveCookingSession.serializer())
-                    BackendClient.json.decodeFromString(mapSerializer, mapJson)
-                }.getOrDefault(emptyMap())
-            } else {
-                val legacyJson = prefs.getString(KEY_ACTIVE_SESSION_LEGACY, null)
-                val legacySess = legacyJson?.takeIf { it.isNotBlank() }?.let {
-                    runCatching { BackendClient.json.decodeFromString(ActiveCookingSession.serializer(), it) }.getOrNull()
-                }
-                if (legacySess != null) mapOf(legacySess.recipeId to legacySess) else emptyMap()
-            }
-
-            if (loadedMap.isEmpty()) return@launch
-
-            val nowMs = System.currentTimeMillis()
-            val expiredWhileAway = mutableListOf<Triple<Long, Int, String>>() // recipeId, step, label
-            val correctedMap = loadedMap.mapValues { (_, session) ->
-                val correctedTimers = session.activeTimers.mapValues { (_, timer) ->
-                    if (timer.isRunning && (timer.lastTickEpochMs > 0)) {
-                        val elapsedSec = ((nowMs - timer.lastTickEpochMs) / 1000L).toInt()
-                        if (elapsedSec > 0) {
-                            val rem = timer.secondsRemaining - elapsedSec
-                            if (rem <= 0) {
-                                expiredWhileAway.add(Triple(session.recipeId, timer.stepNumber, timer.label))
-                                timer.copy(secondsRemaining = 0, isRunning = false, isFinished = true, lastTickEpochMs = 0L)
-                            } else {
-                                timer.copy(secondsRemaining = rem, lastTickEpochMs = nowMs)
-                            }
-                        } else timer
-                    } else timer
-                }
-                session.copy(activeTimers = correctedTimers)
-            }
-
-            // Уведомляем о таймерах, которые истекли, пока приложение не работало
-            expiredWhileAway.forEach { (expRecipeId, expStep, expLabel) ->
-                val title = correctedMap[expRecipeId]?.recipeTitle ?: AppLocaleManager.tr("Рецепт", "Recipe")
-                TimerNotificationManager.sendTimerCompletionNotification(
-                    appCtx, expRecipeId, title, expStep, expLabel
-                )
-            }
-
-            // При перезапуске приложения сессии без запущенных таймеров не сохраняются,
-            // чтобы плашка «Продолжить готовку» автоматически снималась при холодном старте
-            val activeSessionsWithRunningTimers = correctedMap.filterValues { session ->
-                session.activeTimers.values.any { t -> t.isRunning && t.secondsRemaining > 0 }
+            val loadedMap = readSessionsMapFromPrefs(appCtx)
+            if (loadedMap.isEmpty()) {
+                synchronized(initLock) { isInitialized = true }
+                return@launch
             }
 
             kotlinx.coroutines.withContext(Dispatchers.Main) {
-                activeSessionsMap.value = activeSessionsWithRunningTimers
-                if (activeSessionsWithRunningTimers != loadedMap) {
-                    persistSessionsMap(appCtx, activeSessionsWithRunningTimers)
-                }
+                applyLoadedSessions(appCtx, loadedMap)
+            }
+        }
+    }
 
-                // Resume active running timers across sessions
-                activeSessionsWithRunningTimers.values.forEach { session ->
-                    session.activeTimers.forEach { (stepNum, timer) ->
-                        if (timer.isRunning && timer.secondsRemaining > 0) {
-                            launchTimerJob(session.recipeId, stepNum)
-                        }
+    /**
+     * Синхронная инициализация для точек входа без Activity (Service / BroadcastReceiver).
+     * Если данные уже загружены — мгновенно возвращается.
+     */
+    fun ensureInitializedSync(context: Context) {
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        if (isInitialized) return
+        TimerNotificationManager.createNotificationChannel(appCtx)
+        val loadedMap = readSessionsMapFromPrefs(appCtx)
+        applyLoadedSessions(appCtx, loadedMap)
+    }
+
+    private fun readSessionsMapFromPrefs(appCtx: Context): Map<Long, ActiveCookingSession> {
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val mapJson = prefs.getString(KEY_ACTIVE_SESSIONS_MAP, null)
+
+        return if (!mapJson.isNullOrBlank() && mapJson != "{}") {
+            runCatching {
+                val mapSerializer = MapSerializer(Long.serializer(), ActiveCookingSession.serializer())
+                BackendClient.json.decodeFromString(mapSerializer, mapJson)
+            }.getOrDefault(emptyMap())
+        } else {
+            val legacyJson = prefs.getString(KEY_ACTIVE_SESSION_LEGACY, null)
+            val legacySess = legacyJson?.takeIf { it.isNotBlank() }?.let {
+                runCatching { BackendClient.json.decodeFromString(ActiveCookingSession.serializer(), it) }.getOrNull()
+            }
+            if (legacySess != null) mapOf(legacySess.recipeId to legacySess) else emptyMap()
+        }
+    }
+
+    private fun applyLoadedSessions(appCtx: Context, loadedMap: Map<Long, ActiveCookingSession>) {
+        synchronized(initLock) {
+            if (isInitialized) return
+            isInitialized = true
+        }
+        if (loadedMap.isEmpty()) return
+
+        val nowMs = System.currentTimeMillis()
+        val expiredWhileAway = mutableListOf<Triple<Long, Int, ActiveTimerData>>() // recipeId, step, timer
+        val correctedMap = loadedMap.mapValues { (_, session) ->
+            val correctedTimers = session.activeTimers.mapValues { (_, timer) ->
+                if (timer.isRunning) {
+                    val targetEndMs = when {
+                        timer.endEpochMs > 0L -> timer.endEpochMs
+                        timer.lastTickEpochMs > 0L -> timer.lastTickEpochMs + timer.secondsRemaining * 1000L
+                        else -> nowMs + timer.secondsRemaining * 1000L
                     }
+                    val rem = computeRemainingSeconds(targetEndMs, nowMs)
+                    if (rem <= 0) {
+                        expiredWhileAway.add(Triple(session.recipeId, timer.stepNumber, timer))
+                        timer.copy(secondsRemaining = 0, isRunning = false, isFinished = true, lastTickEpochMs = 0L, endEpochMs = 0L)
+                    } else {
+                        timer.copy(secondsRemaining = rem, lastTickEpochMs = nowMs, endEpochMs = targetEndMs)
+                    }
+                } else timer
+            }
+            session.copy(activeTimers = correctedTimers)
+        }
+
+        // Уведомляем о таймерах, которые истекли, пока приложение не работало
+        expiredWhileAway.forEach { (expRecipeId, expStep, expTimer) ->
+            val title = correctedMap[expRecipeId]?.recipeTitle ?: AppLocaleManager.tr("Рецепт", "Recipe")
+            cancelTimerAlarm(appCtx, expRecipeId, expStep)
+            TimerNotificationManager.sendTimerCompletionNotification(
+                appCtx,
+                expRecipeId,
+                title,
+                expStep,
+                expTimer.label,
+                timer = expTimer.toRecipeTimer(),
+                currentPhaseIndex = expTimer.currentPhaseIndex,
+                temperature = expTimer.heatInfo()
+            )
+        }
+
+        // При перезапуске приложения сессии без запущенных таймеров не сохраняются,
+        // чтобы плашка «Продолжить готовку» автоматически снималась при холодном старте
+        val activeSessionsWithRunningTimers = correctedMap.filterValues { session ->
+            session.activeTimers.values.any { t -> t.isRunning && t.secondsRemaining > 0 }
+        }
+
+        activeSessionsMap.value = activeSessionsWithRunningTimers
+        if (activeSessionsWithRunningTimers != loadedMap) {
+            persistSessionsMap(appCtx, activeSessionsWithRunningTimers)
+        }
+
+        // Resume active running timers across sessions
+        activeSessionsWithRunningTimers.values.forEach { session ->
+            session.activeTimers.forEach { (stepNum, timer) ->
+                if (timer.isRunning && timer.secondsRemaining > 0) {
+                    if (timer.endEpochMs > 0L) {
+                        scheduleTimerAlarm(appCtx, session.recipeId, stepNum, timer.endEpochMs)
+                    }
+                    launchTimerJob(session.recipeId, stepNum)
                 }
             }
         }
+        TimerForegroundService.sync(appCtx)
+    }
+
+    private fun computeRemainingSeconds(endEpochMs: Long, nowMs: Long = System.currentTimeMillis()): Int {
+        val diff = endEpochMs - nowMs
+        if (diff <= 0L) return 0
+        return ((diff + 999L) / 1000L).toInt()
     }
 
     fun getSessionForRecipe(recipeId: Long): ActiveCookingSession? {
@@ -251,10 +310,23 @@ object ActiveCookingManager {
 
         if (timer.isRunning) {
             timerJobs[jobKey]?.cancel()
-            val pausedTimer = timer.copy(isRunning = false)
+            cancelTimerAlarm(context, recipeId, stepNumber)
+            val nowMs = System.currentTimeMillis()
+            val exactRem = if (timer.endEpochMs > 0L) {
+                computeRemainingSeconds(timer.endEpochMs, nowMs)
+            } else {
+                timer.secondsRemaining
+            }
+            val pausedTimer = timer.copy(
+                secondsRemaining = exactRem,
+                isRunning = false,
+                lastTickEpochMs = 0L,
+                endEpochMs = 0L
+            )
             currentTimers[stepNumber] = pausedTimer
             currentSessions[recipeId] = currentSess.copy(activeTimers = currentTimers)
             persistSessionsMap(context, currentSessions)
+            TimerForegroundService.sync(context)
             // Оставляем постоянное уведомление с кнопкой «Продолжить» вместо скрытия
             TimerNotificationManager.showOngoingTimerNotification(
                 context,
@@ -274,6 +346,8 @@ object ActiveCookingManager {
             // а не со старым timer.totalSeconds: иначе рестарт после смены длительности
             // таймера запустит его на прежнее время.
             val nextSecs = if (timer.isFinished || timer.secondsRemaining <= 0) durationSeconds else timer.secondsRemaining
+            val nowMs = System.currentTimeMillis()
+            val targetEndMs = nowMs + nextSecs * 1000L
             currentTimers[stepNumber] = timer.copy(
                 totalSeconds = durationSeconds,
                 secondsRemaining = nextSecs,
@@ -284,18 +358,21 @@ object ActiveCookingManager {
                 phaseNames = if (phases != null) phases.map { it.name.orEmpty() } else timer.phaseNames,
                 heatingType = heatingType ?: timer.heatingType,
                 temperature = temperature ?: timer.temperature,
-                lastTickEpochMs = System.currentTimeMillis()
+                lastTickEpochMs = nowMs,
+                endEpochMs = targetEndMs
             )
             currentSessions[recipeId] = currentSess.copy(activeTimers = currentTimers)
             persistSessionsMap(context, currentSessions)
+            scheduleTimerAlarm(context, recipeId, stepNumber, targetEndMs)
             launchTimerJob(recipeId, stepNumber)
+            TimerForegroundService.sync(context)
             AppLogger.d("TIMER", "Timer started for recipeId=$recipeId, step=$stepNumber, duration=${durationSeconds}s")
         }
     }
 
     /** Переключает состояние запущен/пауза без изменения длительности (кнопка в уведомлении). */
     fun toggleTimerState(context: Context, recipeId: Long, stepNumber: Int) {
-        appContext = context.applicationContext
+        ensureInitializedSync(context)
         val currentSessions = activeSessionsMap.value.toMutableMap()
         val currentSess = currentSessions[recipeId] ?: return
         val currentTimers = currentSess.activeTimers.toMutableMap()
@@ -304,10 +381,23 @@ object ActiveCookingManager {
 
         if (timer.isRunning) {
             timerJobs[jobKey]?.cancel()
-            val pausedTimer = timer.copy(isRunning = false)
+            cancelTimerAlarm(context, recipeId, stepNumber)
+            val nowMs = System.currentTimeMillis()
+            val exactRem = if (timer.endEpochMs > 0L) {
+                computeRemainingSeconds(timer.endEpochMs, nowMs)
+            } else {
+                timer.secondsRemaining
+            }
+            val pausedTimer = timer.copy(
+                secondsRemaining = exactRem,
+                isRunning = false,
+                lastTickEpochMs = 0L,
+                endEpochMs = 0L
+            )
             currentTimers[stepNumber] = pausedTimer
             currentSessions[recipeId] = currentSess.copy(activeTimers = currentTimers)
             persistSessionsMap(context, currentSessions)
+            TimerForegroundService.sync(context)
             TimerNotificationManager.showOngoingTimerNotification(
                 context,
                 recipeId,
@@ -322,16 +412,22 @@ object ActiveCookingManager {
             )
             AppLogger.d("TIMER", "Timer paused via notification for recipeId=$recipeId, step=$stepNumber")
         } else {
+            val nextSecs = if (timer.isFinished || timer.secondsRemaining <= 0) timer.totalSeconds else timer.secondsRemaining
+            val nowMs = System.currentTimeMillis()
+            val targetEndMs = nowMs + nextSecs * 1000L
             val resumedTimer = timer.copy(
                 isRunning = true,
                 isFinished = false,
-                secondsRemaining = if (timer.isFinished || timer.secondsRemaining <= 0) timer.totalSeconds else timer.secondsRemaining,
-                lastTickEpochMs = System.currentTimeMillis()
+                secondsRemaining = nextSecs,
+                lastTickEpochMs = nowMs,
+                endEpochMs = targetEndMs
             )
             currentTimers[stepNumber] = resumedTimer
             currentSessions[recipeId] = currentSess.copy(activeTimers = currentTimers)
             persistSessionsMap(context, currentSessions)
+            scheduleTimerAlarm(context, recipeId, stepNumber, targetEndMs)
             launchTimerJob(recipeId, stepNumber)
+            TimerForegroundService.sync(context)
             AppLogger.d("TIMER", "Timer resumed via notification for recipeId=$recipeId, step=$stepNumber")
         }
     }
@@ -347,21 +443,37 @@ object ActiveCookingManager {
     /** Добавляет время к существующему таймеру, не меняя его состояние (запущен/пауза). */
     fun addSecondsToTimer(context: Context, recipeId: Long, stepNumber: Int, secondsToAdd: Int) {
         if (secondsToAdd <= 0) return
-        appContext = context.applicationContext
+        ensureInitializedSync(context)
         val currentSessions = activeSessionsMap.value.toMutableMap()
         val currentSess = currentSessions[recipeId] ?: return
         val currentTimers = currentSess.activeTimers.toMutableMap()
         val timer = currentTimers[stepNumber] ?: return
 
         val wasFinished = timer.isFinished
+        val nowMs = System.currentTimeMillis()
+        val newEndMs = if (timer.isRunning) {
+            val baseEnd = if (timer.endEpochMs > 0L) timer.endEpochMs else nowMs + timer.secondsRemaining * 1000L
+            baseEnd + secondsToAdd * 1000L
+        } else {
+            0L
+        }
+        val newRem = if (timer.isRunning) {
+            computeRemainingSeconds(newEndMs, nowMs)
+        } else {
+            timer.secondsRemaining + secondsToAdd
+        }
         currentTimers[stepNumber] = timer.copy(
             totalSeconds = timer.totalSeconds + secondsToAdd,
-            secondsRemaining = timer.secondsRemaining + secondsToAdd,
+            secondsRemaining = newRem,
             isFinished = false,
-            lastTickEpochMs = if (timer.isRunning) System.currentTimeMillis() else timer.lastTickEpochMs
+            lastTickEpochMs = if (timer.isRunning) nowMs else timer.lastTickEpochMs,
+            endEpochMs = newEndMs
         )
         currentSessions[recipeId] = currentSess.copy(activeTimers = currentTimers)
         persistSessionsMap(context, currentSessions)
+        if (timer.isRunning && newEndMs > 0L) {
+            scheduleTimerAlarm(context, recipeId, stepNumber, newEndMs)
+        }
 
         // Обновляем постоянное уведомление (запущен или на паузе)
         val updated = currentTimers[stepNumber]
@@ -383,9 +495,10 @@ object ActiveCookingManager {
     }
 
     fun resetTimer(context: Context, recipeId: Long, stepNumber: Int) {
-        appContext = context.applicationContext
+        ensureInitializedSync(context)
         val jobKey = "${recipeId}_${stepNumber}"
         timerJobs[jobKey]?.cancel()
+        cancelTimerAlarm(context, recipeId, stepNumber)
 
         TimerNotificationManager.cancelNotification(context, recipeId, stepNumber)
 
@@ -398,11 +511,60 @@ object ActiveCookingManager {
             secondsRemaining = timer.totalSeconds,
             isRunning = false,
             isFinished = false,
-            lastTickEpochMs = 0L
+            lastTickEpochMs = 0L,
+            endEpochMs = 0L
         )
         currentSessions[recipeId] = currentSess.copy(activeTimers = currentTimers)
         persistSessionsMap(context, currentSessions)
+        TimerForegroundService.sync(context)
         AppLogger.d("TIMER", "Timer reset for recipeId=$recipeId, step=$stepNumber")
+    }
+
+    /**
+     * Вызывается из TimerAlarmReceiver при срабатывании AlarmManager в фоне.
+     */
+    fun onAlarmTriggered(context: Context, recipeId: Long, stepNumber: Int) {
+        ensureInitializedSync(context)
+        val currentSessions = activeSessionsMap.value.toMutableMap()
+        val currentSess = currentSessions[recipeId] ?: return
+        val currentTimers = currentSess.activeTimers.toMutableMap()
+        val timer = currentTimers[stepNumber] ?: return
+        if (!timer.isRunning) return
+
+        val nowMs = System.currentTimeMillis()
+        if (timer.endEpochMs > 0L && timer.endEpochMs > nowMs + 500L) {
+            // Будильник сработал раньше целевого времени (например, после +1 мин) — перепланируем
+            scheduleTimerAlarm(context, recipeId, stepNumber, timer.endEpochMs)
+            launchTimerJob(recipeId, stepNumber)
+            TimerForegroundService.sync(context)
+            return
+        }
+
+        val jobKey = "${recipeId}_${stepNumber}"
+        timerJobs[jobKey]?.cancel()
+        cancelTimerAlarm(context, recipeId, stepNumber)
+        AppLogger.i("TIMER", "Alarm triggered for recipeId=$recipeId, step=$stepNumber. Posting completion notification!")
+
+        currentTimers[stepNumber] = timer.copy(
+            secondsRemaining = 0,
+            isRunning = false,
+            isFinished = true,
+            lastTickEpochMs = 0L,
+            endEpochMs = 0L
+        )
+        currentSessions[recipeId] = currentSess.copy(activeTimers = currentTimers)
+        persistSessionsMap(context, currentSessions)
+        TimerForegroundService.sync(context)
+        TimerNotificationManager.sendTimerCompletionNotification(
+            context,
+            recipeId,
+            currentSess.recipeTitle,
+            stepNumber,
+            timer.label,
+            timer = timer.toRecipeTimer(),
+            currentPhaseIndex = timer.currentPhaseIndex,
+            temperature = timer.heatInfo()
+        )
     }
 
     private fun launchTimerJob(recipeId: Long, stepNumber: Int) {
@@ -411,21 +573,47 @@ object ActiveCookingManager {
         timerJobs[jobKey] = scope.launch {
             var ticksSincePersist = 0
             while (true) {
-                delay(1000L)
+                val preTimer = activeSessionsMap.value[recipeId]?.activeTimers?.get(stepNumber) ?: break
+                if (!preTimer.isRunning) break
+
+                val msToWait = if (preTimer.endEpochMs > 0L) {
+                    val remMs = preTimer.endEpochMs - System.currentTimeMillis()
+                    if (remMs <= 0L) 0L else {
+                        val mod = remMs % 1000L
+                        if (mod in 1L..999L) mod else 1000L
+                    }
+                } else {
+                    1000L
+                }
+                if (msToWait > 0L) delay(msToWait)
+
                 val currentSessions = activeSessionsMap.value.toMutableMap()
                 val currentSess = currentSessions[recipeId] ?: break
                 val currentTimers = currentSess.activeTimers.toMutableMap()
                 val timer = currentTimers[stepNumber] ?: break
                 if (!timer.isRunning) break
 
-                val rem = timer.secondsRemaining - 1
+                val nowMs = System.currentTimeMillis()
+                val rem = if (timer.endEpochMs > 0L) {
+                    computeRemainingSeconds(timer.endEpochMs, nowMs)
+                } else {
+                    timer.secondsRemaining - 1
+                }
                 if (rem <= 0) {
                     AppLogger.i("TIMER", "Timer reached 0s for recipeId=$recipeId, step=$stepNumber. Posting notification & audio alert!")
-                    currentTimers[stepNumber] = timer.copy(secondsRemaining = 0, isRunning = false, isFinished = true, lastTickEpochMs = 0L)
+                    currentTimers[stepNumber] = timer.copy(
+                        secondsRemaining = 0,
+                        isRunning = false,
+                        isFinished = true,
+                        lastTickEpochMs = 0L,
+                        endEpochMs = 0L
+                    )
                     currentSessions[recipeId] = currentSess.copy(activeTimers = currentTimers)
                     activeSessionsMap.value = currentSessions
                     appContext?.let { ctx ->
+                        cancelTimerAlarm(ctx, recipeId, stepNumber)
                         persistSessionsMap(ctx, currentSessions)
+                        TimerForegroundService.sync(ctx)
                         TimerNotificationManager.sendTimerCompletionNotification(
                             ctx,
                             recipeId,
@@ -439,7 +627,7 @@ object ActiveCookingManager {
                     }
                     break
                 } else {
-                    currentTimers[stepNumber] = timer.copy(secondsRemaining = rem, lastTickEpochMs = System.currentTimeMillis())
+                    currentTimers[stepNumber] = timer.copy(secondsRemaining = rem, lastTickEpochMs = nowMs)
                     currentSessions[recipeId] = currentSess.copy(activeTimers = currentTimers)
                     activeSessionsMap.value = currentSessions
                     appContext?.let { ctx ->
@@ -465,6 +653,56 @@ object ActiveCookingManager {
                 }
             }
         }
+    }
+
+    private fun scheduleTimerAlarm(context: Context, recipeId: Long, stepNumber: Int, triggerAtEpochMs: Long) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val pendingIntent = buildAlarmPendingIntent(context, recipeId, stepNumber) ?: return
+        runCatching {
+            val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+            if (canExact) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtEpochMs, pendingIntent)
+            } else {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtEpochMs, pendingIntent)
+            }
+        }.onFailure { err ->
+            AppLogger.e("TIMER", "Failed to schedule timer alarm", err)
+        }
+    }
+
+    private fun cancelTimerAlarm(context: Context, recipeId: Long, stepNumber: Int) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(context.applicationContext, TimerAlarmReceiver::class.java).apply {
+            action = TimerAlarmReceiver.ACTION_TIMER_ALARM
+            putExtra(TimerAlarmReceiver.EXTRA_RECIPE_ID, recipeId)
+            putExtra(TimerAlarmReceiver.EXTRA_STEP_NUMBER, stepNumber)
+        }
+        val requestCode = TimerNotificationManager.notificationId(recipeId, stepNumber)
+        val pendingIntent = PendingIntent.getBroadcast(
+            context.applicationContext,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
+        runCatching {
+            alarmManager.cancel(pendingIntent)
+            pendingIntent.cancel()
+        }
+    }
+
+    private fun buildAlarmPendingIntent(context: Context, recipeId: Long, stepNumber: Int): PendingIntent? {
+        val intent = Intent(context.applicationContext, TimerAlarmReceiver::class.java).apply {
+            action = TimerAlarmReceiver.ACTION_TIMER_ALARM
+            putExtra(TimerAlarmReceiver.EXTRA_RECIPE_ID, recipeId)
+            putExtra(TimerAlarmReceiver.EXTRA_STEP_NUMBER, stepNumber)
+        }
+        val requestCode = TimerNotificationManager.notificationId(recipeId, stepNumber)
+        return PendingIntent.getBroadcast(
+            context.applicationContext,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     private fun persistSessionsMap(context: Context, map: Map<Long, ActiveCookingSession>) {
@@ -495,10 +733,20 @@ object ActiveCookingManager {
     fun clearSession(context: Context, recipeId: Long? = null) {
         val currentSessions = activeSessionsMap.value.toMutableMap()
         if (recipeId == null) {
+            currentSessions.forEach { (rId, sess) ->
+                sess.activeTimers.keys.forEach { step ->
+                    cancelTimerAlarm(context, rId, step)
+                    TimerNotificationManager.cancelNotification(context, rId, step)
+                }
+            }
             timerJobs.values.forEach { it.cancel() }
             timerJobs.clear()
             currentSessions.clear()
         } else {
+            currentSessions[recipeId]?.activeTimers?.keys?.forEach { step ->
+                cancelTimerAlarm(context, recipeId, step)
+                TimerNotificationManager.cancelNotification(context, recipeId, step)
+            }
             timerJobs.keys.filter { it.startsWith("${recipeId}_") }.forEach { key ->
                 timerJobs[key]?.cancel()
                 timerJobs.remove(key)
@@ -506,6 +754,7 @@ object ActiveCookingManager {
             currentSessions.remove(recipeId)
         }
         persistSessionsMap(context, currentSessions)
+        TimerForegroundService.sync(context)
         AppLogger.d("COOK", "Cleared active session for recipeId=$recipeId")
     }
 }

@@ -2149,6 +2149,37 @@ fun CookModeScreen(
     }
 }
 
+private data class RenderableStepSegment(
+    val segment: StepSegment,
+    val trailingPunctuation: String = ""
+)
+
+private fun buildRenderableStepSegments(segments: List<StepSegment>): List<RenderableStepSegment> {
+    val result = mutableListOf<RenderableStepSegment>()
+    var i = 0
+    while (i < segments.size) {
+        val current = segments[i]
+        if (current is StepSegment.IngredientTokenSegment || current is StepSegment.TimerTokenSegment) {
+            val next = segments.getOrNull(i + 1)
+            if (next is StepSegment.TextSegment) {
+                val punct = next.text.takeWhile { it in ",.;:!?)»" }
+                if (punct.isNotEmpty()) {
+                    result.add(RenderableStepSegment(current, punct))
+                    val remainder = next.text.drop(punct.length).trimStart()
+                    if (remainder.isNotEmpty()) {
+                        result.add(RenderableStepSegment(StepSegment.TextSegment(remainder)))
+                    }
+                    i += 2
+                    continue
+                }
+            }
+        }
+        result.add(RenderableStepSegment(current))
+        i++
+    }
+    return result
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StepTextWithBadges(
@@ -2162,7 +2193,9 @@ fun StepTextWithBadges(
     useCustomFont: Boolean = false,
     isLargeReadable: Boolean = false
 ) {
-    val segments = remember(instructionText, ingredients) { StepTokenParser.parseSegments(instructionText, ingredients) }
+    val renderableSegments = remember(instructionText, ingredients) {
+        buildRenderableStepSegments(StepTokenParser.parseSegments(instructionText, ingredients))
+    }
 
     val textStyle = when {
         isLargeReadable && (useCustomFont || isNothingTheme) ->
@@ -2179,7 +2212,9 @@ fun StepTextWithBadges(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        segments.forEach { segment ->
+        renderableSegments.forEach { item ->
+            val segment = item.segment
+            val trailingPunct = item.trailingPunctuation
             when (segment) {
                 is StepSegment.TextSegment -> {
                     Text(
@@ -2243,29 +2278,40 @@ fun StepTextWithBadges(
                         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                         label = "stepInlineIngFg"
                     )
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = ingBg,
-                        border = if (isNothingTheme) BorderStroke(1.dp, if (isChecked) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
-                        modifier = Modifier
-                            .align(Alignment.CenterVertically)
-                            .expressivePress(pressedScale = 0.94f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
-                            ) {
-                                matchedIngs.forEach { onToggleIngredientCheck(it.id) }
-                            }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     ) {
-                        Text(
-                            text = badgeText,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
-                            color = ingFg,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = ingBg,
+                            border = if (isNothingTheme) BorderStroke(1.dp, if (isChecked) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
+                            modifier = Modifier
+                                .expressivePress(pressedScale = 0.94f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
+                                ) {
+                                    matchedIngs.forEach { onToggleIngredientCheck(it.id) }
+                                }
+                        ) {
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
+                                color = ingFg,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (trailingPunct.isNotEmpty()) {
+                            Text(
+                                text = trailingPunct,
+                                style = textStyle,
+                                fontWeight = FontWeight.Normal
+                            )
+                        }
                     }
                 }
                 is StepSegment.TimerTokenSegment -> {
@@ -2301,33 +2347,44 @@ fun StepTextWithBadges(
                         "⏱ $phasesStr"
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        border = if (isNothingTheme) BorderStroke(1.dp, NdTokens.AccentRed.copy(alpha = 0.55f)) else null,
-                        modifier = Modifier
-                            .align(Alignment.CenterVertically)
-                            .expressivePress(pressedScale = 0.94f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
-                            ) {
-                                val firstPhase = segment.phases.firstOrNull()
-                                if (firstPhase != null) {
-                                    onStartTimer(firstPhase.durationSeconds, firstPhase.label)
-                                }
-                            }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            border = if (isNothingTheme) BorderStroke(1.dp, NdTokens.AccentRed.copy(alpha = 0.55f)) else null,
+                            modifier = Modifier
+                                .expressivePress(pressedScale = 0.94f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
+                                ) {
+                                    val firstPhase = segment.phases.firstOrNull()
+                                    if (firstPhase != null) {
+                                        onStartTimer(firstPhase.durationSeconds, firstPhase.label)
+                                    }
+                                }
                         ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = chipLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                        if (trailingPunct.isNotEmpty()) {
                             Text(
-                                text = chipLabel,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                                text = trailingPunct,
+                                style = textStyle,
+                                fontWeight = FontWeight.Normal
                             )
                         }
                     }
@@ -2533,7 +2590,9 @@ fun StepCardWithBadges(
     strictCommandTimersOnly: Boolean = false
 ) {
     val context = LocalContext.current
-    val segments = remember(instructionText, ingredients) { StepTokenParser.parseSegments(instructionText, ingredients) }
+    val renderableSegments = remember(instructionText, ingredients) {
+        buildRenderableStepSegments(StepTokenParser.parseSegments(instructionText, ingredients))
+    }
     
     val textStyle = if (useCustomFont) {
         MaterialTheme.typography.bodyLarge
@@ -2617,7 +2676,9 @@ fun StepCardWithBadges(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                segments.forEach { segment ->
+                renderableSegments.forEach { item ->
+                    val segment = item.segment
+                    val trailingPunct = item.trailingPunctuation
                     when (segment) {
                         is StepSegment.TextSegment -> {
                             Text(
@@ -2706,29 +2767,40 @@ fun StepCardWithBadges(
                                 animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                                 label = "overviewStepBadgeFg"
                             )
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = stepBadgeBg,
-                                border = if (isNothingTheme) BorderStroke(1.dp, if (isChecked) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) else null,
-                                modifier = Modifier
-                                    .align(Alignment.CenterVertically)
-                                    .expressivePress(pressedScale = 0.94f)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
-                                    ) {
-                                        matchedIngs.forEach { onToggleIngredientCheck(it.id) }
-                                    }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             ) {
-                                Text(
-                                    text = badgeText,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
-                                    color = stepBadgeFg,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = stepBadgeBg,
+                                    border = if (isNothingTheme) BorderStroke(1.dp, if (isChecked) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) else null,
+                                    modifier = Modifier
+                                        .expressivePress(pressedScale = 0.94f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
+                                        ) {
+                                            matchedIngs.forEach { onToggleIngredientCheck(it.id) }
+                                        }
+                                ) {
+                                    Text(
+                                        text = badgeText,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
+                                        color = stepBadgeFg,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                if (trailingPunct.isNotEmpty()) {
+                                    Text(
+                                        text = trailingPunct,
+                                        style = textStyle,
+                                        fontWeight = FontWeight.Normal
+                                    )
+                                }
                             }
                         }
                         is StepSegment.TimerTokenSegment -> {
@@ -2744,31 +2816,42 @@ fun StepCardWithBadges(
                                 "⏱ $phasesStr"
                             }
 
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
-                                border = if (isNothingTheme) BorderStroke(1.dp, NdTokens.AccentRed.copy(alpha = 0.55f)) else null,
-                                modifier = Modifier
-                                    .align(Alignment.CenterVertically)
-                                    .expressivePress(pressedScale = 0.94f)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
-                                    ) {
-                                        val firstPhase = segment.phases.firstOrNull()
-                                        if (firstPhase != null) {
-                                            onStartOrPauseTimer(firstPhase.durationSeconds)
-                                        }
-                                    }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             ) {
-                                Text(
-                                    text = chipLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    border = if (isNothingTheme) BorderStroke(1.dp, NdTokens.AccentRed.copy(alpha = 0.55f)) else null,
+                                    modifier = Modifier
+                                        .expressivePress(pressedScale = 0.94f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = if (isNothingTheme) null else androidx.compose.foundation.LocalIndication.current
+                                        ) {
+                                            val firstPhase = segment.phases.firstOrNull()
+                                            if (firstPhase != null) {
+                                                onStartOrPauseTimer(firstPhase.durationSeconds)
+                                            }
+                                        }
+                                ) {
+                                    Text(
+                                        text = chipLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                if (trailingPunct.isNotEmpty()) {
+                                    Text(
+                                        text = trailingPunct,
+                                        style = textStyle,
+                                        fontWeight = FontWeight.Normal
+                                    )
+                                }
                             }
                         }
                     }
@@ -3828,7 +3911,7 @@ private fun CookOverviewMediaCard(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
                             Box(modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)) {
-                                DotRatingBar(rating = recipeRating, dotSize = 7.dp)
+                                DotRatingBar(rating = recipeRating, dotSize = 7.dp, showNumericLabel = true)
                             }
                         }
                     }

@@ -12,7 +12,6 @@ import com.aetnox.cooking.data.local.TagTranslationCache
 import com.aetnox.cooking.data.relation.RecipeWithDetails
 import com.aetnox.cooking.data.remote.BackendRepository
 import com.aetnox.cooking.data.remote.NetworkObserver
-import com.aetnox.cooking.data.remote.SessionManager
 import com.aetnox.cooking.data.remote.model.RecipeSearchIndexDto
 import com.aetnox.cooking.data.remote.model.RecipeTranslateFieldsDto
 import com.aetnox.cooking.data.remote.model.RecipeTranslateRequest
@@ -524,10 +523,9 @@ object RecipeTranslator {
         }
 
         val isOnline = NetworkObserver.isOnline(context)
-        val hasSession = SessionManager.getToken(context) != null
 
         // 1. Серверный отказоустойчивый шлюз (Cloudflare Worker + D1 + GAS/MyMemory)
-        if (isOnline && hasSession && !forceHyMt) {
+        if (isOnline && !forceHyMt) {
             val gatewayResult = runCatching {
                 translateViaServerGateway(
                     context = context,
@@ -962,7 +960,7 @@ object RecipeTranslator {
 
         val hyDownloaded = HyTranslationModelManager.isModelDownloaded(context)
 
-        if (!forceAiFallback && NetworkObserver.isOnline(context) && SessionManager.getToken(context) != null) {
+        if (!forceAiFallback && NetworkObserver.isOnline(context)) {
             val syntheticIngredients = ingredientNames.map { IngredientEntity(recipeId = 0L, name = it) }
             val syntheticRecipe = RecipeEntity(title = title, description = description)
             val syntheticHash = resolveRecipeContentHash(syntheticRecipe, syntheticIngredients, emptyList())

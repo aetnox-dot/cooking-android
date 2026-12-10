@@ -724,14 +724,6 @@ fun RecipeListScreen(
                                             }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text(AppLocaleManager.tr("Экспорт в JSON", "Export JSON")) },
-                                            leadingIcon = { Icon(Icons.Default.DataObject, contentDescription = null) },
-                                            onClick = {
-                                                showTopMoreMenu = false
-                                                batchDialogMode = BatchActionMode.JSON
-                                            }
-                                        )
-                                        DropdownMenuItem(
                                             text = { Text(AppLocaleManager.tr("Выгрузить в облако", "Upload to Cloud")) },
                                             leadingIcon = { Icon(Icons.Default.CloudUpload, contentDescription = null) },
                                             onClick = {
@@ -2045,7 +2037,8 @@ fun RecipeCardItem(
                             Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                                 com.aetnox.cooking.ui.component.DotRatingBar(
                                     rating = recipe.rating,
-                                    dotSize = 7.dp
+                                    dotSize = 7.dp,
+                                    showNumericLabel = true
                                 )
                             }
                         }
@@ -2162,7 +2155,8 @@ fun RecipeCardItem(
                             Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                                 com.aetnox.cooking.ui.component.DotRatingBar(
                                     rating = recipe.rating,
-                                    dotSize = 7.dp
+                                    dotSize = 7.dp,
+                                    showNumericLabel = true
                                 )
                             }
                         }
@@ -2520,7 +2514,8 @@ fun RecipeGridCardItem(
                         Box(modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)) {
                             com.aetnox.cooking.ui.component.DotRatingBar(
                                 rating = recipe.rating,
-                                dotSize = 7.dp
+                                dotSize = 7.dp,
+                                showNumericLabel = true
                             )
                         }
                     }
@@ -2850,7 +2845,7 @@ fun AiSearchTab(
                         border = if (isNothingTheme) BorderStroke(1.dp, if (isOverBudget) NdTokens.AccentRed else MaterialTheme.colorScheme.outlineVariant) else null
                     ) {
                         Text(
-                            text = FormatUtils.formatVitaminAi(effectiveCost, short = true),
+                            text = "${AppLocaleManager.tr("Цена:", "Cost:")} ${FormatUtils.formatVitaminAi(effectiveCost, short = true)}",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
                             color = costFg,

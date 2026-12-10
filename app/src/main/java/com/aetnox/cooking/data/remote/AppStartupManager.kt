@@ -39,6 +39,7 @@ data class StartupState(
     val feedbackEnabled: Boolean = true,
     val translateEnabled: Boolean = true,
     val googleAuthEnabled: Boolean = false,
+    val serverPublishTranslate: Boolean = false,
     val accountNotFound: Boolean = false,
     val configFetchFailed: Boolean = false,
     val error: String? = null
@@ -407,6 +408,7 @@ object AppStartupManager {
         val feedbackEnabled = config.features?.feedbackEnabled ?: true
         val translateEnabled = config.features?.translateEnabled ?: true
         val googleAuthEnabled = config.features?.googleAuthEnabled ?: false
+        val serverPublishTranslate = config.features?.serverPublishTranslate ?: false
         config.translationModel?.let { tm ->
             com.aetnox.cooking.domain.translation.HyTranslationModelManager.saveRemoteModelConfig(context, tm)
         }
@@ -433,6 +435,7 @@ object AppStartupManager {
                 feedbackEnabled = feedbackEnabled,
                 translateEnabled = translateEnabled,
                 googleAuthEnabled = googleAuthEnabled,
+                serverPublishTranslate = serverPublishTranslate,
                 isServerUnavailable = false,
                 configFetchFailed = false
             )
@@ -460,6 +463,7 @@ object AppStartupManager {
                 feedbackEnabled = feedbackEnabled,
                 translateEnabled = translateEnabled,
                 googleAuthEnabled = googleAuthEnabled,
+                serverPublishTranslate = serverPublishTranslate,
                 isServerUnavailable = false,
                 configFetchFailed = false
             )
@@ -509,6 +513,7 @@ object AppStartupManager {
             aiSearchEnabled = aiSearchEnabled,
             feedbackEnabled = feedbackEnabled,
             googleAuthEnabled = googleAuthEnabled,
+            serverPublishTranslate = serverPublishTranslate,
             isServerUnavailable = false,
             configFetchFailed = false
         )

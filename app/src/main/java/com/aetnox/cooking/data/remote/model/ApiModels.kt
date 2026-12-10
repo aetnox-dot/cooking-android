@@ -36,7 +36,8 @@ data class ConfigFeaturesDto(
     @SerialName("ai_search_enabled") val aiSearchEnabled: Boolean = true,
     @SerialName("feedback_enabled") val feedbackEnabled: Boolean = true,
     @SerialName("translate_enabled") val translateEnabled: Boolean = true,
-    @SerialName("google_auth_enabled") val googleAuthEnabled: Boolean = false
+    @SerialName("google_auth_enabled") val googleAuthEnabled: Boolean = false,
+    @SerialName("server_publish_translate") val serverPublishTranslate: Boolean = false
 )
 
 /** Флаги модулей на обслуживании (формат сервера §2.1 доков: maintenance.modules.*). */
@@ -140,7 +141,19 @@ data class UserStatusResponse(
     @SerialName("features") val features: UserFeaturesDto,
     @SerialName("ai_costs") val aiCosts: AiCostsDto? = null,
     @SerialName("analytics_level") val analyticsLevel: String? = null,
-    @SerialName("has_explicit_choice") val hasExplicitChoice: Boolean? = null
+    @SerialName("has_explicit_choice") val hasExplicitChoice: Boolean? = null,
+    @SerialName("restrictions") val restrictions: UserRestrictionsDto? = null
+)
+
+@Serializable
+data class UserRestrictionsDto(
+    @SerialName("publish") val publish: Boolean = false,
+    @SerialName("collections") val collections: Boolean = false,
+    @SerialName("rate") val rate: Boolean = false,
+    @SerialName("ai") val ai: Boolean = false,
+    @SerialName("feedback") val feedback: Boolean = false,
+    @SerialName("slug_change") val slugChange: Boolean = false,
+    @SerialName("reports") val reports: Boolean = false
 )
 
 @Serializable
@@ -905,9 +918,10 @@ data class DeleteAccountRequest(
 @Serializable
 data class SubmitReportRequest(
     @SerialName("target_type") val targetType: String,
-    @SerialName("target_id") val targetId: String,
+    @SerialName("target_id") val targetId: String? = null,
     @SerialName("reason") val reason: String,
-    @SerialName("details") val details: String? = null
+    @SerialName("details") val details: String? = null,
+    @SerialName("context") val context: kotlinx.serialization.json.JsonObject? = null
 )
 
 @Serializable

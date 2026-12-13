@@ -6,15 +6,16 @@
 [![Material 3](https://img.shields.io/badge/Material%203-Latest-006C4C.svg?style=flat&logo=materialdesign)](https://m3.material.io)
 [![Nothing OS Design](https://img.shields.io/badge/Design-Nothing%20OS%20Style-D71921.svg?style=flat)](https://nothing.tech)
 
-**Cooking** is a modern Android application written in **Kotlin** and **Jetpack Compose** for organizing, creating, searching, and cooking recipes. It features an interactive AI sous-chef, automatic device manufacturer detection (Nothing Phone / Nothing OS styling), live dynamic serving recalculations, step-by-step cooking timers, and JSON + Google Drive backups.
+**Cooking** is an **offline-first** Android recipe book and kitchen assistant written in **Kotlin** and **Jetpack Compose**, paired with a **shared Cloud Recipe Database & Web Catalog** ([cooking.aetnox.workers.dev](https://cooking.aetnox.workers.dev)). It features an interactive AI sous-chef, automatic device manufacturer detection (Nothing Phone / Nothing OS styling), live dynamic serving recalculations, step-by-step cooking timers, and private JSON + Google Drive backups & sync.
 
 > 🍡 **Latest: v2.15.0 «Mochi»** — *Made for every screen. Ready for every kitchen.*
 
 ---
 
-## 📥 Download
+## 📥 Download & Web Access
 
-Get the latest APK directly from the [GitHub Releases Page](https://github.com/aetnox-dot/cooking-android/releases).
+- **Android App (Android 11+)**: Download the signed APK directly from the [GitHub Releases Page](https://github.com/aetnox-dot/cooking-android/releases) (distributed directly with public SHA-256 checksums and independent VirusTotal / Koodous security scans below).
+- **Web Catalog (Any Platform)**: Browse, search, and read community recipes, collections, and author profiles from any desktop or mobile browser at [cooking.aetnox.workers.dev](https://cooking.aetnox.workers.dev) — no installation required.
 
 **v2.15.0 Mochi** (`versionCode 21500`) — SHA-256:
 
@@ -48,10 +49,11 @@ eb2f8ee298b977d9846c714a8e3e7e0fc127d8b3026bfd942e32f7cad2c0a274
 - **Printing & Conversion**: Clean A4 / Eco print layouts and an inline unit & density converter (grams ↔ millilitres and beyond).
 - **Smart Shopping Cart**: Consolidates ingredients across recipes with automatic summation by category.
 
-### ☁️ Account, Cloud & Social
-- **Google Sign-In**: Secure account access with multi-device limit protection.
-- **Google Drive Backups**: ZIP snapshots with storage presets, selective restore, and delta sync to `appDataFolder`.
-- **Cloud Hub**: Community recipe catalog with automatic server-side translation (`X-App-Lang`), private unlisted recipes in any language (via 10-digit access code), and one-tap saving of translated recipes.
+### ☁️ Cloud Recipe Database, Web Catalog & Social
+- **Cloud Recipe Database (Cloud Hub)**: Live cloud database backed by **Cloudflare Workers + Cloudflare D1 (SQLite FTS5)** storing public community recipes and curated collections, with full-text search, automatic server-side translation (`X-App-Lang`), private unlisted sharing via 10-digit access codes, and one-tap saving to your local library.
+- **Cross-Platform Web Catalog**: Browse, filter, and search public recipes, collections, and author profiles in any browser at [cooking.aetnox.workers.dev](https://cooking.aetnox.workers.dev), manage your published cloud visibility, or open shared `/r/`, `/c/`, and `/u/` links directly in the Android app via verified Android App Links.
+- **Google Drive Backups & Cross-Device Sync**: Private ZIP snapshots (with media presets and selective restore) and incremental delta sync stored in your own Google Drive hidden `appDataFolder`.
+- **Google Sign-In**: Optional account access with multi-device session protection (local features require no account).
 - **Authors & Ratings**: Author profiles, locally-subscribed favorite authors (no spam), and an interactive five-dot rating system.
 - **Notification Center**: Server announcements and maintenance history with an unread counter and a live status banner.
 
@@ -62,7 +64,8 @@ eb2f8ee298b977d9846c714a8e3e7e0fc127d8b3026bfd942e32f7cad2c0a274
 - **11 Dynamic App Themes**: System (Material You), Nothing (Dot Style), Mochi, Herbal Kitchen, Light Bakery, Morning Garden, Deep Ocean, Night Chef, Chocolate & Caramel, Neon Kitchen, and Custom Accent Theme.
 - **5 Custom App Icons**: Full Color Brand, Neon, Night Chef, Nothing Dot Style, and Mochi.
 
-### 💾 Data Safety & Export
+### 💾 Data Safety, Offline-First & Export
+- **Offline-First & Zero Lock-In**: All personal recipes, timers, search, and on-device translation run locally in SQLite (`Room`) without requiring a server — your library stays fully functional and portable via open JSON/Markdown exports and your own Google Drive backups.
 - **One-Click JSON Backup**: Transactional import and export of all recipe data.
 - **Markdown Export**: Instant copy of any recipe to clipboard formatted in clean Markdown.
 - **Offline Translation**: Read any recipe in your language with on-device **Google ML Kit** language packs or the local **Tencent HY-MT 1.5 (GGUF)** neural model.
@@ -78,7 +81,8 @@ eb2f8ee298b977d9846c714a8e3e7e0fc127d8b3026bfd942e32f7cad2c0a274
 | **Language** | Kotlin 2.2.10 |
 | **UI Framework** | Jetpack Compose (BOM 2026.02.01), Material 3, Navigation Compose |
 | **Architecture** | Clean Architecture + MVVM + StateFlow / Coroutines |
-| **Database** | Room 2.8.5 (KSP, Flow, Coroutines) |
+| **Local Database** | Room 2.8.5 (SQLite, KSP, Flow, Coroutines) |
+| **Cloud Database & Web** | Cloudflare Workers, Cloudflare D1 (SQLite FTS5), Web Catalog (`cooking.aetnox.workers.dev`) |
 | **Networking & Serialization** | Retrofit 2.11.0, OkHttp 4.12.0, Kotlinx Serialization, DNS-over-HTTPS (DoH) |
 | **Media & Images** | Coil Compose 2.7.0, Media3 ExoPlayer 1.5.1 |
 | **Preferences** | Jetpack DataStore Preferences, SharedPreferences |
@@ -124,6 +128,7 @@ gradle/               — version catalog (libs.versions.toml)
 
 > Internal design docs (project map, backend API reference, agent notebooks)
 > are maintained locally in `docs/` and are intentionally kept out of this
-> public repository. The backend lives in a separate repo: a Cloudflare
-> Worker serving `https://cooking.aetnox.workers.dev/api/v1`.
+> public repository. The cloud backend and public web catalog live in a
+> separate repo: a Cloudflare Worker + D1 database serving
+> `https://cooking.aetnox.workers.dev` and `/api/v1`.
 
